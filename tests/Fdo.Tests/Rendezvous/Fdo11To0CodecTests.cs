@@ -78,8 +78,17 @@ public sealed class Fdo11To0CodecTests
 
         await Assert.That(rejectedHttps).IsTrue();
         await Assert.That(listener.HasPendingConnection).IsFalse();
-        await Assert.That(Rejects<CryptographicException>(() =>
-            _ = device.RunWithAuthenticatedBypassPeerAsync(transport, keys.DeviceCertificate, []))).IsTrue();
+        bool rejectedMissingAuthority = false;
+        try
+        {
+            await device.RunWithAuthenticatedBypassPeerAsync(transport, keys.DeviceCertificate, []);
+        }
+        catch (CryptographicException)
+        {
+            rejectedMissingAuthority = true;
+        }
+
+        await Assert.That(rejectedMissingAuthority).IsTrue();
         await Assert.That(sends).IsEqualTo(0);
 
         // Model the evidence supplied by a host that can distinguish the wire chain from local trust.
@@ -189,10 +198,7 @@ public sealed class Fdo11To0CodecTests
         {
             int firstByte = -1;
             bool refused = await RunConnectionAsync(tls,
-                async (stream, token) =>
-                {
-                    firstByte = await stream.ReadAsync(new byte[1], token);
-                },
+                async (stream, token) => firstByte = await stream.ReadAsync(new byte[1], token),
                 async (stream, token) =>
                 {
                     try
