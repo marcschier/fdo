@@ -106,16 +106,6 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
 
                 return DeriveChecked(peerParameter);
             }
-
-            private byte[] DeriveChecked(ReadOnlySpan<byte> peerParameter)
-            {
-                if (peerParameter.SequenceEqual(_parameter))
-                {
-                    throw new CryptographicException("The peer DH public value matches the local ephemeral value.");
-                }
-
-                return DeriveLinux(_group, _key!, peerParameter);
-            }
             finally
             {
                 _key!.Dispose();
@@ -128,6 +118,16 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
     {
         contextRand = Array.Empty<byte>();
         return DeriveSharedSecret(peerParameter);
+    }
+
+    private byte[] DeriveChecked(ReadOnlySpan<byte> peerParameter)
+    {
+        if (peerParameter.SequenceEqual(_parameter))
+        {
+            throw new CryptographicException("The peer DH public value matches the local ephemeral value.");
+        }
+
+        return DeriveLinux(_group, _key!, peerParameter);
     }
 
     public void Dispose()
