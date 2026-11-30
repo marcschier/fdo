@@ -87,6 +87,7 @@ public sealed class FdoPublicKeyCodec
         }
 
         ReadOnlyMemory<byte> subjectPublicKeyInfo;
+        IReadOnlyList<ReadOnlyMemory<byte>>? certificates = null;
         if (encoding == X509Encoding)
         {
             if (reader.PeekState() != CborReaderState.ByteString)
@@ -98,13 +99,13 @@ public sealed class FdoPublicKeyCodec
         }
         else if (encoding == X5ChainEncoding && keyType is (Secp256R1 or Secp384R1))
         {
-            var chain = new FdoX5ChainCodec().Decode(reader.ReadEncodedValue());
-            using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(chain[0]);
+            certificates = new FdoX5ChainCodec().Decode(reader.ReadEncodedValue());
+            using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(certificates[0]);
             RequireEndEntity(leaf);
             subjectPublicKeyInfo = leaf.PublicKey.ExportSubjectPublicKeyInfo();
-            for (int i = 1; i < chain.Count; i++)
+            for (int i = 1; i < certificates.Count; i++)
             {
-                using X509Certificate2 attached = FdoDerEncoding.LoadCertificate(chain[i]);
+                using X509Certificate2 attached = FdoDerEncoding.LoadCertificate(certificates[i]);
             }
         }
         else
@@ -138,7 +139,7 @@ public sealed class FdoPublicKeyCodec
                 throw new CryptographicException("The FDO public key type does not match its named curve.");
             }
 
-            var result = new DecodedKey((int)keyType, algorithm, copy, key);
+            var result = new DecodedKey((int)keyType, algorithm, copy, key, certificates);
             completed = true;
             return result;
         }
@@ -476,12 +477,13 @@ public sealed class FdoPublicKeyCodec
             int keyType,
             FdoCoseSignatureAlgorithm algorithm,
             ReadOnlyMemory<byte> encoded,
-            AsymmetricAlgorithm key)
+            AsymmetricAlgorithm key, IReadOnlyList<ReadOnlyMemory<byte>>? certificateChain = null)
         {
             KeyType = keyType;
             Algorithm = algorithm;
             Encoded = encoded;
             _key = key;
+            CertificateChain = certificateChain;
         }
 
         public int KeyType { get; }
@@ -489,6 +491,7 @@ public sealed class FdoPublicKeyCodec
         public FdoCoseSignatureAlgorithm Algorithm { get; }
 
         public ReadOnlyMemory<byte> Encoded { get; }
+        internal IReadOnlyList<ReadOnlyMemory<byte>>? CertificateChain { get; }
 
         internal RSA RsaPublicKey => _key as RSA
             ?? throw new CryptographicException("The FDO public key is not RSA.");

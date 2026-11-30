@@ -38,6 +38,109 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CurrentOwnerCertificateMustChainToTheIndependentAnchorWhenConfigured(bool trusted)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using ECDsa authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var ca = new CertificateRequest("CN=Test Owner CA", authorityKey, HashAlgorithmName.SHA256);
+        ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 anchor = ca.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var leaf = new CertificateRequest("CN=Test Owner", keys.Voucher.FinalOwner, HashAlgorithmName.SHA256);
+        leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        using X509Certificate2 certificate = leaf.Create(anchor, now.AddHours(-1), now.AddHours(1), [1, 2, 3]);
+        var trust = new Fdo11OwnerCertificateTrust(
+            trusted ? anchor.RawData : keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "owner-chain-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var secret = new FixtureHmac();
+        FdoHashValue hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
+        ReadOnlyMemory<byte> manufactured = Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+            manufactured, keys.Voucher.Manufacturer, [certificate.RawData]);
+        var fixture = new RendezvousFixture(keys);
+        using var server = fixture.CreateServer(
+            FdoRendezvousProtocol.OwnerRegistration, version: 101, ownerCertificateTrust: trust);
+        var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            UseProvisionalPairedProfile = false,
+            EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = voucher.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = header.ManufacturerKey,
+            DeviceTrustAnchor = keys.RootCertificate.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = keys.Voucher.FinalOwner,
+            OwnerAddress = fixture.Address,
+            WaitSeconds = 120,
+        });
+        RendezvousFixture.TestTransport registrationTransport = fixture.CreateTransport(server);
+        uint? accepted = null;
+        try
+        {
+            accepted = await registration.RunAsync(registrationTransport);
+        }
+        catch (CborContentException) when (!trusted)
+        {
+            FdoErrorMessageCodec.ErrorMessage error =
+                new FdoErrorMessageCodec().DecodeFdo11(registrationTransport.Messages[^1].Body);
+            await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidOwnershipVoucher);
+        }
+
+        await Assert.That(accepted).IsEqualTo(trusted ? (uint?)120 : null);
+        await Assert.That(fixture.Store.Writes).IsEqualTo(trusted ? 1 : 0);
+
+        var credential = new FdoDeviceInitializeCredential(
+            Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
+            FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(credential, 0, keys.DeviceSigningKey, metadata);
+        device.SetOwnerCertificateTrust(trust);
+        using var owner = new Fdo11OwnerReuseSession(
+            voucher.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
+            keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        int proofs = 0;
+        var transport = new ReuseTransport((version, type, body, _) =>
+        {
+            if (type == FdoTo2MessageType.ProveDevice11)
+            {
+                proofs++;
+            }
+
+            return ValueTask.FromResult(owner.Process(version, type, body));
+        }, false);
+
+        bool rejected = false;
+        try
+        {
+            await device.RunAsync(transport);
+        }
+        catch (CryptographicException) when (!trusted)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsEqualTo(!trusted);
+        await Assert.That(proofs).IsEqualTo(trusted ? 1 : 0);
+        await Assert.That(device.Done2Authenticated).IsEqualTo(trusted);
+    }
+
+    [Test]
     public async Task StreamDeviceAdvertisesOnlyBodiesThatFitTheTo2Envelope()
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))

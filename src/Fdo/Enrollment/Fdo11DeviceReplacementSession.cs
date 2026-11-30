@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 
@@ -100,6 +101,9 @@ public sealed class Fdo11DeviceReplacementSession
     public bool Done2Authenticated => _session.Done2Authenticated;
 
     internal Fdo11RendezvousTlsPins? BypassTlsPins => _session.BypassTlsPins;
+
+    /// <inheritdoc cref="Fdo11DeviceReuseSession.SetOwnerCertificateTrust"/>
+    public void SetOwnerCertificateTrust(Fdo11OwnerCertificateTrust trust) => _session.SetOwnerCertificateTrust(trust);
 
     /// <inheritdoc cref="Fdo11DeviceReuseSession.AdvertiseServiceInfoMetadata"/>
     public void AdvertiseServiceInfoMetadata(string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields) =>

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
@@ -38,6 +39,7 @@ public sealed class Fdo11DeviceReuseSession
     private readonly FdoCoseSignatureAlgorithm _signatureAlgorithm;
     private readonly IFdoDeviceReplacementHandler? _replacementHandler;
     private Fdo11ServiceInfoExchange.MetadataModule? _metadataModule;
+    private Fdo11OwnerCertificateTrust? _ownerCertificateTrust;
     private ushort _localMessageLimit;
     private bool _started;
 
@@ -153,6 +155,24 @@ public sealed class Fdo11DeviceReuseSession
     internal bool ActivationStarted { get; private set; }
     internal FdoDeviceReplacementCredential? ActivatedReplacement { get; private set; }
     internal bool Done2Authenticated { get; private set; }
+
+    /// <summary>Sets independent trust for the current Owner's voucher X5CHAIN.</summary>
+    /// <remarks>Call once before running. The policy does not replace voucher or TLS checks.</remarks>
+    /// <param name="trust">The host's trust policy for the current Owner certificate path.</param>
+    /// <exception cref="InvalidOperationException">The session already started or a policy is already set.</exception>
+    public void SetOwnerCertificateTrust(Fdo11OwnerCertificateTrust trust)
+    {
+        ArgumentNullException.ThrowIfNull(trust);
+        lock (_sync)
+        {
+            if (_started || _ownerCertificateTrust is not null)
+            {
+                throw new InvalidOperationException("Set Owner certificate trust once before starting the session.");
+            }
+
+            _ownerCertificateTrust = trust;
+        }
+    }
 
     /// <summary>Opts in to advertising one read-only text metadata module for this run.</summary>
     /// <remarks>
@@ -277,6 +297,12 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> ownerKey = await Fdo11To2OwnerProofCodec.AuthenticateCandidateAsync(
             candidate, entries, guid, manufacturerHash, hmacAlgorithm,
             _credential.VoucherHmacSecret.ComputeAsync, redirect, cancellationToken).ConfigureAwait(false);
+        if (_ownerCertificateTrust is { } trust)
+        {
+            using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+                .Decode(ownerKey);
+            trust.Validate(owner);
+        }
 
         using IFdoPairedKeyExchange exchange = FdoKeyExchangeSuites.IsDh(_exchangeSuite)
             ? FdoKeyExchangeSuites.CreateFdo11Dh(_exchangeSuite)

@@ -34,8 +34,7 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
 {
     private readonly FdoPublicKeyCodec _keys;
     private readonly ReadOnlyMemory<byte> _manufacturerKey;
-    private readonly byte[] _trustAnchor;
-    private readonly X509RevocationMode _revocationMode;
+    private readonly FdoPinnedCertificatePath _path;
 
     public FdoPinnedDeviceTrustPolicy(
         ReadOnlyMemory<byte> manufacturerKey,
@@ -50,10 +49,8 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
 
         _keys = new FdoPublicKeyCodec(allowFdo11CoseKey);
         using FdoPublicKeyCodec.DecodedKey decoded = _keys.Decode(manufacturerKey);
-        using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(trustAnchor);
         _manufacturerKey = decoded.Encoded.ToArray();
-        _trustAnchor = certificate.RawData;
-        _revocationMode = revocationMode;
+        _path = new FdoPinnedCertificatePath(trustAnchor, revocationMode);
     }
 
     public void Validate(FdoOwnerDeviceTrustEvidence evidence)
@@ -72,12 +69,37 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
             throw new CryptographicException("The voucher manufacturer key is not trusted.");
         }
 
-        var certificates = new List<X509Certificate2>(evidence.DeviceCertificates.Count);
+        _path.Validate(evidence.DeviceCertificates, "Device");
+    }
+}
+
+[UnsupportedOSPlatform("browser")]
+internal sealed class FdoPinnedCertificatePath
+{
+    private readonly byte[] _trustAnchor;
+    private readonly X509RevocationMode _revocationMode;
+
+    public FdoPinnedCertificatePath(ReadOnlyMemory<byte> trustAnchor, X509RevocationMode revocationMode)
+    {
+        using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(trustAnchor);
+        _trustAnchor = certificate.RawData;
+        _revocationMode = revocationMode;
+    }
+
+    public void Validate(
+        IReadOnlyList<ReadOnlyMemory<byte>> encodedCertificates, string role, bool requireSigning = false)
+    {
+        var certificates = new List<X509Certificate2>(encodedCertificates.Count);
         try
         {
-            foreach (ReadOnlyMemory<byte> encoded in evidence.DeviceCertificates)
+            foreach (ReadOnlyMemory<byte> encoded in encodedCertificates)
             {
                 certificates.Add(FdoDerEncoding.LoadCertificate(encoded));
+            }
+
+            if (requireSigning)
+            {
+                FdoDerEncoding.RequireSigningKeyUsage(certificates[0]);
             }
 
             using X509Certificate2 anchor = FdoDerEncoding.LoadCertificate(_trustAnchor);
@@ -95,7 +117,8 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
 
             if (!chain.Build(certificates[0]))
             {
-                throw new CryptographicException("The Device certificate path did not validate against the configured trust anchor.");
+                throw new CryptographicException(
+                    $"The {role} certificate path did not validate against the configured trust anchor.");
             }
 
             int pathLength = chain.ChainElements.Count;
@@ -103,14 +126,16 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
                 (pathLength != certificates.Count && pathLength != certificates.Count + 1) ||
                 !chain.ChainElements[pathLength - 1].Certificate.RawData.AsSpan().SequenceEqual(_trustAnchor))
             {
-                throw new CryptographicException("The Device certificate path does not match the supplied chain and trust anchor.");
+                throw new CryptographicException(
+                    $"The {role} certificate path does not match the supplied chain and trust anchor.");
             }
 
             for (int i = 0; i < certificates.Count; i++)
             {
                 if (!chain.ChainElements[i].Certificate.RawData.AsSpan().SequenceEqual(certificates[i].RawData))
                 {
-                    throw new CryptographicException("The Device certificate path does not match the supplied chain order.");
+                    throw new CryptographicException(
+                        $"The {role} certificate path does not match the supplied chain order.");
                 }
             }
         }

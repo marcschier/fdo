@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Ownership;
 
 namespace Fdo.Rendezvous;
 
@@ -300,6 +301,9 @@ public sealed class FdoRendezvousServerOptions
 
     /// <summary>Revocation behavior for the Device attestation chain.</summary>
     public required X509RevocationMode DeviceRevocationMode { get; init; }
+
+    /// <summary>Optional independent validation of current Owner X5CHAIN in FDO 1.1.</summary>
+    public Fdo11OwnerCertificateTrust? Fdo11OwnerCertificateTrust { get; init; }
 
     /// <summary>Host-owned durable registration store.</summary>
     public IFdoRendezvousRegistrationStore? RegistrationStore { get; init; }

@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
+using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.Transport;
 
@@ -28,6 +29,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 {
     private readonly FdoRendezvousCodec _codec = new();
     private readonly FdoPinnedDeviceTrustPolicy _trustPolicy;
+    private readonly Fdo11OwnerCertificateTrust? _ownerCertificateTrust;
     private readonly IFdoRendezvousRegistrationStore? _store;
     private readonly IFdoAtomicRendezvousRegistrationStore? _atomicStore;
     private readonly IFdoRendezvousRegistrationAdmission? _admission;
@@ -65,6 +67,12 @@ public sealed class FdoRendezvousServerSession : IDisposable
         }
 
         WireVersion = options.ProtocolVersion;
+        if (WireVersion != 101 && options.Fdo11OwnerCertificateTrust is not null)
+        {
+            throw new ArgumentException("The selected Owner certificate policy requires FDO 1.1.", nameof(options));
+        }
+
+        _ownerCertificateTrust = options.Fdo11OwnerCertificateTrust;
         if (WireVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
@@ -453,6 +461,15 @@ public sealed class FdoRendezvousServerSession : IDisposable
         ReadOnlyMemory<byte> payload;
         try
         {
+            _ownerCertificateTrust?.Validate(key);
+        }
+        catch (CryptographicException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.InvalidOwnershipVoucher);
+        }
+
+        try
+        {
             payload = Fdo11To0Codec.VerifyRedirectSignature(submission.EncodedRedirect, key);
         }
         catch (CryptographicException)
@@ -818,6 +835,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         {
             using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
                 .Decode(registration.EncodedOwnerKey);
+            _ownerCertificateTrust?.Validate(key);
             Fdo11To0Codec.VerifyStoredRedirect(registration.SignedRedirect, key);
             RequireBodySize(registration.SignedRedirect);
             return;

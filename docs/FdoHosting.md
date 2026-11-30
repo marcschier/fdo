@@ -113,6 +113,15 @@ SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result
 must fit the 65,535-byte and 255-entry limits.
 
+For FDO 1.1, configure `Fdo11OwnerCertificateTrust` on the Device session
+and Rendezvous server to validate the current voucher Owner's X5CHAIN.
+Supply a private trust anchor independently of the Device attestation
+anchor and select offline revocation or `NoCheck` explicitly. The check
+requires the supplied certificates in path order and does not download
+issuers. It does not replace voucher signatures or TLS authentication.
+Bare Owner keys still use the voucher checks; this policy does not require
+certificate encoding or validate certificates for past Owners.
+
 For an authorized FDO 1.1 return, the current Owner can sign an extension
 back to an earlier Owner. `RestoreFdo11ReturnedVoucher` verifies the whole
 returned chain against the known Device GUID and manufacturer key before
