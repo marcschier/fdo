@@ -26,6 +26,7 @@ internal static partial class Program
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11DiReverse = args.Length == 2 && args[1] == "--fdo11-di-reverse";
+        bool fdo11LookupReverse = args.Length == 2 && args[1] == "--fdo11-to1-reverse";
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
         bool fdo11RegisterReverse = args.Length == 2 && args[1] == "--fdo11-to0-reverse";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
@@ -35,7 +36,7 @@ internal static partial class Program
         bool fdo11ReplaceDh = args.Length == 2 && args[1] == "--fdo11-replace-dh";
         bool fdo11Replace = args.Length == 2 &&
             (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256 || fdo11ReplaceAsym || fdo11ReplaceDh);
-        bool fdo11 = fdo11DiOnly || fdo11DiReverse || fdo11Register || fdo11RegisterReverse ||
+        bool fdo11 = fdo11DiOnly || fdo11DiReverse || fdo11LookupReverse || fdo11Register || fdo11RegisterReverse ||
             fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
@@ -43,15 +44,17 @@ internal static partial class Program
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-di-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-reuse|" +
+                "[--fdo11-di|--fdo11-di-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
+                "--fdo11-reuse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh]");
             return 2;
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-        if (fdo11DiReverse)
+        if (fdo11DiReverse || fdo11LookupReverse)
         {
-            return await RunReverseDeviceInitializeAsync(address, timeout.Token).ConfigureAwait(false);
+            return await RunReverseDeviceInitializeAsync(address, fdo11LookupReverse, timeout.Token)
+                .ConfigureAwait(false);
         }
 
         if (fdo11Register || fdo11RegisterReverse)

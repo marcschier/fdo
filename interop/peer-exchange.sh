@@ -6,7 +6,7 @@ set -euo pipefail
 export HOME=/scratch TMPDIR=/scratch
 cd /scratch
 probe=(timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/ "$@")
-if [[ ${1:-} == --fdo11-to0-reverse || ${1:-} == --fdo11-di-reverse ]]; then
+if [[ ${1:-} == --fdo11-*-reverse ]]; then
     exec "${probe[@]}"
 fi
 

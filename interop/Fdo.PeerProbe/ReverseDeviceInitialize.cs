@@ -10,6 +10,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Initialization;
+using Fdo.Ownership;
+using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.Transport.Http;
 
@@ -19,9 +21,11 @@ internal static partial class Program
 {
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
-    private static async Task<int> RunReverseDeviceInitializeAsync(Uri address, CancellationToken cancellationToken)
+    private static async Task<int> RunReverseDeviceInitializeAsync(
+        Uri address, bool runLookup, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
+        string phase = "DI";
         try
         {
             using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -59,14 +63,90 @@ internal static partial class Program
                 cancellationToken).ConfigureAwait(false);
             Console.WriteLine(
                 "version=101 phase=DI outcome=complete device=go manufacturer=dotnet credential=installed");
+            if (runLookup)
+            {
+                phase = "TO1";
+                await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             return 0;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            Console.Error.WriteLine($"version=101 phase=DI outcome=rejected reason={exception.GetType().Name}");
+            Console.Error.WriteLine($"version=101 phase={phase} outcome=rejected reason={exception.GetType().Name}");
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
+    }
+
+    private static async Task RunReverseDeviceLookupAsync(
+        HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original, ECDsa manufacturerKey,
+        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, CancellationToken cancellationToken)
+    {
+        const uint lifetime = 120;
+        using ECDsa ownerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        FdoTransferredOwnershipVoucher voucher =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturerKey, ownerKey);
+        ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
+        var store = new ReverseRegistrationStore();
+        var options = new FdoRendezvousServerOptions
+        {
+            ProtocolVersion = 101,
+            TrustedManufacturerKey = manufacturerPublicKey,
+            DeviceTrustAnchor = trustAnchor.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            RegistrationStore = store,
+            MaxWaitSeconds = lifetime,
+            MaxVoucherEntries = 1,
+            MaxMessageSize = MaxMessageSize,
+            TimeProvider = new FixtureClock(now),
+            UseProvisionalPairedProfile = false,
+        };
+        var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = voucher.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = manufacturerPublicKey,
+            DeviceTrustAnchor = trustAnchor.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = ownerKey,
+            OwnerAddress = new FdoRendezvousAddress(IPAddress.Loopback.GetAddressBytes(), null,
+                (ushort)address.Port, FdoRendezvousTransportProtocol.Http),
+            WaitSeconds = lifetime,
+            MaxMessageSize = MaxMessageSize,
+            UseProvisionalPairedProfile = false,
+        });
+        using var registrar = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.OwnerRegistration);
+        using var registrarBinding = FdoHttpServerSession.ForRendezvous(registrar, MaxMessageSize);
+        (_, uint wait) = await ExchangeReverseAsync(listener, registrarBinding,
+            token => FdoHttp.RunOwnerRendezvousAsync(owner, address, MaxMessageSize, token).AsTask(),
+            cancellationToken).ConfigureAwait(false);
+        FdoRendezvousRegistration registered = store.Registration
+            ?? throw new InvalidOperationException("The .NET Owner did not register the Go Device.");
+        if (wait != lifetime || !registrar.FinalResponseHandoffConfirmed ||
+            !registered.DeviceGuid.Span.SequenceEqual(original.DeviceGuid.Span))
+        {
+            throw new InvalidOperationException("The .NET Owner registration did not match the Go Device.");
+        }
+
+        using var resolver = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.DeviceLookup);
+        using var resolverBinding = FdoHttpServerSession.ForRendezvous(resolver, MaxMessageSize);
+        (FdoHttpServerResponse redirect, string output) = await ExchangeReverseAsync(listener, resolverBinding,
+            token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-rv-only", "-kex", "ECDH256"),
+            cancellationToken).ConfigureAwait(false);
+        if (!resolver.FinalResponseHandoffConfirmed ||
+            redirect.MessageType != (ushort)FdoRendezvousMessageType.Redirect ||
+            !redirect.EncodedBody.Span.SequenceEqual(registered.SignedRedirect.Span) ||
+            !output.Contains("TO1 Blob:", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The Go Device did not retrieve the registered .NET Owner redirect.");
+        }
+
+        Console.WriteLine("version=101 phase=TO1 outcome=complete device=go rendezvous=dotnet");
     }
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(

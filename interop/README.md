@@ -28,6 +28,11 @@ key hash, and loopback rendezvous directive, and that its secret reproduces
 the voucher HMAC. The credential stays in disposable container scratch
 storage and is not printed. This mode does not start TO1 or TO2.
 
+Pass `--fdo11-to1-reverse` to continue from reverse DI. A .NET Owner registers
+the voucher with .NET Rendezvous. The pinned Go Device then performs TO1
+and stops without connecting to the Owner. The fixture checks the final
+response handoff and that TO1 returned the exact registered redirect.
+
 Pass `--fdo11-to0` to initialize a fresh voucher in .NET, register it over
 HTTP with the unmodified Go Rendezvous server, and look it up in a separate
 TO1 session. The fresh GUID and expected Owner address distinguish this
