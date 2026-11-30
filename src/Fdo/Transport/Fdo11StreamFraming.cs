@@ -13,7 +13,7 @@ namespace Fdo.Transport;
 /// <summary>Reads and writes an FDO 1.1 envelope on a host-owned TCP or TLS stream.</summary>
 internal static class Fdo11StreamFraming
 {
-    // At the limit: array (1), length (3), TO2 type (2), version (2), empty header map (1).
+    /// <summary>Body capacity after the array (1), length (3), type (2), version (2), and header map (1).</summary>
     internal const ushort MaxTokenlessTo2BodySize = ushort.MaxValue - 9;
 
     private const int PrefixLength = 4;
