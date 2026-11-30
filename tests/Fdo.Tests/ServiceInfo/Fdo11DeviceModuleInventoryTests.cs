@@ -48,8 +48,11 @@ public sealed class Fdo11DeviceModuleInventoryTests
             ProgrammingEnvironments = "bin:py3",
             MudUrl = "https://device.example/mud.json",
         };
-        var entries = new List<Entry>(Fdo11DeviceModuleInventory.EncodeMetadata(metadata, 1));
-        entries.Add(Fdo11DeviceModuleInventory.EncodeModuleRange(["devmod"], 0, 1));
+        Entry[] entries =
+        [
+            .. Fdo11DeviceModuleInventory.EncodeMetadata(metadata, 1),
+            Fdo11DeviceModuleInventory.EncodeModuleRange(["devmod"], 0, 1),
+        ];
 
         await Assert.That(Convert.ToHexString(entries.Single(entry => entry.Key == "devmod:sn").EncodedValue.Span))
             .IsEqualTo(encodedSerial);

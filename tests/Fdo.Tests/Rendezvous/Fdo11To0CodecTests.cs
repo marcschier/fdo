@@ -1362,7 +1362,7 @@ public sealed class Fdo11To0CodecTests
             return ValueTask.CompletedTask;
         }
 
-        public IFdoDeviceInitializeHmacSecret ReopenSecret() => new FixtureHmac((byte[])_secret.Bytes.Clone());
+        public FixtureHmac ReopenSecret() => new((byte[])_secret.Bytes.Clone());
     }
 
     private sealed class FixtureHmac(
