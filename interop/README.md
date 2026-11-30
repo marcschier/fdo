@@ -18,10 +18,11 @@ The probe reports `version=101 phase=DI outcome=complete` only after it
 installs the fixture credential. It does not follow the voucher's
 rendezvous instructions in this mode. Pass `--fdo11-to1` instead to query
 the same loopback server and check its untrusted HTTP redirect. This mode
-does not follow the redirect or start TO2. The **Go peer interoperability**
-workflow runs both modes and the adapted 2.0 exchange in separate jobs with
-separate logs. The [coverage matrix](../docs/Fdo11Coverage.md) tracks the
-evidence still needed.
+does not follow the redirect or start TO2. Pass `--fdo11-reuse` to also run
+ECDH/AES-128-GCM TO2 with credential reuse and check the protected Done2.
+The **Go peer interoperability** workflow runs each mode and the adapted
+2.0 exchange in separate jobs with separate logs. The
+[coverage matrix](../docs/Fdo11Coverage.md) tracks the evidence still needed.
 
 ## FDO 2.0 adapted fixture
 

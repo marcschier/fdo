@@ -3,8 +3,8 @@
 
 set -euo pipefail
 
-if [[ $# < 1 || $# > 2 || ( $# == 2 && $2 != --fdo11-di && $2 != --fdo11-to1 ) ]]; then
-    echo "Usage: run-go-peer.sh <directory containing fdo-go-peer and probe/> [--fdo11-di|--fdo11-to1]" >&2
+if [[ $# < 1 || $# > 2 || ( $# == 2 && $2 != --fdo11-di && $2 != --fdo11-to1 && $2 != --fdo11-reuse ) ]]; then
+    echo "Usage: run-go-peer.sh <artifact directory> [--fdo11-di|--fdo11-to1|--fdo11-reuse]" >&2
     exit 2
 fi
 

@@ -100,6 +100,20 @@ public static class FdoHttp
         return await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Runs certificate-backed FDO 1.1 TO2 with credential reuse over HTTP or HTTPS.</summary>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner base URI authorized by the host.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static async ValueTask RunFdo11DeviceReuseAsync(
+        Fdo11DeviceReuseSession device, Uri baseAddress, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust: null);
+        IFdoDeviceTransport transport = CreateSession(client, baseAddress,
+            FdoProtocolKind.TransferOwnership2, ushort.MaxValue, FdoProtocolVersion.V11).CreateDeviceTransport();
+        await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Runs one paired Owner TO0 registration.</summary>
     /// <param name="owner">The Owner session for this exchange.</param>
     /// <param name="baseAddress">The HTTP or HTTPS base URI for the exchange.</param>

@@ -245,7 +245,7 @@ internal sealed class FdoHttpClientSession
         bool paired,
         CancellationToken cancellationToken)
     {
-        if (!FdoMessageTypes.IsRequest(Protocol, messageType))
+        if (!FdoMessageTypes.IsRequest(Protocol, messageType, Version))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(messageType),
@@ -253,7 +253,8 @@ internal sealed class FdoHttpClientSession
                 "The message type is not a request of this FDO sub-protocol.");
         }
 
-        if (!paired && FdoMessageTypes.RequiresUnavailableTo2Protection(Protocol, messageType))
+        if (!paired && (FdoMessageTypes.RequiresUnavailableTo2Protection(Protocol, messageType) ||
+            (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2)))
         {
             throw new NotSupportedException($"FDO message type {messageType} requires unavailable TO2 session protection.");
         }
@@ -267,7 +268,7 @@ internal sealed class FdoHttpClientSession
             (Version != FdoProtocolVersion.V20 &&
              !(Version == FdoProtocolVersion.V11 &&
                Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0 or
-                   FdoProtocolKind.TransferOwnership1))))
+                   FdoProtocolKind.TransferOwnership1 or FdoProtocolKind.TransferOwnership2))))
         {
             throw new ArgumentException(
                 "The selected paired version is not supported or the body exceeds uint16.", nameof(body));
@@ -579,7 +580,7 @@ internal sealed class FdoHttpClientSession
                 response.StatusCode);
         }
 
-        if (!FdoMessageTypes.IsResponse(Protocol, type))
+        if (!FdoMessageTypes.IsResponse(Protocol, type, Version))
         {
             throw new FdoTransportException(
                 FdoTransportFailure.InvalidResponse,
@@ -802,7 +803,7 @@ internal sealed class FdoHttpClientSession
         {
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            return new FdoOwnerResponse(200, (FdoTo2MessageType)response.MessageType, response.Body);
+            return new FdoOwnerResponse(protocolVersion, (FdoTo2MessageType)response.MessageType, response.Body);
         }
 
         public async ValueTask SendErrorAsync(

@@ -45,7 +45,7 @@ remove those rows.
 | [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | Version-specific codecs cover plaintext shapes, continuation, and post-completion keepalives. The `devmod` codec writes required metadata and module ranges and reconstructs the bounded inventory. Role integration, size-based batching, module activation, and peer exchange remain open. |
 | [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The plaintext codec and turn checker check the single-nonce Device completion after Owner-done. Authenticated completion, the Done2 nonce check, and durable credential transitions remain open. |
 | [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | Exercise credential replacement, voucher extension and transfer to a second Owner, plus non-resale behavior. |
-| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Test reuse with unchanged credential/voucher and distinguish it from replacement after authenticated completion. |
+| [§7][reuse] | Credential Reuse Protocol | Device, Owner | An opt-in Device role supports certificate-backed ECDH/AES-128-GCM reuse through authenticated Done2, with only devmod. The Owner role, replacement and other suite paths remain open. |
 
 The Windows Release `FdoCborCodecTests` run passed 93 cases on each of
 `net10.0` and `net11.0`, including the exact version-101 envelope, rejection

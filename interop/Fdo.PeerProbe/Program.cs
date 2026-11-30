@@ -23,12 +23,13 @@ internal static class Program
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
-        bool fdo11 = fdo11DiOnly || fdo11Lookup;
+        bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
+        bool fdo11 = fdo11DiOnly || fdo11Lookup || fdo11Reuse;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
-            Console.Error.WriteLine("Usage: Fdo.PeerProbe http://127.0.0.1:<port>/ [--fdo11-di|--fdo11-to1]");
+            Console.Error.WriteLine("Usage: Fdo.PeerProbe <loopback URL> [--fdo11-di|--fdo11-to1|--fdo11-reuse]");
             return 2;
         }
 
@@ -94,7 +95,7 @@ internal static class Program
                 throw new InvalidOperationException("The redirect does not match the authorized loopback peer.");
             }
 
-            if (fdo11Lookup)
+            if (fdo11)
             {
                 if (result.ProtocolVersion != 101 || result.SignedRedirect.IsEmpty)
                 {
@@ -102,6 +103,15 @@ internal static class Program
                 }
 
                 Console.WriteLine("version=101 phase=TO1 outcome=complete");
+                if (fdo11Reuse)
+                {
+                    phase = "TO2";
+                    var reuse = new Fdo11DeviceReuseSession(credential, result, attestationKey,
+                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"));
+                    await FdoHttp.RunFdo11DeviceReuseAsync(reuse, address, timeout.Token).ConfigureAwait(false);
+                    Console.WriteLine("version=101 phase=TO2 outcome=complete disposition=reuse");
+                }
+
                 return 0;
             }
 

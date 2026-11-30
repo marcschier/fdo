@@ -1,5 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+using Fdo.Enrollment;
+
 namespace Fdo.Transport;
 
 /// <summary>
@@ -104,6 +106,14 @@ internal static class FdoMessageTypes
         _ => false,
     };
 
+    public static bool IsRequest(FdoProtocolKind protocol, ushort messageType, FdoProtocolVersion version) =>
+        protocol == FdoProtocolKind.TransferOwnership2 && version == FdoProtocolVersion.V11
+            ? (FdoTo2MessageType)messageType is FdoTo2MessageType.HelloDevice11 or
+                FdoTo2MessageType.GetOVNextEntry11 or FdoTo2MessageType.ProveDevice11 or
+                FdoTo2MessageType.DeviceServiceInfoReady11 or FdoTo2MessageType.DeviceServiceInfo11 or
+                FdoTo2MessageType.Done11
+            : IsRequest(protocol, messageType);
+
     /// <summary>
     /// Identifies requests that require unavailable TO2 session protection.
     /// ServiceInfo request bodies also have unresolved ReplacementHMac semantics.
@@ -134,4 +144,12 @@ internal static class FdoMessageTypes
             or TO2DoneAck20,
         _ => false,
     };
+
+    public static bool IsResponse(FdoProtocolKind protocol, ushort messageType, FdoProtocolVersion version) =>
+        protocol == FdoProtocolKind.TransferOwnership2 && version == FdoProtocolVersion.V11
+            ? (FdoTo2MessageType)messageType is FdoTo2MessageType.ProveOVHdr11 or
+                FdoTo2MessageType.OVNextEntry11 or FdoTo2MessageType.SetupDevice11 or
+                FdoTo2MessageType.OwnerServiceInfoReady11 or FdoTo2MessageType.OwnerServiceInfo11 or
+                FdoTo2MessageType.Done2
+            : IsResponse(protocol, messageType);
 }
