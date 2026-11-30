@@ -293,10 +293,11 @@ internal sealed class FdoHttpClientSession
             if (paired && result.Kind != FdoHttpResponseKind.Message)
             {
                 if (result.Kind == FdoHttpResponseKind.Error &&
-                    Protocol == FdoProtocolKind.TransferOwnership2 && _authorization is not null)
+                    Protocol == FdoProtocolKind.TransferOwnership2 &&
+                    (Version == FdoProtocolVersion.V11 || _authorization is not null))
                 {
-                    // The Device role authenticates this Error on its live
-                    // channel. The HTTP session has ended either way.
+                    // The Device role decides whether this turn requires the
+                    // Error to be protected. The HTTP session has already ended.
                     return result;
                 }
 

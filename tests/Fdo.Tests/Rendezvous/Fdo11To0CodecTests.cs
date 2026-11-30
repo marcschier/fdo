@@ -86,8 +86,52 @@ public sealed class Fdo11To0CodecTests
                 original, keys.Voucher.FinalOwner, header.ManufacturerKey, keys.RootCertificate.RawData,
                 X509RevocationMode.NoCheck, 1))).IsTrue();
             await CheckInitialOwnerReplacementAsync(credential, keys, original, header, metadata);
+            await CheckOwnerErrorProtectionAsync(credential, keys, original, header, metadata);
         }
     }
+
+    private static async Task CheckOwnerErrorProtectionAsync(
+        FdoDeviceInitializeCredential credential, AuthenticationFixture keys, ReadOnlyMemory<byte> original,
+        Fdo11VoucherHeader header, FdoDeviceMetadata metadata)
+    {
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata);
+        FdoTransportFailure? failure = null;
+        try
+        {
+            await device.RunAsync(new ReuseTransport(
+                (version, type, _, _) => ValueTask.FromResult(PlainError(version, type)), false));
+        }
+        catch (FdoTransportException exception)
+        {
+            failure = exception.Failure;
+        }
+
+        await Assert.That(failure).IsEqualTo((FdoTransportFailure?)FdoTransportFailure.PeerError);
+
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(original, keys.Voucher.Manufacturer,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 1);
+        var secondDevice = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata);
+        var unprotected = new ReuseTransport((version, type, body, _) => ValueTask.FromResult(
+            type == FdoTo2MessageType.ProveDevice11 ? PlainError(version, type) : owner.Process(version, type, body)),
+            false);
+        bool rejected = false;
+        try
+        {
+            await secondDevice.RunAsync(unprotected);
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(unprotected.DeviceServiceInfoRequests).IsEqualTo(0);
+    }
+
+    private static FdoOwnerResponse PlainError(ushort version, FdoTo2MessageType previous) =>
+        new(version, FdoTo2MessageType.Error, new FdoErrorMessageCodec().Encode(100, (byte)previous, correlationId: 7));
 
     private static async Task CheckInitialOwnerReplacementAsync(
         FdoDeviceInitializeCredential credential, AuthenticationFixture keys, ReadOnlyMemory<byte> original,

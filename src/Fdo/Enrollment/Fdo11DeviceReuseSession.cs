@@ -163,7 +163,7 @@ public sealed class Fdo11DeviceReuseSession
             ushort.MaxValue, guid, nonce, _exchangeSuite, (int)_cipher, signature));
         ReadOnlyMemory<byte> ownerProof = await ExchangeAsync(transport,
             FdoTo2MessageType.HelloDevice11, hello, FdoTo2MessageType.ProveOVHdr11,
-            ushort.MaxValue, cancellationToken).ConfigureAwait(false);
+            ushort.MaxValue, channel: null, cancellationToken).ConfigureAwait(false);
         Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
             ownerProof, hello.Span, nonce);
         if (candidate.EntryCount == 0 && redirect is not null)
@@ -213,7 +213,7 @@ public sealed class Fdo11DeviceReuseSession
         {
             ReadOnlyMemory<byte> response = await ExchangeAsync(transport,
                 FdoTo2MessageType.GetOVNextEntry11, FdoTo2VoucherEntryCodec.EncodeRequest(i),
-                FdoTo2MessageType.OVNextEntry11, ownerLimit, cancellationToken).ConfigureAwait(false);
+                FdoTo2MessageType.OVNextEntry11, ownerLimit, channel: null, cancellationToken).ConfigureAwait(false);
             entries[i] = FdoTo2VoucherEntryCodec.DecodeResponse(cbor, response, i);
         }
 
@@ -227,7 +227,7 @@ public sealed class Fdo11DeviceReuseSession
         CancellationToken cancellationToken)
     {
         ReadOnlyMemory<byte> response = await ExchangeAsync(transport, FdoTo2MessageType.ProveDevice11, prove,
-            FdoTo2MessageType.SetupDevice11, ownerLimit, cancellationToken).ConfigureAwait(false);
+            FdoTo2MessageType.SetupDevice11, ownerLimit, channel, cancellationToken).ConfigureAwait(false);
         byte[] setup = channel.Open(response);
         Fdo11To2SetupCodec.Setup selection;
         try
@@ -280,7 +280,7 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         ReadOnlyMemory<byte> doneResponse = await ExchangeAsync(transport, FdoTo2MessageType.Done11, sealedDone,
-            FdoTo2MessageType.Done2, ownerLimit, cancellationToken).ConfigureAwait(false);
+            FdoTo2MessageType.Done2, ownerLimit, channel, cancellationToken).ConfigureAwait(false);
         byte[] done = channel.Open(doneResponse);
         try
         {
@@ -380,13 +380,13 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> plaintext, FdoTo2MessageType expectedType, int limit, CancellationToken cancellationToken)
     {
         ReadOnlyMemory<byte> response = await ExchangeAsync(transport, requestType, channel.Seal(plaintext),
-            expectedType, limit, cancellationToken).ConfigureAwait(false);
+            expectedType, limit, channel, cancellationToken).ConfigureAwait(false);
         return channel.Open(response);
     }
 
     private static async ValueTask<ReadOnlyMemory<byte>> ExchangeAsync(
         IFdoDeviceTransport transport, FdoTo2MessageType requestType, ReadOnlyMemory<byte> request,
-        FdoTo2MessageType expectedType, int limit, CancellationToken cancellationToken)
+        FdoTo2MessageType expectedType, int limit, IFdoTo2PairedChannel? channel, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         RequireRequestSize(request, limit);
@@ -404,13 +404,48 @@ public sealed class Fdo11DeviceReuseSession
         }
         cancellationToken.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> body = response.EncodedBody;
-        if (response.ProtocolVersion != Version || response.MessageType != expectedType || body.IsEmpty)
+        if (response.ProtocolVersion != Version || body.IsEmpty)
         {
             throw new CborContentException(
-                "The response version, type, or body is invalid for this FDO 1.1 turn.");
+                "The response version or body is invalid for this FDO 1.1 turn.");
+        }
+
+        if (response.MessageType == FdoTo2MessageType.Error)
+        {
+            throw ReadOwnerError(body, requestType, channel);
+        }
+
+        if (response.MessageType != expectedType)
+        {
+            throw new CborContentException("The response type is invalid for this FDO 1.1 turn.");
         }
 
         return body;
+    }
+
+    private static FdoTransportException ReadOwnerError(
+        ReadOnlyMemory<byte> body, FdoTo2MessageType requestType, IFdoTo2PairedChannel? channel)
+    {
+        byte[]? opened = channel?.Open(body);
+        try
+        {
+            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(
+                opened is null ? body : opened);
+            if (error.PreviousMessageId != (ushort)requestType)
+            {
+                throw new CborContentException("The FDO 1.1 Owner Error does not name the preceding request.");
+            }
+
+            return new FdoTransportException(FdoTransportFailure.PeerError,
+                "The Owner ended the FDO 1.1 exchange with an Error.");
+        }
+        finally
+        {
+            if (opened is not null)
+            {
+                CryptographicOperations.ZeroMemory(opened);
+            }
+        }
     }
 
     private static void RequireRequestSize(ReadOnlyMemory<byte> request, int limit)
