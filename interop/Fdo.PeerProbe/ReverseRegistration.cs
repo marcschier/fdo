@@ -119,13 +119,18 @@ internal static partial class Program
         }
     }
 
-    private static async Task<(FdoHttpServerResponse Response, T Result)> ExchangeReverseAsync<T>(
+    private static Task<(FdoHttpServerResponse Response, T Result)> ExchangeReverseAsync<T>(
         HttpListener listener, FdoHttpServerSession binding, Func<CancellationToken, Task<T>> runClient,
+        CancellationToken cancellationToken) =>
+        ExchangeReverseAsync(token => ServeReversePeerAsync(listener, binding, token), runClient, cancellationToken);
+
+    private static async Task<(TServer Response, TClient Result)> ExchangeReverseAsync<TServer, TClient>(
+        Func<CancellationToken, Task<TServer>> runServer, Func<CancellationToken, Task<TClient>> runClient,
         CancellationToken cancellationToken)
     {
         using var exchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task<FdoHttpServerResponse> server = ServeReversePeerAsync(listener, binding, exchange.Token);
-        Task<T> client = runClient(exchange.Token);
+        Task<TServer> server = runServer(exchange.Token);
+        Task<TClient> client = runClient(exchange.Token);
         Task first = await Task.WhenAny(server, client).ConfigureAwait(false);
         if (!first.IsCompletedSuccessfully)
         {
@@ -146,9 +151,9 @@ internal static partial class Program
     }
 
     private static async Task<FdoHttpServerResponse> ServeReversePeerAsync(
-        HttpListener listener, FdoHttpServerSession binding, CancellationToken cancellationToken)
+        HttpListener listener, FdoHttpServerSession binding, CancellationToken cancellationToken, int maxRequests = 2)
     {
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < maxRequests; i++)
         {
             HttpListenerContext context = await listener.GetContextAsync().WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -206,7 +211,7 @@ internal static partial class Program
             }
         }
 
-        throw new InvalidOperationException("The reverse exchange did not complete in two requests.");
+        throw new InvalidOperationException("The reverse exchange exceeded its request limit.");
     }
 
     private static Task<string> RunGoOwnerAsync(CancellationToken cancellationToken, params string[] arguments) =>

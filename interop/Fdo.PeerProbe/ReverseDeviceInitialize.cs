@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
@@ -22,7 +23,7 @@ internal static partial class Program
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, CancellationToken cancellationToken)
+        Uri address, bool runLookup, bool runReplacement, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
         string phase = "DI";
@@ -59,15 +60,16 @@ internal static partial class Program
             }
 
             ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
-            await VerifyGoDeviceCredentialAsync(credentialPath, voucher, manufacturerPublicKey, rendezvousInfo,
+            await VerifyGoDeviceCredentialAsync(credentialPath, voucher.DeviceGuid, voucher.EncodedVoucherHeaderTag,
+                voucher.EncodedVoucherHeaderHmac, manufacturerPublicKey, rendezvousInfo,
                 cancellationToken).ConfigureAwait(false);
             Console.WriteLine(
                 "version=101 phase=DI outcome=complete device=go manufacturer=dotnet credential=installed");
-            if (runLookup)
+            if (runLookup || runReplacement)
             {
-                phase = "TO1";
+                phase = runReplacement ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    cancellationToken).ConfigureAwait(false);
+                    runReplacement, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -82,7 +84,8 @@ internal static partial class Program
 
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original, ECDsa manufacturerKey,
-        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, CancellationToken cancellationToken)
+        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement,
+        CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
         using ECDsa ownerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -135,6 +138,13 @@ internal static partial class Program
 
         using var resolver = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.DeviceLookup);
         using var resolverBinding = FdoHttpServerSession.ForRendezvous(resolver, MaxMessageSize);
+        if (runReplacement)
+        {
+            await RunReverseDeviceReplacementAsync(listener, resolverBinding, registered, voucher, ownerKey,
+                trustAnchor, address, credentialPath, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         (FdoHttpServerResponse redirect, string output) = await ExchangeReverseAsync(listener, resolverBinding,
             token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-rv-only", "-kex", "ECDH256"),
             cancellationToken).ConfigureAwait(false);
@@ -147,6 +157,53 @@ internal static partial class Program
         }
 
         Console.WriteLine("version=101 phase=TO1 outcome=complete device=go rendezvous=dotnet");
+    }
+
+    private static async Task RunReverseDeviceReplacementAsync(
+        HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
+        FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, X509Certificate2 trustAnchor,
+        Uri address, string credentialPath, CancellationToken cancellationToken)
+    {
+        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var nextAddress = new UriBuilder(address) { Port = address.Port == 8081 ? 8080 : 8081 };
+        byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(nextAddress.Uri);
+        var commit = new ReverseReplacementCommit();
+        using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, ownerKey,
+            registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck,
+            replacementKey, rendezvousInfo, commit);
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, MaxMessageSize);
+        (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
+            ServeLookupAndReplacementAsync,
+            token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-kex", "ECDH256", "-cipher", "A128GCM"),
+            cancellationToken).ConfigureAwait(false);
+        FdoOwnerReplacementCommit persisted = commit.Voucher
+            ?? throw new InvalidOperationException("The .NET Owner did not commit a replacement voucher.");
+        if (done.MessageType != (ushort)FdoTo2MessageType.Done2 || !binding.IsComplete ||
+            !owner.CommitStarted || !ReferenceEquals(persisted, owner.CommittedReplacement) ||
+            !persisted.PreviousDeviceGuid.Span.SequenceEqual(registration.DeviceGuid.Span) ||
+            persisted.ReplacementDeviceGuid.Span.SequenceEqual(registration.DeviceGuid.Span) ||
+            !output.Contains("Success", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The Go Device and .NET Owner did not complete replacement.");
+        }
+
+        await VerifyGoDeviceCredentialAsync(credentialPath, persisted.ReplacementDeviceGuid,
+            persisted.EncodedVoucherHeaderTag, persisted.EncodedVoucherHeaderHmac,
+            new FdoPublicKeyCodec().Encode(replacementKey), rendezvousInfo, cancellationToken).ConfigureAwait(false);
+        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced");
+
+        async Task<FdoHttpServerResponse> ServeLookupAndReplacementAsync(CancellationToken token)
+        {
+            FdoHttpServerResponse redirect = await ServeReversePeerAsync(listener, resolver, token)
+                .ConfigureAwait(false);
+            if (redirect.MessageType != (ushort)FdoRendezvousMessageType.Redirect ||
+                !redirect.EncodedBody.Span.SequenceEqual(registration.SignedRedirect.Span))
+            {
+                throw new InvalidOperationException("TO1 returned a different redirect from the registered voucher.");
+            }
+
+            return await ServeReversePeerAsync(listener, binding, token, maxRequests: 16).ConfigureAwait(false);
+        }
     }
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(
@@ -217,7 +274,8 @@ internal static partial class Program
     }
 
     private static async Task VerifyGoDeviceCredentialAsync(
-        string path, FdoManufacturerInitializeVoucher voucher, ReadOnlyMemory<byte> manufacturerPublicKey,
+        string path, ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> headerTag,
+        ReadOnlyMemory<byte> encodedHmac, ReadOnlyMemory<byte> manufacturerPublicKey,
         ReadOnlyMemory<byte> rendezvousInfo, CancellationToken cancellationToken)
     {
         await using FileStream file = File.OpenRead(path);
@@ -235,7 +293,7 @@ internal static partial class Program
             // Go flattens the embedded DeviceCredential fields into its on-disk blob.
             if (reader.ReadStartArray() != 8 || !reader.ReadBoolean() || reader.ReadUInt32() != 101 ||
                 reader.ReadTextString() != ReverseDeviceInfo ||
-                !reader.ReadDefiniteLengthByteString().Span.SequenceEqual(voucher.DeviceGuid.Span) ||
+                !reader.ReadDefiniteLengthByteString().Span.SequenceEqual(guid.Span) ||
                 !reader.ReadEncodedValue().Span.SequenceEqual(rendezvousInfo.Span) ||
                 reader.ReadStartArray() != 2 || reader.ReadInt32() != -16 ||
                 !reader.ReadDefiniteLengthByteString().Span.SequenceEqual(SHA256.HashData(manufacturerPublicKey.Span)))
@@ -247,8 +305,8 @@ internal static partial class Program
             ReadOnlyMemory<byte> secret = reader.ReadDefiniteLengthByteString();
             reader.SkipValue(); // The private key remains opaque to the probe.
             reader.ReadEndArray();
-            var header = new CborReader(voucher.EncodedVoucherHeaderTag, CborConformanceMode.Canonical);
-            var hmac = new CborReader(voucher.EncodedVoucherHeaderHmac, CborConformanceMode.Canonical);
+            var header = new CborReader(headerTag, CborConformanceMode.Canonical);
+            var hmac = new CborReader(encodedHmac, CborConformanceMode.Canonical);
             if (secret.Length != 32 || hmac.ReadStartArray() != 2 || hmac.ReadInt32() != 5 ||
                 !CryptographicOperations.FixedTimeEquals(hmac.ReadDefiniteLengthByteString().Span,
                     HMACSHA256.HashData(secret.Span, header.ReadDefiniteLengthByteString().Span)))
@@ -261,6 +319,23 @@ internal static partial class Program
         finally
         {
             CryptographicOperations.ZeroMemory(blob);
+        }
+    }
+
+    private sealed class ReverseReplacementCommit : IFdoOwnerReplacementHandler
+    {
+        public FdoOwnerReplacementCommit? Voucher { get; private set; }
+
+        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Voucher is not null)
+            {
+                throw new InvalidOperationException("The fixture permits exactly one replacement commit.");
+            }
+
+            Voucher = replacement;
+            return ValueTask.CompletedTask;
         }
     }
 }

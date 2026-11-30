@@ -33,6 +33,13 @@ the voucher with .NET Rendezvous. The pinned Go Device then performs TO1
 and stops without connecting to the Owner. The fixture checks the final
 response handoff and that TO1 returned the exact registered redirect.
 
+Pass `--fdo11-replace-reverse` to let the Go Device follow the redirect and
+run ECDH256/AES-128-GCM TO2 with a .NET Owner. The fixture requires a
+replacement voucher commit and Done2 handoff, then reopens the Go credential
+and checks the new GUID, rendezvous directive, Owner key hash, and matching
+voucher HMAC. The Go CLI preserves its existing HMAC secret. The fixture
+does not qualify fresh secret generation or durable .NET Owner storage.
+
 Pass `--fdo11-to0` to initialize a fresh voucher in .NET, register it over
 HTTP with the unmodified Go Rendezvous server, and look it up in a separate
 TO1 session. The fresh GUID and expected Owner address distinguish this
