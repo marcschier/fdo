@@ -69,7 +69,7 @@ internal static class Fdo11ServiceInfoDispatch
 
     public sealed class Device
     {
-        private readonly Dictionary<string, DeviceModule> _modules = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, DeviceModule> _modules = [];
 
         public Device(IReadOnlyList<KeyValuePair<string, IFdo11DeviceServiceInfoModule>> modules)
         {
