@@ -140,7 +140,7 @@ internal static partial class Program
         string path, FdoManufacturerInitializeVoucher voucher, ReadOnlyMemory<byte> manufacturerPublicKey,
         ReadOnlyMemory<byte> rendezvousInfo, CancellationToken cancellationToken)
     {
-        using FileStream file = File.OpenRead(path);
+        await using FileStream file = File.OpenRead(path);
         long length = file.Length;
         if (length is <= 0 or > MaxMessageSize)
         {

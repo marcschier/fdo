@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Formats.Cbor;
 using System.Text;
 using Fdo.Cryptography;
@@ -26,6 +27,11 @@ internal static class Fdo11ServiceInfoExchange
 
     /// <summary>Ready plaintext limits and general protected-body limits, by sender.</summary>
     /// <remarks>The protected-length predictor must match the role's channel.</remarks>
+    /// <param name="MaxDevicePlaintextBytes">The Owner's Device ServiceInfo plaintext limit.</param>
+    /// <param name="MaxOwnerPlaintextBytes">The Device's Owner ServiceInfo plaintext limit.</param>
+    /// <param name="MaxDeviceSealedBytes">The Owner's protected-message receive limit.</param>
+    /// <param name="MaxOwnerSealedBytes">The Device's protected-message receive limit.</param>
+    /// <param name="SealedLength">Predicts the encoded protected body length.</param>
     public sealed record Limits(
         int MaxDevicePlaintextBytes,
         int MaxOwnerPlaintextBytes,
@@ -96,6 +102,7 @@ internal static class Fdo11ServiceInfoExchange
         });
 
         /// <summary>Processes the authenticated Owner plaintext; no application work occurs mid-transfer.</summary>
+        /// <param name="plaintext">The authenticated and decrypted Owner ServiceInfo body.</param>
         public void ReceiveOwner(ReadOnlyMemory<byte> plaintext) => _wire.Run(() =>
         {
             FdoTo2ServiceInfoCodec.OwnerServiceInfo message = _wire.State.RecordOwner(plaintext);
@@ -200,6 +207,7 @@ internal static class Fdo11ServiceInfoExchange
         public bool IsDone { get; private set; }
 
         /// <summary>Processes the authenticated Device plaintext and returns the next Owner plaintext.</summary>
+        /// <param name="plaintext">The authenticated and decrypted Device ServiceInfo body.</param>
         public ReadOnlyMemory<byte> ReceiveDevice(ReadOnlyMemory<byte> plaintext) => _wire.Run(() =>
         {
             FdoTo2ServiceInfoCodec.DeviceServiceInfo message = _wire.State.RecordDevice(plaintext);
@@ -253,7 +261,7 @@ internal static class Fdo11ServiceInfoExchange
         }
     }
 
-    private static IReadOnlyList<Entry> EncodeMetadata(
+    private static List<Entry> EncodeMetadata(
         string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
@@ -290,7 +298,7 @@ internal static class Fdo11ServiceInfoExchange
         return result;
     }
 
-    private static IReadOnlyList<KeyValuePair<string, string>>? ReadMetadata(
+    private static ReadOnlyCollection<KeyValuePair<string, string>>? ReadMetadata(
         IReadOnlyList<Entry> entries, string module)
     {
         if (entries.Count == 0 || entries[0].Key != module + ":" + Active)
