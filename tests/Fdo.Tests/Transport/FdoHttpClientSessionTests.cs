@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Serialization;
 using Fdo.Transport;
 using Fdo.Transport.Http;
 
@@ -585,6 +586,25 @@ public sealed class FdoHttpClientSessionTests
         await Assert.That(error.ContentType).IsEqualTo("application/cbor");
         await Assert.That(session.IsTerminated).IsTrue();
         await CatchAsync<InvalidOperationException>(() => session.SendErrorAsync(RequestBody));
+    }
+
+    [Test]
+    public async Task Version101RejectsANonemptyErrorAcknowledgmentAndTerminates()
+    {
+        var handler = new ScriptedHandler()
+            .Respond(_ => ScriptedHandler.Message(FdoMessageTypes.TO0HelloAck, ResponseBody, "token-1"))
+            .Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ResponseBody) });
+        using var client = new FdoHttpClient(handler);
+        var session = new FdoHttpClientSession(
+            client, BaseAddress, FdoProtocolKind.TransferOwnership0, FdoProtocolVersion.V11);
+        await session.SendAsync(FdoMessageTypes.TO0Hello, RequestBody);
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            100, (byte)FdoMessageTypes.TO0HelloAck, correlationId: 7);
+
+        FdoTransportException exception = await CatchAsync<FdoTransportException>(() => session.SendErrorAsync(error));
+
+        await Assert.That(exception.Failure).IsEqualTo(FdoTransportFailure.InvalidResponse);
+        await Assert.That(session.IsTerminated).IsTrue();
     }
 
     [Test]

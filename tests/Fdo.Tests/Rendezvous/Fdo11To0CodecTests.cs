@@ -34,6 +34,35 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    public async Task HttpErrorAcknowledgmentEndsTheVersion101RegistrationWithoutWriting()
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        using var listener = new LoopbackHttpServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var binding = FdoHttpServerSession.ForRendezvous(
+            fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101));
+        var serving = listener.ServeSessionAsync(binding, timeout.Token);
+        using FdoHttpClient client = FdoHttpClient.CreatePaired();
+        var session = new FdoHttpClientSession(
+            client, listener.Address, FdoProtocolKind.TransferOwnership0, FdoProtocolVersion.V11);
+
+        FdoHttpResponse hello = await session.SendAsync(
+            FdoMessageTypes.TO0Hello, Fdo11To0Codec.EncodeHello(), timeout.Token);
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            100, (byte)FdoMessageTypes.TO0HelloAck, correlationId: 7);
+        await session.SendErrorAsync(error, timeout.Token);
+        var requests = await serving;
+
+        await Assert.That(hello.MessageType).IsEqualTo(FdoMessageTypes.TO0HelloAck);
+        await Assert.That(requests.Count).IsEqualTo(2);
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(!string.IsNullOrEmpty(requests[1].Authorization)).IsTrue();
+        await Assert.That(session.IsTerminated).IsTrue();
+        await Assert.That(fixture.Store.Writes).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments(2048, true)]
     [Arguments(2048, false)]
     [Arguments(3072, false)]

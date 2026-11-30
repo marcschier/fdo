@@ -333,11 +333,11 @@ internal sealed class FdoHttpClientSession
     /// <summary>
     /// Reports a problem found in a server response by sending an FDO Error
     /// message (§5.1.1) and terminates the session. The server answers with
-    /// an empty body, which is not read.
+    /// an empty body. The version-101 path validates that acknowledgment.
     /// </summary>
     /// <param name="errorMessage">The CBOR ErrorMessage body.</param>
     /// <param name="cancellationToken">Cancels the exchange.</param>
-    /// <exception cref="NotSupportedException">FDO 2.0 Error sending is not implemented.</exception>
+    /// <exception cref="NotSupportedException">This operation does not send protected TO2 Errors.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session is terminated or another exchange is in progress. §5.1.1
     /// forbids an Error in answer to an Error.
@@ -346,9 +346,10 @@ internal sealed class FdoHttpClientSession
     /// <exception cref="ArgumentException">An FDO Error message body must not be empty.</exception>
     public async Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default)
     {
-        if (Version == FdoProtocolVersion.V20)
+        if (Version == FdoProtocolVersion.V20 ||
+            (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2))
         {
-            throw new NotSupportedException("FDO 2.0 Error handling and phase-specific protection are not implemented.");
+            throw new NotSupportedException("This operation only sends unprotected FDO Error messages.");
         }
 
         if (errorMessage.IsEmpty)
@@ -357,6 +358,18 @@ internal sealed class FdoHttpClientSession
         }
 
         errorMessage = ValidateOutboundBody(errorMessage, nameof(errorMessage));
+        if (Version == FdoProtocolVersion.V11)
+        {
+            try
+            {
+                _ = new FdoErrorMessageCodec().DecodeFdo11(errorMessage);
+            }
+            catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+            {
+                throw new ArgumentException("The FDO 1.1 Error body is invalid.", nameof(errorMessage), exception);
+            }
+        }
+
         EnterExchange();
         try
         {
@@ -369,6 +382,14 @@ internal sealed class FdoHttpClientSession
                 throw new FdoTransportException(
                     FdoTransportFailure.UnexpectedStatus,
                     "The server rejected the FDO Error message.",
+                    response.StatusCode);
+            }
+
+            if (Version == FdoProtocolVersion.V11 &&
+                !(await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false)).IsEmpty)
+            {
+                throw new FdoTransportException(
+                    FdoTransportFailure.InvalidResponse, "The FDO 1.1 Error acknowledgment must be empty.",
                     response.StatusCode);
             }
         }

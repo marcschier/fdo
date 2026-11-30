@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Cbor;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -14,6 +15,7 @@ using System.Threading.Tasks;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 
 namespace Fdo.Transport.Http;
 
@@ -312,6 +314,14 @@ public sealed class FdoHttpServerSession : IDisposable
             admitted = true;
             cancellationToken.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> body = await ReadBodyAsync(request, cancellationToken).ConfigureAwait(false);
+            if (messageType == FdoMessageTypes.Error && _version == FdoProtocolVersion.V11)
+            {
+                FdoHttpServerResponse acknowledgement = AcknowledgeFdo11Error(body);
+                completed = true;
+                DisposeCore();
+                return acknowledgement;
+            }
+
             ServerMessage response = await _process(messageType, body, request.ObservedSource, cancellationToken)
                 .ConfigureAwait(false);
             if (response.Type == FdoMessageTypes.Error &&
@@ -449,6 +459,32 @@ public sealed class FdoHttpServerSession : IDisposable
         return new FdoHttpServerResponse(FdoMessageTypes.Error, authorization, response.Body, 500);
     }
 
+    private bool AcceptsErrorRequest => _authorization is not null &&
+        (_version == FdoProtocolVersion.V11
+            ? _protocol != FdoProtocolKind.TransferOwnership2
+            : _protocol == FdoProtocolKind.TransferOwnership2);
+
+    private FdoHttpServerResponse AcknowledgeFdo11Error(ReadOnlyMemory<byte> body)
+    {
+        FdoErrorMessageCodec.ErrorMessage error;
+        try
+        {
+            error = new FdoErrorMessageCodec(_maxRequestBytes).DecodeFdo11(body);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            throw new FdoTransportException(
+                FdoTransportFailure.InvalidRequest, "The FDO 1.1 Error body is invalid.", innerException: exception);
+        }
+
+        if (error.PreviousMessageId != _pendingResponseType)
+        {
+            throw InvalidRequest("The FDO 1.1 Error does not identify the preceding response.");
+        }
+
+        return new FdoHttpServerResponse(FdoMessageTypes.Error, _authorization!, ReadOnlyMemory<byte>.Empty);
+    }
+
     private ushort ValidateRequest(FdoHttpServerRequest request)
     {
         ArgumentNullException.ThrowIfNull(request.Method);
@@ -467,9 +503,7 @@ public sealed class FdoHttpServerSession : IDisposable
             !ushort.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out ushort type) ||
             !suffix.SequenceEqual(type.ToString(CultureInfo.InvariantCulture)) ||
             !(FdoMessageTypes.IsRequest(_protocol, type, _version) ||
-              (type == FdoMessageTypes.Error && _version == FdoProtocolVersion.V20 &&
-               _protocol == FdoProtocolKind.TransferOwnership2 &&
-               _authorization is not null)))
+              (type == FdoMessageTypes.Error && AcceptsErrorRequest)))
         {
             throw InvalidRequest("The HTTP route has an invalid FDO version or request type.");
         }
