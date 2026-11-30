@@ -74,7 +74,11 @@ internal static class Program
             if (!body.IsEmpty)
             {
                 http.ContentType = "application/cbor";
-                http.Headers.Authorization = response.Authorization;
+                if (response.Authorization is string authorization)
+                {
+                    http.Headers.Authorization = authorization;
+                }
+
                 http.Headers["Message-Type"] = response.MessageType.ToString(CultureInfo.InvariantCulture);
                 await http.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
             }

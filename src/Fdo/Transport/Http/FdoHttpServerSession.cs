@@ -73,11 +73,10 @@ public sealed class FdoHttpServerRequest
 
 /// <summary>A detached HTTP response for one paired FDO request.</summary>
 /// <remarks>
-/// The host sends <see cref="StatusCode"/>, <see cref="Authorization"/> as
-/// Authorization and, when the body is not empty, <see cref="MessageType"/>
+/// The host sends <see cref="StatusCode"/>, <see cref="Authorization"/> if present
+/// and, when the body is not empty, <see cref="MessageType"/>
 /// as Message-Type and the body as application/cbor. The authorization value
-/// is a bearer secret. Status 500 carries a protected TO2 Error or an
-/// authenticated TO0 permission rejection; status 200
+/// is a bearer secret. Status 500 carries a terminal Error; status 200
 /// with an empty body accepts a terminal FDO Error. Both end the binding, so
 /// the host sends them once and does not confirm handoff.
 /// </remarks>
@@ -86,7 +85,7 @@ public sealed class FdoHttpServerResponse
     private readonly byte[] _encodedBody;
 
     internal FdoHttpServerResponse(
-        ushort messageType, string authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200)
+        ushort messageType, string? authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200)
     {
         MessageType = messageType;
         Authorization = authorization;
@@ -103,8 +102,8 @@ public sealed class FdoHttpServerResponse
     /// <summary>The numeric FDO response type.</summary>
     public ushort MessageType { get; }
 
-    /// <summary>The session's bearer authorization value.</summary>
-    public string Authorization { get; }
+    /// <summary>The session's bearer authorization value, or null if no session token was allocated.</summary>
+    public string? Authorization { get; }
 
     /// <summary>The exact encoded FDO response body.</summary>
     public ReadOnlyMemory<byte> EncodedBody => (byte[])_encodedBody.Clone();
@@ -433,10 +432,13 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private FdoHttpServerResponse CreateTerminalResponse(ushort requestType, ServerMessage response)
     {
-        // A TO2 Error POST gets an empty 200. A role-generated Error response
-        // to an authenticated request carries the Error body with status 500.
-        string authorization = _authorization
-            ?? throw new InvalidOperationException("The paired role returned an FDO Error before a session existed.");
+        // A version-101 Error can reject the initial request before a token exists.
+        string? authorization = _authorization;
+        if (authorization is null && (_version != FdoProtocolVersion.V11 || requestType == FdoMessageTypes.Error))
+        {
+            throw new InvalidOperationException("The paired role returned an FDO Error before a session existed.");
+        }
+
         if (response.Version != _version.Value)
         {
             throw new InvalidOperationException("The paired role returned an invalid FDO Error.");

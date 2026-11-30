@@ -178,7 +178,11 @@ internal static partial class Program
                 response.StatusCode = reply.StatusCode;
                 response.ContentType = "application/cbor";
                 response.KeepAlive = false;
-                response.Headers["Authorization"] = reply.Authorization;
+                if (reply.Authorization is string authorization)
+                {
+                    response.Headers["Authorization"] = authorization;
+                }
+
                 response.Headers["Message-Type"] = reply.MessageType.ToString(CultureInfo.InvariantCulture);
                 response.ContentLength64 = body.Length;
                 await response.OutputStream.WriteAsync(body, cancellationToken).ConfigureAwait(false);

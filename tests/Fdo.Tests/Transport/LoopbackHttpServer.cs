@@ -94,9 +94,10 @@ internal sealed class LoopbackHttpServer : IDisposable
 
             byte[] responseBody = (transformResponse?.Invoke(response) ?? response.EncodedBody).ToArray();
             string status = response.StatusCode == 500 ? "500 Internal Server Error" : "200 OK";
+            string authorizationHeader = response.Authorization is string token ? $"Authorization: {token}\r\n" : "";
             string messageHeaders = responseBody.Length == 0 ? string.Empty :
                 $"Message-Type: {response.MessageType.ToString(CultureInfo.InvariantCulture)}\r\n" +
-                $"Authorization: {response.Authorization}\r\nContent-Type: application/cbor\r\n";
+                $"{authorizationHeader}Content-Type: application/cbor\r\n";
             byte[] responseHeader = Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 {status}\r\n{messageHeaders}" +
                 $"Content-Length: {responseBody.Length.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\n\r\n");

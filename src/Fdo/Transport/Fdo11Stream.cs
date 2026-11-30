@@ -173,7 +173,7 @@ public static class Fdo11Stream
 
     private static StreamResponse To2Response(FdoOwnerResponse response) =>
         new((ushort)response.MessageType, response.EncodedBody,
-            response.MessageType is FdoTo2MessageType.Done2 or FdoTo2MessageType.Error);
+            response.MessageType == FdoTo2MessageType.Done2);
 
     private static async ValueTask ServeAsync(
         Stream stream, IDisposable role, Action? confirm,
@@ -200,6 +200,12 @@ public static class Fdo11Stream
                 }
 
                 await WriteAsync(stream, response.Type, response.Body, cancellationToken).ConfigureAwait(false);
+                if (response.Type == FdoMessageTypes.Error)
+                {
+                    throw new FdoTransportException(FdoTransportFailure.InvalidRequest,
+                        "The FDO 1.1 stream request was rejected and the Owner sent a terminal Error.");
+                }
+
                 confirm?.Invoke();
                 previousResponse = response.Type;
             }

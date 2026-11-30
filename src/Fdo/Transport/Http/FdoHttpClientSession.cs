@@ -633,6 +633,15 @@ internal sealed class FdoHttpClientSession
         // An Error terminates the run whether or not its body is usable.
         _terminated = true;
 
+        if (Version == FdoProtocolVersion.V11 && _authorization is not null &&
+            !string.Equals(ReadAuthorization(response), _authorization, StringComparison.Ordinal))
+        {
+            throw new FdoTransportException(
+                FdoTransportFailure.Authorization,
+                "The HTTP Error does not carry the active session token.",
+                response.StatusCode);
+        }
+
         ushort? messageType = ReadMessageType(response);
         if (messageType is ushort type && type != FdoMessageTypes.Error)
         {
