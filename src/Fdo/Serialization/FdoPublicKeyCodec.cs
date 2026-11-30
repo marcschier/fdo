@@ -21,6 +21,7 @@ public sealed class FdoPublicKeyCodec
     private const int X509Encoding = 1;
     private const int X5ChainEncoding = 2;
     private const int CoseKeyEncoding = 3;
+    private const byte CoseKeyIdLabel = 2;
     internal const int Rsa2048Restricted = 1;
     internal const int RsaPkcs = 5;
     private const int Secp256R1 = 10;
@@ -200,12 +201,13 @@ public sealed class FdoPublicKeyCodec
         bool p256 = keyType == Secp256R1;
         FdoCoseSignatureAlgorithm algorithm = p256 ? FdoCoseSignatureAlgorithm.ES256 : FdoCoseSignatureAlgorithm.ES384;
         var reader = new CborReader(body, CborConformanceMode.Canonical);
-        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (4 or 5) ||
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (4 or 5 or 6) ||
             !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 2))
         {
             throw new CborContentException("An FDO COSE public key must use the supported EC2 field set.");
         }
 
+        ReadOptionalCoseKeyId(reader);
         if (reader.PeekState() == CborReaderState.UnsignedInteger &&
             (!ReadCoseInteger(reader, 3) || !ReadCoseInteger(reader, (int)algorithm)))
         {
@@ -245,6 +247,21 @@ public sealed class FdoPublicKeyCodec
             ? reader.PeekState() == CborReaderState.UnsignedInteger && reader.ReadUInt64() == (ulong)value
             : reader.PeekState() == CborReaderState.NegativeInteger &&
                 reader.ReadCborNegativeIntegerRepresentation() == (ulong)(-1 - value);
+
+    private static void ReadOptionalCoseKeyId(CborReader reader)
+    {
+        if (reader.PeekState() == CborReaderState.UnsignedInteger &&
+            reader.PeekEncodedValue().Span[0] == CoseKeyIdLabel)
+        {
+            _ = reader.ReadUInt32();
+            if (reader.PeekState() != CborReaderState.ByteString)
+            {
+                throw new CborContentException("A COSE key identifier must be a byte string.");
+            }
+
+            _ = reader.ReadDefiniteLengthByteString();
+        }
+    }
 
     private static byte[] ReadCoordinate(CborReader reader, int size)
     {
@@ -406,12 +423,13 @@ public sealed class FdoPublicKeyCodec
         int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> body)
     {
         var reader = new CborReader(body, CborConformanceMode.Canonical);
-        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (3 or 4) ||
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (3 or 4 or 5) ||
             !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 3))
         {
             throw new CborContentException("An FDO RSA COSE public key must use the RSA public field set.");
         }
 
+        ReadOptionalCoseKeyId(reader);
         int? advertisedAlgorithm = null;
         if (reader.PeekState() == CborReaderState.UnsignedInteger)
         {

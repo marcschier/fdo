@@ -14,6 +14,66 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoPublicKeyCodecTests
 {
     [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task Fdo11CoseKeyRetainsByteStringKeyIdWithoutChangingPublicKey(bool useRsa, bool malformed)
+    {
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        using AsymmetricAlgorithm privateKey = useRsa ? RSA.Create(2048) : CreateKey(256);
+        ReadOnlyMemory<byte> plain = privateKey is RSA rsa
+            ? codec.EncodeFdo11CoseKey(rsa, restricted: true)
+            : codec.EncodeFdo11CoseKey((ECDsa)privateKey);
+        var reader = new CborReader(plain, CborConformanceMode.Canonical);
+        _ = reader.ReadStartArray();
+        int keyType = reader.ReadInt32();
+        int encoding = reader.ReadInt32();
+        int fields = reader.ReadStartMap() ?? throw new InvalidOperationException("Expected a definite COSE key.");
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteInt32(keyType);
+        writer.WriteInt32(encoding);
+        writer.WriteStartMap(fields + 2);
+        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        writer.WriteInt32(2);
+        if (malformed)
+        {
+            writer.WriteTextString("untrusted-label");
+        }
+        else
+        {
+            writer.WriteByteString([0, 0xFF, 1]);
+        }
+
+        writer.WriteInt32(3);
+        writer.WriteInt32((int)(useRsa ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.ES256));
+        while (reader.PeekState() != CborReaderState.EndMap)
+        {
+            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        }
+
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        byte[] encoded = writer.Encode();
+        if (malformed)
+        {
+            await Assert.That(Throws<CborContentException>(() =>
+            {
+                using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(encoded);
+            })).IsTrue();
+            return;
+        }
+
+        using FdoPublicKeyCodec.DecodedKey original = codec.Decode(plain);
+        using FdoPublicKeyCodec.DecodedKey decorated = codec.Decode(encoded);
+        await Assert.That(decorated.HasSamePublicKey(original)).IsTrue();
+        await Assert.That(decorated.Encoded.Span.SequenceEqual(encoded)).IsTrue();
+    }
+
+    [Test]
     public async Task Fdo11RsaCoseKeyRejectsPrivateFieldsAndPaddedExponent()
     {
         using RSA rsa = RSA.Create(2048);

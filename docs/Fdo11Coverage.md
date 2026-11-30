@@ -114,7 +114,10 @@ Its TPM, file transfer, and firmware examples do not define additional
 wire modules. At `3cc9303`, [Windows and Linux managed CI][module-ci]
 exercised the host module handlers on .NET 10 and 11. The [12 Go jobs][module-peer]
 check the existing independent paths, not interoperability of a
-host-defined application module.
+host-defined application module. At `3581024`, [Windows and Linux
+managed CI][deactivate-ci] also checked Owner-driven deactivation and
+the distinction between a malformed voucher-entry request (100) and
+a valid request for the wrong entry (101).
 
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
@@ -214,6 +217,7 @@ servicing, other platforms, or production bindings.
 [final-error-peer]: https://github.com/marcschier/fdo/actions/runs/46474160538
 [module-ci]: https://github.com/marcschier/fdo/actions/runs/46477983078
 [module-peer]: https://github.com/marcschier/fdo/actions/runs/46477975450
+[deactivate-ci]: https://github.com/marcschier/fdo/actions/runs/46478909059
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
