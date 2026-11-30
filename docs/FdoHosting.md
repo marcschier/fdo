@@ -705,6 +705,13 @@ requests to the same binding and protect tokens from disclosure.
 Use the response's `StatusCode` and return its `Authorization` value in
 the `Authorization` header. If `EncodedBody` isn't empty, send it as
 `application/cbor` and put `MessageType` in the `Message-Type` header.
+
+After confirming handoff of the final FDO 1.1 DI, TO0, or TO1 response,
+the HTTP host can keep the binding and token for a bounded interval to
+receive one Error naming that response. Route it to the same binding.
+It returns an empty acknowledgment and closes; it does not undo a
+voucher or registration write. `IsComplete` records handoff, not peer
+acceptance. The stream runner does not wait for a post-final report.
 Serialize request handling with response handoff. After sending a complete
 nonterminal response, call `ConfirmResponseSent`; do not confirm a response
 whose `IsTerminal` is true. Confirmation records the handoff, not peer

@@ -299,7 +299,7 @@ public sealed class FdoOwnerRendezvousSession
         }
         catch (CborContentException exception)
         {
-            await FdoRendezvousExchange.ReportFdo11HelloAckErrorAsync(
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
                 transport, FdoRendezvousMessageType.OwnerHelloAck, exception, _maxMessageSize, cancellationToken)
                 .ConfigureAwait(false);
             throw;
@@ -315,13 +315,23 @@ public sealed class FdoOwnerRendezvousSession
         ReadOnlyMemory<byte> accept = await FdoRendezvousExchange.SendAsync(
             101, transport, FdoRendezvousMessageType.OwnerSign, request,
             FdoRendezvousMessageType.AcceptOwner, _maxMessageSize, cancellationToken).ConfigureAwait(false);
-        return Fdo11To0Codec.ReadAcceptOwner(accept, _waitSeconds);
+        try
+        {
+            return Fdo11To0Codec.ReadAcceptOwner(accept, _waitSeconds);
+        }
+        catch (CborContentException exception)
+        {
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                transport, FdoRendezvousMessageType.AcceptOwner, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
     }
 }
 
 internal static class FdoRendezvousExchange
 {
-    public static ValueTask ReportFdo11HelloAckErrorAsync(
+    public static ValueTask ReportFdo11ResponseErrorAsync(
         IFdoRendezvousTransport transport, FdoRendezvousMessageType previous, Exception failure,
         ushort maxMessageSize, CancellationToken cancellationToken)
     {

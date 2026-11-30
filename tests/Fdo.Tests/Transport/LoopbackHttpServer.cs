@@ -56,10 +56,11 @@ internal sealed class LoopbackHttpServer : IDisposable
         ushort? dropResponseFor = null,
         Func<FdoHttpServerResponse, ReadOnlyMemory<byte>>? transformResponse = null,
         Action<RecordedRequest>? onRequest = null,
-        X509Certificate2? serverCertificate = null)
+        X509Certificate2? serverCertificate = null,
+        bool acceptFinalError = false)
     {
         var requests = new List<RecordedRequest>();
-        while (!session.IsComplete)
+        while (!session.IsComplete || acceptFinalError)
         {
             using TcpClient connection = await _listener.AcceptTcpClientAsync(cancellationToken);
             await using NetworkStream network = connection.GetStream();

@@ -285,6 +285,10 @@ public sealed class FdoHttpServerSession : IDisposable
     /// Processes a request and returns its response without confirming handoff.
     /// A failure after a request is admitted ends this binding.
     /// </summary>
+    /// <remarks>
+    /// After handing off the final version-101 DI, TO0 or TO1 response, a host can retain the
+    /// binding briefly to accept an Error naming that response. This does not undo durable writes.
+    /// </remarks>
     /// <param name="request">The request data for this exchange.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <exception cref="InvalidOperationException">
@@ -304,7 +308,10 @@ public sealed class FdoHttpServerSession : IDisposable
         bool completed = false;
         try
         {
-            RequireUsable(allowCompleted: _rendezvous?.CanRepeatLastRedirectPage == true);
+            bool finalClearError = _complete && _version == FdoProtocolVersion.V11 &&
+                _protocol != FdoProtocolKind.TransferOwnership2 &&
+                string.Equals(request.Target, _routePrefix + "255", StringComparison.Ordinal);
+            RequireUsable(allowCompleted: finalClearError || _rendezvous?.CanRepeatLastRedirectPage == true);
             if (_awaitingHandoff)
             {
                 throw new InvalidOperationException("Confirm the previous response handoff before another request.");

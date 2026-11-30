@@ -654,18 +654,22 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    public async Task Fdo11DeviceReportsMalformedRendezvousHelloAckWithTheNegotiatedToken()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11DeviceReportsMalformedRendezvousResponseWithTheNegotiatedToken(bool final)
     {
         using var keys = new AuthenticationFixture();
         const string token = "Bearer fixture";
-        var handler = new ScriptedHandler()
-            .Respond(_ =>
-            {
-                HttpResponseMessage response = ScriptedHandler.Message(31, [0x80], token);
-                response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/cbor");
-                return response;
-            })
-            .Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+        byte[] ack = final
+            ? Fdo11To1Codec.EncodeHelloAck(new byte[16], new Fdo11SignatureInfo(-7, default)).ToArray()
+            : [0x80];
+        var handler = new ScriptedHandler().Respond(_ => Reply(31, ack));
+        if (final)
+        {
+            handler.Respond(_ => Reply(33, [0x80]));
+        }
+
+        handler.Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
         using var client = new FdoHttpClient(handler);
         var session = new FdoHttpClientSession(
             client, new Uri("http://127.0.0.1:8080/"), FdoProtocolKind.TransferOwnership1, FdoProtocolVersion.V11);
@@ -687,14 +691,21 @@ public sealed class Fdo11To0CodecTests
         }
 
         await Assert.That(rejected).IsTrue();
-        await Assert.That(handler.Requests.Count).IsEqualTo(2);
-        RecordedRequest report = handler.Requests[1];
+        await Assert.That(handler.Requests.Count).IsEqualTo(final ? 3 : 2);
+        RecordedRequest report = handler.Requests[^1];
         await Assert.That(report.Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
         await Assert.That(report.Authorization).IsEqualTo(token);
         FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(report.Body);
         await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
-        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)31);
+        await Assert.That(error.PreviousMessageId).IsEqualTo(final ? (byte)33 : (byte)31);
         await Assert.That(session.IsTerminated).IsTrue();
+
+        static HttpResponseMessage Reply(ushort type, byte[] body)
+        {
+            HttpResponseMessage response = ScriptedHandler.Message(type, body, token);
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/cbor");
+            return response;
+        }
     }
 
     [Test]

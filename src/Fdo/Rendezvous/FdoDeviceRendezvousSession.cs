@@ -213,7 +213,17 @@ public sealed class FdoDeviceRendezvousSession
         ReadOnlyMemory<byte> response = await StartLookupAsync(transport, cancellationToken).ConfigureAwait(false);
         if (WireVersion == 101)
         {
-            return FdoDeviceRendezvousResult.FromFdo11Blob(_guid, response);
+            try
+            {
+                return FdoDeviceRendezvousResult.FromFdo11Blob(_guid, response);
+            }
+            catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+            {
+                await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                    transport, FdoRendezvousMessageType.Redirect, exception, _maxMessageSize, cancellationToken)
+                    .ConfigureAwait(false);
+                throw;
+            }
         }
 
         ReadOnlyMemory<byte> blob = _codec.ReadRedirect(response, allowDelegateChain: _delegated);
@@ -313,7 +323,7 @@ public sealed class FdoDeviceRendezvousSession
         }
         catch (Exception exception) when (exception is CborContentException or CryptographicException)
         {
-            await FdoRendezvousExchange.ReportFdo11HelloAckErrorAsync(
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
                 transport, FdoRendezvousMessageType.DeviceHelloAck, exception, _maxMessageSize, cancellationToken)
                 .ConfigureAwait(false);
             throw;

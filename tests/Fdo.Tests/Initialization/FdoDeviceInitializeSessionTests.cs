@@ -168,6 +168,48 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
+    public async Task Fdo11MalformedDoneReportsOneErrorWithoutInstallingOrUndoingThePersistedVoucher()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new LoopbackHttpServer();
+        fixture.AuthorizedHttpAddress = listener.Address;
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+                response.MessageType == 13 ? new byte[] { 0x81, 0x00 } : response.EncodedBody, acceptFinalError: true);
+
+        await CatchAsync<CborContentException>(() =>
+            FdoHttp.RunDeviceInitializeAsync(fixture.Device, listener.Address, 8192, timeout.Token).AsTask());
+        IReadOnlyList<RecordedRequest> requests = await serving;
+
+        await Assert.That(requests.Count).IsEqualTo(3);
+        RecordedRequest report = requests[2];
+        await Assert.That(report.Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        string token = requests[1].Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+        await Assert.That(report.Authorization).IsEqualTo(token);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(report.Body);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)13);
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Manufacturer.PersistedVoucher).IsNotNull();
+        await Assert.That(fixture.Device.CredentialStaged).IsTrue();
+        await Assert.That(fixture.Device.DoneReceived).IsFalse();
+        await Assert.That(fixture.Device.InstallationStarted).IsFalse();
+
+        await using var body = new MemoryStream(report.Body, writable: false);
+        await CatchAsync<ObjectDisposedException>(() => binding.ProcessAsync(new FdoHttpServerRequest
+        {
+            Method = "POST",
+            Target = "/fdo/101/msg/255",
+            ContentTypeValues = ["application/cbor"],
+            AuthorizationValues = [token],
+            ContentLength = report.Body.Length,
+            Body = body,
+        }).AsTask());
+    }
+
+    [Test]
     [Arguments(false, 200)]
     [Arguments(true, 200)]
     [Arguments(false, 101)]

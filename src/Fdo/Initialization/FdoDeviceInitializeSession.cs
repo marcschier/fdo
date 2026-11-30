@@ -370,16 +370,10 @@ public sealed class FdoDeviceInitializeSession
         catch (Exception exception) when (
             WireVersion == 101 &&
             response is { ProtocolVersion: 101, MessageType: previous } &&
-            transport is IFdo11ClearErrorTransport errorTransport &&
             exception is CborContentException or CryptographicException or NotSupportedException)
         {
-            ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
-                FdoErrorCodes.Classify(exception), (byte)previous, FdoErrorCodes.NewCorrelationId());
-            if (error.Length <= _maxMessageSize)
-            {
-                await errorTransport.SendClearErrorAsync(error, cancellationToken).ConfigureAwait(false);
-            }
-
+            await ReportFdo11ResponseErrorAsync(transport, previous, exception, cancellationToken)
+                .ConfigureAwait(false);
             throw;
         }
 
@@ -403,14 +397,39 @@ public sealed class FdoDeviceInitializeSession
         SetHmacSendStarted = true;
         response = await transport.SendAsync(
             WireVersion, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
-        ReadOnlyMemory<byte> body = RequireResponse(response, FdoDeviceInitializeMessageType.Done);
-        _codec.DecodeDone(body);
+        const FdoDeviceInitializeMessageType done = FdoDeviceInitializeMessageType.Done;
+        try
+        {
+            _codec.DecodeDone(RequireResponse(response, done));
+        }
+        catch (CborContentException exception) when (
+            WireVersion == 101 && response is { ProtocolVersion: 101, MessageType: done })
+        {
+            await ReportFdo11ResponseErrorAsync(transport, done, exception, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
         DoneReceived = true;
         cancellationToken.ThrowIfCancellationRequested();
         InstallationStarted = true;
         await _handler.InstallAsync(credential, cancellationToken).ConfigureAwait(false);
         InstalledCredential = credential;
         return credential;
+    }
+
+    private ValueTask ReportFdo11ResponseErrorAsync(
+        IFdoDeviceInitializeTransport transport, FdoDeviceInitializeMessageType previous, Exception failure,
+        CancellationToken cancellationToken)
+    {
+        if (transport is not IFdo11ClearErrorTransport errorTransport)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        return error.Length <= _maxMessageSize
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
     }
 
     private InitializeHeader ReadHeader(ReadOnlyMemory<byte> body)
