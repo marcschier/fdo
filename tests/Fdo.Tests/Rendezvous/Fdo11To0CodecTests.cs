@@ -5,8 +5,10 @@ using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
@@ -26,9 +28,11 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(bool replaceChallenge)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(
+        bool replaceChallenge, bool tamperDone2)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -37,7 +41,8 @@ public sealed class Fdo11To0CodecTests
             Convert.FromHexString("818182054A696C6F63616C686F7374"));
         var cbor = new FdoCborCodec();
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, cbor);
-        var hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]);
+        var secret = new FixtureHmac();
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(
             proposal.EncodedVoucherHeaderTag, hmac, proposal.EncodedDeviceCertificateChain);
         FdoTransferredOwnershipVoucher transferred = FdoOwnershipVoucherTransfer.ExtendFdo11(
@@ -120,6 +125,79 @@ public sealed class Fdo11To0CodecTests
             await Assert.That(result.CandidateAddress.DnsName).IsEqualTo(fixture.Address.DnsName);
             await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
             await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
+            await CheckProtectedReuseAsync(keys, transferred, header, result, secret, tamperDone2);
+        }
+    }
+
+    private static async Task CheckProtectedReuseAsync(
+        AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
+        FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        var credential = new FdoDeviceInitializeCredential(
+            Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
+            FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        var device = new Fdo11DeviceReuseSession(credential, result, keys.DeviceSigningKey,
+            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"));
+        using var owner = new Fdo11OwnerReuseSession(
+            transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
+            keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        var transport = new ReuseTransport(owner, tamperDone2);
+        bool completed = false;
+        try
+        {
+            await device.RunAsync(transport);
+            completed = true;
+        }
+        catch (CryptographicException) when (tamperDone2)
+        {
+        }
+
+        await Assert.That(transport.SentDone2).IsTrue();
+        await Assert.That(completed).IsEqualTo(!tamperDone2);
+    }
+
+    private sealed class FixtureHmac : IFdoDeviceInitializeHmacSecret
+    {
+        public byte[] Bytes { get; } = new byte[32];
+        public FdoDeviceHmacAlgorithm Algorithm => FdoDeviceHmacAlgorithm.HmacSha256;
+        public int KeySizeInBytes => Bytes.Length;
+
+        public ValueTask<ReadOnlyMemory<byte>> ComputeAsync(
+            ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(Bytes, data.Span));
+        }
+    }
+
+    private sealed class ReuseTransport(Fdo11OwnerReuseSession owner, bool tamperDone2) : IFdoDeviceTransport
+    {
+        public bool SentDone2 { get; private set; }
+
+        public ValueTask<FdoOwnerResponse> SendAsync(
+            ushort protocolVersion, FdoTo2MessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FdoOwnerResponse response = owner.Process(protocolVersion, messageType, encodedBody);
+            if (response.MessageType == FdoTo2MessageType.Done2)
+            {
+                SentDone2 = true;
+                if (tamperDone2)
+                {
+                    byte[] changed = response.EncodedBody.ToArray();
+                    changed[^1] ^= 1;
+                    response = new FdoOwnerResponse(response.ProtocolVersion, response.MessageType, changed);
+                }
+            }
+
+            return ValueTask.FromResult(response);
         }
     }
 

@@ -1,0 +1,316 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Formats.Cbor;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Fdo.Cryptography;
+using Fdo.Rendezvous;
+using Fdo.Serialization;
+using Fdo.ServiceInfo;
+using Fdo.Transport;
+
+namespace Fdo.Enrollment;
+
+/// <summary>Serves one opt-in FDO 1.1 TO2 reuse exchange using ECDSA, ECDH, and AES-128-GCM.</summary>
+/// <remarks>
+/// The host explicitly authorizes reuse by creating this session and retains the signing key.
+/// The host supplies a dedicated transport context and stops using it after any failure.
+/// This role does not issue replacement credentials or exchange application modules.
+/// </remarks>
+[UnsupportedOSPlatform("browser")]
+public sealed class Fdo11OwnerReuseSession : IDisposable
+{
+    private const ushort Version = 101;
+    private const ushort ServiceInfoLimit = 1300;
+    private const FdoCoseAeadAlgorithm Cipher = FdoCoseAeadAlgorithm.A128Gcm;
+    private readonly object _sync = new();
+    private readonly Fdo11VoucherCodec.Voucher _voucher;
+    private readonly ECDsa _signingKey;
+    private readonly ECDsa _deviceKey;
+    private readonly FdoCoseSignatureAlgorithm _deviceAlgorithm;
+    private readonly FdoHashAlgorithm _digestAlgorithm;
+    private readonly FdoCborCodec _cbor = new();
+    private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
+    private Phase _phase;
+    private int _nextEntry;
+    private ushort _deviceMessageLimit = ushort.MaxValue;
+    private byte[] _ownerNonce = [];
+    private ReadOnlyMemory<byte> _setupNonce;
+    private FdoEcdhKeyExchange? _exchange;
+    private Fdo11To2AeadChannel? _channel;
+    private FdoTo2ServiceInfoState? _serviceState;
+
+    /// <summary>Authorizes the supplied voucher and snapshots the Device certificate key.</summary>
+    /// <param name="voucher">The extended certificate-backed FDO 1.1 voucher.</param>
+    /// <param name="signingKey">The private key of the voucher Owner.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    public Fdo11OwnerReuseSession(
+        ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode)
+    {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        _voucher = Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
+        var trustPolicy = new FdoPinnedDeviceTrustPolicy(
+            trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode);
+        var fields = new FdoRendezvousCodec.Voucher(_voucher.Header.EncodedTag, _voucher.EncodedHeaderHmac,
+            _voucher.EncodedCertificateChain, _voucher.Entries);
+        FdoRendezvousCodec.CheckedVoucher checkedVoucher = new FdoRendezvousCodec().CheckVoucher(
+            fields, trustPolicy, signingKey, FdoProtocolVersion.V11);
+        _digestAlgorithm = checkedVoucher.HashAlgorithm;
+        var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
+        using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(certificates[0]);
+        FdoDerEncoding.RequireSigningKeyUsage(certificate);
+        _deviceKey = ReadDeviceKey(certificate, out _deviceAlgorithm);
+        _signingKey = signingKey;
+    }
+
+    /// <summary>Processes the next message and returns the exact response for this turn.</summary>
+    /// <param name="protocolVersion">The numeric version, which must be 101.</param>
+    /// <param name="messageType">The request message type.</param>
+    /// <param name="body">The exact request body, excluding the transport envelope.</param>
+    /// <exception cref="InvalidOperationException">The session already ended.</exception>
+    /// <exception cref="CborContentException">The request version, phase, or response size is invalid.</exception>
+    public FdoOwnerResponse Process(ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body)
+    {
+        lock (_sync)
+        {
+            if (_phase is Phase.Complete or Phase.Closed)
+            {
+                throw new InvalidOperationException("The FDO 1.1 Owner session already ended.");
+            }
+
+            bool completed = false;
+            try
+            {
+                bool keepalive = _phase == Phase.Done && messageType == FdoTo2MessageType.DeviceServiceInfo11;
+                if (protocolVersion != Version || (messageType != ExpectedRequest() && !keepalive))
+                {
+                    throw new CborContentException("The request does not match the FDO 1.1 Owner turn.");
+                }
+
+                ushort responseLimit = _deviceMessageLimit;
+                FdoOwnerResponse response = keepalive ? ProcessServiceInfo(body) : _phase switch
+                {
+                    Phase.Hello => ProcessHello(body),
+                    Phase.Entries => ProcessEntry(body),
+                    Phase.Proof => ProcessProof(body),
+                    Phase.Ready => ProcessReady(body),
+                    Phase.ServiceInfo => ProcessServiceInfo(body),
+                    _ => ProcessDone(body),
+                };
+                if (response.EncodedBody.Length > responseLimit)
+                {
+                    throw new CborContentException("The Owner response exceeds the Device's message limit.");
+                }
+
+                completed = true;
+                return response;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    Close();
+                }
+            }
+        }
+    }
+
+    private FdoOwnerResponse ProcessHello(ReadOnlyMemory<byte> body)
+    {
+        Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
+        FdoKeyExchangeSuite expected = _deviceAlgorithm == FdoCoseSignatureAlgorithm.ES256
+            ? FdoKeyExchangeSuite.Ecdh256 : FdoKeyExchangeSuite.Ecdh384;
+        if (hello.CipherSuite != (int)Cipher || hello.KeyExchangeSuite != expected ||
+            hello.SignatureInfo.Type != (int)_deviceAlgorithm)
+        {
+            throw new NotSupportedException("The reuse Owner requires matching ECDH and AES-128-GCM.");
+        }
+
+        _ownerNonce = FdoRandom.GetBytes(16);
+        _exchange = FdoEcdhKeyExchange.Create(expected, FdoEcdhParty.Owner);
+        ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
+            hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
+        _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;
+        _phase = Phase.Entries;
+        return Respond(FdoTo2MessageType.ProveOVHdr11, proof);
+    }
+
+    private FdoOwnerResponse ProcessEntry(ReadOnlyMemory<byte> body)
+    {
+        int index = FdoTo2VoucherEntryCodec.DecodeRequest(_cbor, body);
+        if (index != _nextEntry)
+        {
+            throw new CborContentException("The Device did not request the next voucher entry in order.");
+        }
+
+        ReadOnlyMemory<byte> response = FdoTo2VoucherEntryCodec.EncodeResponse(index, _voucher.Entries[index]);
+        if (++_nextEntry == _voucher.Entries.Count)
+        {
+            _phase = Phase.Proof;
+        }
+
+        return Respond(FdoTo2MessageType.OVNextEntry11, response);
+    }
+
+    private FdoOwnerResponse ProcessProof(ReadOnlyMemory<byte> body)
+    {
+        Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
+            body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm);
+        _setupNonce = proof.SetupNonce;
+        byte[] secret = _exchange!.DeriveSharedSecret(proof.KeyExchange.Span);
+        Span<byte> key = stackalloc byte[16];
+        try
+        {
+            FdoKeyDerivation.Derive(secret, ReadOnlySpan<byte>.Empty, HashAlgorithmName.SHA256, key);
+            _channel = new Fdo11To2AeadChannel(FdoTo2PairedRole.Owner, Cipher, key, _deviceMessageLimit);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(secret);
+            _exchange.Dispose();
+            _exchange = null;
+        }
+
+        ReadOnlyMemory<byte> setup = Fdo11To2SetupCodec.Sign(
+            _voucher.Header.RendezvousInfo, _voucher.Header.DeviceGuid.Span, _setupNonce.Span, _signingKey);
+        _phase = Phase.Ready;
+        return Respond(FdoTo2MessageType.SetupDevice11, _channel.Seal(setup));
+    }
+
+    private FdoOwnerResponse ProcessReady(ReadOnlyMemory<byte> body)
+    {
+        byte[] plaintext = _channel!.Open(body);
+        try
+        {
+            FdoTo2ServiceInfoCodec.Fdo11DeviceReady ready = _serviceCodec.DecodeFdo11DeviceReady(plaintext);
+            if (ready.ReplacementHmac is not null || ready.MaxOwnerServiceInfoSize is < 4)
+            {
+                throw new CborContentException("The Device rejected reuse or its ServiceInfo limit is too small.");
+            }
+
+            _serviceState = new FdoTo2ServiceInfoState(_ownerNonce, ServiceInfoLimit,
+                ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, protocolVersion: FdoProtocolVersion.V11);
+            _phase = Phase.ServiceInfo;
+            return Respond(FdoTo2MessageType.OwnerServiceInfoReady11,
+                _channel.Seal(_serviceCodec.EncodeFdo11OwnerReady(ServiceInfoLimit)));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private FdoOwnerResponse ProcessServiceInfo(ReadOnlyMemory<byte> body)
+    {
+        byte[] plaintext = _channel!.Open(body);
+        try
+        {
+            bool keepalive = _phase == Phase.Done;
+            FdoTo2ServiceInfoCodec.DeviceServiceInfo inventory = _serviceState!.RecordDevice(plaintext);
+            if (!keepalive)
+            {
+                if (inventory.IsMoreServiceInfo)
+                {
+                    throw new NotSupportedException("The reuse Owner accepts a single Device inventory batch.");
+                }
+
+                _ = Fdo11DeviceModuleInventory.Read(inventory.ServiceInfo, maxModules: 256);
+            }
+
+            ReadOnlyMemory<byte> reply = _serviceCodec.EncodeOwner(false, true, []);
+            _serviceState.RecordOwner(reply);
+            _phase = Phase.Done;
+            return Respond(FdoTo2MessageType.OwnerServiceInfo11, _channel.Seal(reply));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private FdoOwnerResponse ProcessDone(ReadOnlyMemory<byte> body)
+    {
+        byte[] plaintext = _channel!.Open(body);
+        try
+        {
+            _serviceState!.RecordDone(plaintext);
+            ReadOnlyMemory<byte> done = _channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(_setupNonce));
+            _channel.Dispose();
+            _phase = Phase.Complete;
+            return Respond(FdoTo2MessageType.Done2, done);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private FdoTo2MessageType ExpectedRequest() => _phase switch
+    {
+        Phase.Hello => FdoTo2MessageType.HelloDevice11,
+        Phase.Entries => FdoTo2MessageType.GetOVNextEntry11,
+        Phase.Proof => FdoTo2MessageType.ProveDevice11,
+        Phase.Ready => FdoTo2MessageType.DeviceServiceInfoReady11,
+        Phase.ServiceInfo => FdoTo2MessageType.DeviceServiceInfo11,
+        _ => FdoTo2MessageType.Done11,
+    };
+
+    private static FdoOwnerResponse Respond(FdoTo2MessageType type, ReadOnlyMemory<byte> body) =>
+        new(Version, type, body);
+
+    private static ECDsa ReadDeviceKey(X509Certificate2 certificate, out FdoCoseSignatureAlgorithm algorithm)
+    {
+        ECDsa key = certificate.GetECDsaPublicKey()
+            ?? throw new CryptographicException("The Device certificate does not carry an ECDSA key.");
+        try
+        {
+            var keys = new FdoPublicKeyCodec();
+            using FdoPublicKeyCodec.DecodedKey decoded = keys.Decode(keys.Encode(key));
+            algorithm = decoded.Algorithm;
+            return key;
+        }
+        catch
+        {
+            key.Dispose();
+            throw;
+        }
+    }
+
+    private void Close()
+    {
+        _exchange?.Dispose();
+        _channel?.Dispose();
+        _deviceKey.Dispose();
+        _phase = Phase.Closed;
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            if (_phase != Phase.Closed)
+            {
+                Close();
+            }
+        }
+    }
+
+    private enum Phase
+    {
+        Hello,
+        Entries,
+        Proof,
+        Ready,
+        ServiceInfo,
+        Done,
+        Complete,
+        Closed,
+    }
+}
