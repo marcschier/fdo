@@ -28,13 +28,14 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false, false, false)]
-    [Arguments(false, true, false)]
-    [Arguments(true, false, false)]
-    [Arguments(false, false, true)]
-    [Arguments(false, true, true)]
+    [Arguments(false, false, false, false)]
+    [Arguments(false, true, false, false)]
+    [Arguments(true, false, false, false)]
+    [Arguments(false, false, true, false)]
+    [Arguments(false, true, true, false)]
+    [Arguments(false, false, false, true)]
     public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(
-        bool replaceChallenge, bool tamperDone2, bool replaceCredential)
+        bool replaceChallenge, bool tamperDone2, bool replaceCredential, bool splitInventory)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -128,13 +129,14 @@ public sealed class Fdo11To0CodecTests
             await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
             await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
             await CheckProtectedExchangeAsync(keys, transferred, header, result, secret, tamperDone2,
-                replaceCredential);
+                replaceCredential, splitInventory);
         }
     }
 
     private static async Task CheckProtectedExchangeAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
-        FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2, bool replaceCredential)
+        FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2, bool replaceCredential,
+        bool splitInventory)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -151,8 +153,9 @@ public sealed class Fdo11To0CodecTests
             return;
         }
 
+        string deviceName = splitInventory ? new string('d', 1200) : "fixture";
         var device = new Fdo11DeviceReuseSession(credential, result, keys.DeviceSigningKey,
-            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"));
+            new FdoDeviceMetadata("linux", "x64", "1", deviceName, ":", "elf"));
         using var owner = new Fdo11OwnerReuseSession(
             transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
@@ -168,6 +171,7 @@ public sealed class Fdo11To0CodecTests
         {
         }
 
+        await Assert.That(transport.DeviceServiceInfoRequests).IsEqualTo(splitInventory ? 2 : 1);
         await Assert.That(transport.SentDone2).IsTrue();
         await Assert.That(completed).IsEqualTo(!tamperDone2);
     }
@@ -309,12 +313,18 @@ public sealed class Fdo11To0CodecTests
         bool tamperDone2) : IFdoDeviceTransport
     {
         public bool SentDone2 { get; private set; }
+        public int DeviceServiceInfoRequests { get; private set; }
 
         public async ValueTask<FdoOwnerResponse> SendAsync(
             ushort protocolVersion, FdoTo2MessageType messageType,
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (messageType == FdoTo2MessageType.DeviceServiceInfo11)
+            {
+                DeviceServiceInfoRequests++;
+            }
+
             FdoOwnerResponse response = await process(protocolVersion, messageType, encodedBody, cancellationToken);
             if (response.MessageType == FdoTo2MessageType.Done2)
             {

@@ -293,17 +293,15 @@ public sealed class Fdo11DeviceReuseSession
         {
             Fdo11DeviceModuleInventory.EncodeModuleRange(["devmod"], 0, 1),
         };
-        if (deviceLimit == 0)
-        {
-            throw new CborContentException("The Owner's Device ServiceInfo limit is zero.");
-        }
-
+        IReadOnlyList<IReadOnlyList<FdoServiceInfoCodec.Entry>> batches = FdoServiceInfoBatches.Split(
+            inventory, deviceLimit, channel.GetSealedLength, ownerLimit, fdo11Device: true);
         var codec = new FdoTo2ServiceInfoCodec(maxEncodedBytes: deviceLimit);
         var state = new FdoTo2ServiceInfoState(
             ownerNonce, deviceLimit, DefaultServiceInfoSize, protocolVersion: FdoProtocolVersion.V11);
-        ReadOnlyMemory<byte> request = codec.EncodeFdo11Device(false, inventory);
         for (int i = 0; i < FdoTo2ServiceInfoState.MaxRounds; i++)
         {
+            ReadOnlyMemory<byte> request = codec.EncodeFdo11Device(
+                i + 1 < batches.Count, i < batches.Count ? batches[i] : []);
             state.RecordDevice(request);
             byte[] plaintext = await ExchangeProtectedAsync(transport, channel,
                 FdoTo2MessageType.DeviceServiceInfo11, request,
@@ -321,8 +319,6 @@ public sealed class Fdo11DeviceReuseSession
                     state.RecordDone(FdoTo2CompletionCodec.EncodeFdo11Completion(ownerNonce));
                     return;
                 }
-
-                request = codec.EncodeFdo11Device(false, Array.Empty<FdoServiceInfoCodec.Entry>());
             }
             finally
             {

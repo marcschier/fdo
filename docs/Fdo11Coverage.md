@@ -1,9 +1,9 @@
 # FDO 1.1 requirements and evidence
 
 The target is the [FDO 1.1 Proposed Standard, April 19, 2022][spec],
-including the standardized options. Nothing in this matrix is evidence
-that the library already implements FDO 1.1. The current wire paths target
-2.0; reuse does not make their tests 1.1 evidence.
+including the standardized options. The library implements the version-101
+paths identified below, not the complete FDO 1.1 profile. FDO 2.0 remains
+the default, and its tests do not count as 1.1 evidence.
 
 The Base Profile assigns different minima by role. For example, an Owner
 must support all applicable Base Profile TO2 cryptographic combinations;
@@ -28,24 +28,24 @@ remove those rows.
 | [§5.2.1][messages] | DI.AppStart (10) | Device, Manufacturer | Internal codec frames and reads one field without 2.0 capabilities. Fixture run, routing, and role state remain open. |
 | [§5.2.2][messages] | DI.SetCredentials (11) | Manufacturer, Device | Internal codec retains the version-101 voucher header and checks the field shapes, including the optional certificate-chain digest. Fixture run, voucher policy, and credential initialization remain open. |
 | [§5.2.3][messages] | DI.SetHMAC (12) | Device, Manufacturer | Use the exact encoded header contents, excluding the byte-string wrapper. This follows §3.4.2 and the pinned Go peer; the wording in §5.2.2 refers more broadly to the message body. Test both algorithms and reject a wrapper-inclusive HMAC. |
-| [§5.2.4][messages] | DI.Done (13) | Manufacturer, Device | Version-101 certificate-backed ECDSA roles use the existing persistence and installation callbacks. The HTTP binding uses `/fdo/101/msg/`; fixture and independent-peer validation, and other attestation options, remain open. |
+| [§5.2.4][messages] | DI.Done (13) | Manufacturer, Device | Version-101 certificate-backed ECDSA roles use host persistence and installation callbacks. The .NET Device completed DI over HTTP with the [unmodified Go Manufacturer][peer-di]. Other attestation options remain open. |
 | [§§5.3.1–5.3.2][messages] | TO0.Hello (20), HelloAck (21) | Owner, Rendezvous | The internal 1.1 codec frames the empty Hello and the single nonce field in HelloAck. Focused validation, fresh challenge generation, and state and token binding remain open. |
 | [§5.3.3][messages] | TO0.OwnerSign (22) | Owner, Rendezvous | The codec signs the redirect over the exact TO0 data using empty 1.1 external AAD. Given an independently verified Owner key, it checks the signature, signed hash, and four-field address list. Focused validation, voucher authority, nonce checks, and registration remain open. |
-| [§5.3.4][messages] | TO0.AcceptOwner (23) | Rendezvous, Owner | The certificate-backed Owner and server sessions use 1.1 request and response framing. The server verifies before handing off to the existing durable store and the Owner checks the accepted lifetime. The versions require separate stores; session and peer validation remain open. |
+| [§5.3.4][messages] | TO0.AcceptOwner (23) | Rendezvous, Owner | In the paired .NET path, the server verifies the registration before calling the store, and the Owner checks the accepted lifetime. Versions 101 and 200 require separate stores. The Go example seeds its store, so its fixture does not exercise wire TO0. |
 | [§§5.4.1–5.4.2][messages] | TO1.HelloRV (30), HelloRVAck (31) | Device, Rendezvous | The internal codec frames the GUID or nonce and `SigInfo`, without 2.0 capability fields. Role lookup, nonce generation, and attestation remain open. |
 | [§5.4.3][messages] | TO1.ProveToRV (32) | Device, Rendezvous | The ECDSA codec checks the signature, nonce, and UEID against caller-supplied evidence. Registration trust, EPID, other attestation options, and role state are open. |
-| [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The certificate-backed server returns the original signed blob after a valid ECDSA proof. The Device exposes ordered HTTP(S) candidates as untrusted and retains the exact blob. Role verification against Owner evidence during TO2 remains open. |
+| [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The certificate-backed server returns the original signed blob after a valid ECDSA proof. The Device treats HTTP(S) candidates as untrusted and verifies the redirect against the voucher-proven Owner key during TO2. The [Go fixture][peer-replacement] exercised this path. |
 | [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | Verify suite identifiers, legal combinations, parameters and peer-key checks; qualify byte-exact exchanges with vectors and peer cases. |
-| [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The 1.1 KDF selects the hash and output width by cipher suite. A separate AEAD channel uses random nonces, starts with the Owner response, and rejects nonce reuse. Role integration, encrypt-then-MAC, suite availability, and peer runs remain open. Go's example does not implement CCM. |
+| [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The 1.1 AEAD channel uses random nonces, starts with the Owner response, and rejects nonce reuse. The roles use ECDH/AES-128-GCM, including in the [Go replacement fixture][peer-replacement]. Other suites and encrypt-then-MAC remain open. Go's example does not implement CCM. |
 | [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The internal codec preserves a single selected KEX/cipher pair and the zero/default message-size value without 2.0 capability fields. Wire validation and role compatibility and round-trip limits remain open. |
 | [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | The encoder checks the signing key against the voucher. The decoder checks the signature and exact HelloDevice transcript. The authentication helper binds the candidate to the Device credential, voucher entries, and any TO1 redirect. Role integration remains open. |
 | [§§5.5.4–5.5.5][messages] | TO2.GetOVNextEntry (62), OVNextEntry (63) | Device, Owner | Verify entry index/order, exact wire enclosure and final voucher authority. |
 | [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | The ECDSA codec binds the Device GUID, Owner challenge, and key-exchange contribution to the voucher-bound attestation key. EPID, other attestation forms, and role integration remain open. |
 | [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | The plaintext codec verifies the Owner2 signature and Device challenge, and distinguishes replacement from explicitly authorized reuse. Session protection and credential staging remain open. |
-| [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | Version-specific codecs cover plaintext shapes, continuation, and post-completion keepalives. The `devmod` codec writes required metadata and module ranges and reconstructs the bounded inventory. Role integration, size-based batching, module activation, and peer exchange remain open. |
-| [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The plaintext codec and turn checker check the single-nonce Device completion after Owner-done. Authenticated completion, the Done2 nonce check, and durable credential transitions remain open. |
-| [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The Device sends the replacement HMAC in Ready and activates at Done. The Owner commits the voucher before returning Done2. After authenticating Done2, the Device exposes the replacement credential for a host-authorized resale. The paired fixture extends that voucher to a second Owner and runs TO0, TO1, and protected TO2. The [unmodified Go fixture][peer-replacement] verifies the first replacement, not resale. |
-| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles implement certificate-backed ECDH/AES-128-GCM reuse with no application modules. The Device requires authenticated Done2. The [pinned Go reuse attempt][peer-reuse] reached protected ServiceInfo but did not complete. Replacement and other suites remain open. |
+| [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | The Device batches `devmod` to fit the plaintext and protected message limits. The Owner acknowledges continuation without ending the exchange and validates the inventory after the final batch. The Go fixture exercised a single batch; application module activation remains open. |
+| [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The Device checks the nonce in protected Done2 before exposing the completed replacement credential. The [Go fixture][peer-replacement] reached authenticated Done2; the paired negative case rejects an altered acknowledgment. Recovery after an interrupted activation or commit remains the host's responsibility. |
+| [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The Device sends the replacement HMAC in Ready and activates at Done. The Owner commits the voucher before returning Done2. After authenticating Done2, the Device exposes the replacement credential for a host-authorized resale. The [paired resale run][paired-resale] at `0465957` exercised TO0, TO1, and protected TO2 with a second Owner. The [unmodified Go fixture][peer-replacement] verifies the first replacement, not resale. |
+| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles complete paired certificate-backed ECDH/AES-128-GCM reuse with no application modules. The Device requires authenticated Done2. The [pinned Go reuse attempt][peer-reuse] reached protected ServiceInfo but did not complete. Other suites remain open. |
 
 The Windows Release `FdoCborCodecTests` run passed 93 cases on each of
 `net10.0` and `net11.0`, including the exact version-101 envelope, rejection
@@ -54,15 +54,15 @@ does not qualify stream I/O or any peer exchange.
 
 A later source-only Windows Release build of the production project for
 `net10.0` passed with analyzers enabled and no warnings or errors. It used
-existing restore assets. This checks compilation only; the focused two-target
-test run and independent peer exchange are still pending.
+existing restore assets. This checks compilation only. Later hosted
+managed runs exercised the paired reuse and replacement paths.
 
 The [independent Go peer run][peer-di] passed at `2b4337f`. The .NET Device
 completed version-101 DI and installed the credential returned by the
-unmodified Go Manufacturer. That run does not cover TO0, TO1, or TO2.
-Record unsupported roles, suites, and wire discrepancies individually and
-link those rows to vectors and paired tests. An adapted FDO 2.0 fixture is
-not 1.1 evidence.
+unmodified Go Manufacturer. The subsequent [replacement run][peer-replacement]
+at `31a709b` added version-101 TO1 and TO2 through authenticated Done2.
+Neither run covers wire TO0 or the reverse role pairing. An adapted FDO 2.0
+fixture is not 1.1 evidence.
 
 Device Credential persisted format in §3.4.1 and the DI protocol in §5.2
 are non-normative; the latter is still in scope as the standardized wire
@@ -140,6 +140,7 @@ servicing, other platforms, or production bindings.
 [peer-di]: https://github.com/marcschier/fdo/actions/runs/46377486177
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
+[paired-resale]: https://github.com/marcschier/fdo/actions/runs/46392469720
 [bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
 [bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
 [bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs

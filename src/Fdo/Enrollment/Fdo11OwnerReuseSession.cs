@@ -34,6 +34,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private readonly FdoHashAlgorithm _digestAlgorithm;
     private readonly FdoCborCodec _cbor = new();
     private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
+    private readonly FdoServiceInfoBatches.Assembler _inventory = new();
     private Phase _phase;
     private int _nextEntry;
     private ushort _deviceMessageLimit = ushort.MaxValue;
@@ -272,22 +273,42 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             FdoTo2ServiceInfoCodec.DeviceServiceInfo inventory = _serviceState!.RecordDevice(plaintext);
             if (!keepalive)
             {
-                if (inventory.IsMoreServiceInfo)
+                _inventory.Append(inventory.ServiceInfo);
+                if (!inventory.IsMoreServiceInfo)
                 {
-                    throw new NotSupportedException("The reuse Owner accepts a single Device inventory batch.");
+                    ValidateInventory();
                 }
-
-                _ = Fdo11DeviceModuleInventory.Read(inventory.ServiceInfo, maxModules: 256);
             }
 
-            ReadOnlyMemory<byte> reply = _serviceCodec.EncodeOwner(false, true, []);
+            bool done = !inventory.IsMoreServiceInfo;
+            ReadOnlyMemory<byte> reply = _serviceCodec.EncodeOwner(false, done, []);
             _serviceState.RecordOwner(reply);
-            _phase = Phase.Done;
+            if (done)
+            {
+                _phase = Phase.Done;
+            }
+
             return Respond(FdoTo2MessageType.OwnerServiceInfo11, _channel.Seal(reply));
         }
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private void ValidateInventory()
+    {
+        var entries = _inventory.Take();
+        try
+        {
+            _ = Fdo11DeviceModuleInventory.Read(entries, maxModules: 256);
+        }
+        finally
+        {
+            foreach (FdoServiceInfoCodec.Entry entry in entries)
+            {
+                FdoSecretBuffer.ClearOwned(entry.EncodedValue);
+            }
         }
     }
 
@@ -352,6 +373,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
         _exchange?.Dispose();
         _channel?.Dispose();
+        _inventory.Clear();
         _deviceKey.Dispose();
         _phase = Phase.Closed;
     }

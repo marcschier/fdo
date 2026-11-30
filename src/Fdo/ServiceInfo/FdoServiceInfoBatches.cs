@@ -34,6 +34,7 @@ internal static class FdoServiceInfoBatches
     /// array whose header and two leading one-byte fields add three bytes.
     /// </summary>
     private const int MessageOverhead = 3;
+    private const int Fdo11DeviceMessageOverhead = 2;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     /// <summary>
@@ -59,6 +60,7 @@ internal static class FdoServiceInfoBatches
     /// <param name="maxPlaintextBytes">The maximum plaintext message size, in bytes.</param>
     /// <param name="sealedLength">The function that computes the encoded size after protection.</param>
     /// <param name="maxSealedBytes">The maximum encoded protected message size, in bytes.</param>
+    /// <param name="fdo11Device">Whether the message omits the 2.0 Device HMAC placeholder.</param>
     /// <exception cref="CborContentException">
     /// The transfer exceeds the assembly limits, or one entry cannot fit an
     /// otherwise empty message.
@@ -67,7 +69,8 @@ internal static class FdoServiceInfoBatches
         IReadOnlyList<Entry> entries,
         int maxPlaintextBytes,
         Func<int, long> sealedLength,
-        long maxSealedBytes)
+        long maxSealedBytes,
+        bool fdo11Device = false)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(sealedLength);
@@ -80,6 +83,7 @@ internal static class FdoServiceInfoBatches
         var current = new List<Entry>();
         long currentSize = 0;
         long totalSize = 0;
+        int overhead = fdo11Device ? Fdo11DeviceMessageOverhead : MessageOverhead;
         foreach (Entry entry in entries)
         {
             long size = GetFramedSize(entry);
@@ -89,14 +93,14 @@ internal static class FdoServiceInfoBatches
                 throw new CborContentException("The ServiceInfo transfer exceeds the byte limit.");
             }
 
-            if (Fits(current.Count + 1, currentSize + size, maxPlaintextBytes, sealedLength, maxSealedBytes))
+            if (Fits(current.Count + 1, currentSize + size))
             {
                 current.Add(entry);
                 currentSize += size;
                 continue;
             }
 
-            if (current.Count == 0 || !Fits(1, size, maxPlaintextBytes, sealedLength, maxSealedBytes))
+            if (current.Count == 0 || !Fits(1, size))
             {
                 throw new CborContentException("A ServiceInfo entry does not fit one message.");
             }
@@ -106,20 +110,19 @@ internal static class FdoServiceInfoBatches
             currentSize = size;
         }
 
-        if (!Fits(current.Count, currentSize, maxPlaintextBytes, sealedLength, maxSealedBytes))
+        if (!Fits(current.Count, currentSize))
         {
             throw new CborContentException("An empty ServiceInfo message does not fit the message limit.");
         }
 
         batches.Add(current.ToArray());
         return batches;
-    }
 
-    private static bool Fits(
-        int count, long entriesSize, int maxPlaintextBytes, Func<int, long> sealedLength, long maxSealedBytes)
-    {
-        long plaintext = FdoCborCodec.GetHeaderSize((ulong)count) + entriesSize + MessageOverhead;
-        return plaintext <= maxPlaintextBytes && sealedLength((int)plaintext) <= maxSealedBytes;
+        bool Fits(int count, long entriesSize)
+        {
+            long plaintext = FdoCborCodec.GetHeaderSize((ulong)count) + entriesSize + overhead;
+            return plaintext <= maxPlaintextBytes && sealedLength((int)plaintext) <= maxSealedBytes;
+        }
     }
 
     /// <summary>

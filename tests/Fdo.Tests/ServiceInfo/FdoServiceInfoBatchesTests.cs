@@ -51,13 +51,19 @@ public sealed class FdoServiceInfoBatchesTests
     }
 
     [Test]
-    public async Task UsesOneMessageAtTheExactLimitAndTwoOneByteBelowIt()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UsesOneMessageAtTheExactLimitAndTwoOneByteBelowIt(bool fdo11Device)
     {
         Entry[] entries = [Value("m:a", 40), Value("m:b", 40)];
-        int exact = MessageLength(entries);
+        int exact = fdo11Device
+            ? new FdoTo2ServiceInfoCodec().EncodeFdo11Device(false, entries).Length
+            : MessageLength(entries);
 
-        await Assert.That(FdoServiceInfoBatches.Split(entries, exact, Plain, long.MaxValue).Count).IsEqualTo(1);
-        await Assert.That(FdoServiceInfoBatches.Split(entries, exact - 1, Plain, long.MaxValue).Count).IsEqualTo(2);
+        await Assert.That(FdoServiceInfoBatches.Split(entries, exact, Plain, long.MaxValue, fdo11Device).Count)
+            .IsEqualTo(1);
+        await Assert.That(FdoServiceInfoBatches.Split(entries, exact - 1, Plain, long.MaxValue, fdo11Device).Count)
+            .IsEqualTo(2);
     }
 
     [Test]
