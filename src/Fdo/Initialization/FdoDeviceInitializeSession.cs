@@ -27,6 +27,9 @@ public enum FdoDeviceInitializeMessageType : ushort
 
     /// <summary>Manufacturer completion response.</summary>
     Done = 13,
+
+    /// <summary>Terminal protocol rejection in version 101.</summary>
+    Error = 255,
 }
 
 /// <summary>A detached Device Initialize response.</summary>

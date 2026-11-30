@@ -319,7 +319,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     /// <summary>Whether the host confirmed its DI.Done response handoff.</summary>
     public bool DoneHandoffConfirmed { get; private set; }
 
-    /// <summary>Processes one request. A processing failure ends this session.</summary>
+    /// <summary>Processes one request. An Error response or processing failure ends this session.</summary>
     /// <param name="protocolVersion">The numeric FDO protocol version.</param>
     /// <param name="messageType">The numeric type of the FDO message.</param>
     /// <param name="encodedBody">The FDO body bytes, excluding transport framing.</param>
@@ -443,9 +443,19 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        FdoDeviceInitializeCodec.AppStart message = WireVersion == 101
-            ? new FdoDeviceInitializeCodec.AppStart(default, Array.Empty<string>(), _codec.DecodeFdo11AppStart(body))
-            : _codec.DecodeAppStart(body);
+        FdoDeviceInitializeCodec.AppStart message;
+        try
+        {
+            message = WireVersion == 101
+                ? new FdoDeviceInitializeCodec.AppStart(
+                    default, Array.Empty<string>(), _codec.DecodeFdo11AppStart(body))
+                : _codec.DecodeAppStart(body);
+        }
+        catch (CborContentException) when (WireVersion == 101)
+        {
+            return RejectMessageBody(FdoDeviceInitializeMessageType.AppStart);
+        }
+
         if (WireVersion == 200)
         {
             FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
@@ -500,9 +510,24 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        FdoHashValue hmac = _codec.DecodeSetHmac(body);
+        FdoHashValue hmac;
+        try
+        {
+            hmac = _codec.DecodeSetHmac(body);
+        }
+        catch (Exception exception) when (WireVersion == 101 &&
+            exception is CborContentException or NotSupportedException)
+        {
+            return RejectMessageBody(FdoDeviceInitializeMessageType.SetHmac);
+        }
+
         if (hmac.Algorithm != FdoInitializationFields.HmacAlgorithm(_expectedHmac))
         {
+            if (WireVersion == 101)
+            {
+                return RejectMessageBody(FdoDeviceInitializeMessageType.SetHmac);
+            }
+
             throw new CryptographicException("The Device supplied an unexpected voucher HMAC algorithm.");
         }
 
@@ -517,6 +542,14 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         _phase = Phase.Complete;
         return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.Done, _codec.EncodeDone());
+    }
+
+    private FdoDeviceInitializeResponse RejectMessageBody(FdoDeviceInitializeMessageType previous)
+    {
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec(_maxMessageSize).Encode(
+            FdoErrorCodes.MessageBodyError, (byte)previous, FdoErrorCodes.NewCorrelationId());
+        _phase = Phase.Complete;
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.Error, error);
     }
 
     private void RequireUsable()

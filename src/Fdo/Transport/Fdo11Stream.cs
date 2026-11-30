@@ -203,7 +203,7 @@ public static class Fdo11Stream
                 if (response.Type == FdoMessageTypes.Error)
                 {
                     throw new FdoTransportException(FdoTransportFailure.InvalidRequest,
-                        "The FDO 1.1 stream request was rejected and the Owner sent a terminal Error.");
+                        "The FDO 1.1 stream request was rejected and the server sent a terminal Error.");
                 }
 
                 confirm?.Invoke();

@@ -325,7 +325,7 @@ public sealed class FdoHttpServerSession : IDisposable
             ServerMessage response = await _process(messageType, body, request.ObservedSource, cancellationToken)
                 .ConfigureAwait(false);
             if (response.Type == FdoMessageTypes.Error &&
-                (_protocol == FdoProtocolKind.TransferOwnership2 ||
+                (_version == FdoProtocolVersion.V11 || _protocol == FdoProtocolKind.TransferOwnership2 ||
                  (_protocol == FdoProtocolKind.TransferOwnership0 && messageType == FdoMessageTypes.TO0OwnerSign)))
             {
                 FdoHttpServerResponse terminal = CreateTerminalResponse(messageType, response);
@@ -483,7 +483,7 @@ public sealed class FdoHttpServerSession : IDisposable
             throw InvalidRequest("The FDO 1.1 Error does not identify the preceding response.");
         }
 
-        return new FdoHttpServerResponse(FdoMessageTypes.Error, _authorization!, ReadOnlyMemory<byte>.Empty);
+        return new FdoHttpServerResponse(FdoMessageTypes.Error, _authorization, ReadOnlyMemory<byte>.Empty);
     }
 
     private ushort ValidateRequest(FdoHttpServerRequest request)

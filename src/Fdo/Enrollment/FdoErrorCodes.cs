@@ -9,9 +9,10 @@ using Fdo.Cryptography;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Maps a local TO2 failure to the generic FDO Error codes this library sends.</summary>
+/// <summary>Defines wire Error codes and classifies local TO2 failures.</summary>
 internal static class FdoErrorCodes
 {
+    public const ushort ResourceNotFound = 6;
     public const ushort MessageBodyError = 100;
     public const ushort InvalidMessageError = 101;
     public const ushort CredentialReuseError = 102;

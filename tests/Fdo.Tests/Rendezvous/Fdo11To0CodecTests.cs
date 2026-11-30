@@ -239,6 +239,46 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11LookupReturnsResourceNotFoundForMissingOrExpiredRegistration(bool expired)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        if (expired)
+        {
+            ReadOnlyMemory<byte> opaque = new byte[] { 0x80 };
+            await fixture.Store.StoreAsync(new FdoRendezvousRegistration(
+                Guid.NewGuid(), keys.Voucher.Guid, keys.Voucher.ManufacturerKey, opaque, opaque, opaque,
+                fixture.Clock.Now), CancellationToken.None);
+        }
+
+        using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+        using var binding = FdoHttpServerSession.ForRendezvous(resolver);
+        ReadOnlyMemory<byte> hello = Fdo11To1Codec.EncodeHello(
+            keys.Voucher.Guid.Span, new Fdo11SignatureInfo(-7, default));
+        using var body = new MemoryStream(hello.ToArray(), writable: false);
+        FdoHttpServerResponse response = await binding.ProcessAsync(new FdoHttpServerRequest
+        {
+            Method = "POST",
+            Target = "/fdo/101/msg/30",
+            ContentTypeValues = ["application/cbor"],
+            ContentLength = hello.Length,
+            Body = body,
+        });
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(response.EncodedBody);
+
+        await Assert.That(response.MessageType).IsEqualTo((ushort)255);
+        await Assert.That(response.StatusCode).IsEqualTo(500);
+        await Assert.That(response.Authorization).IsNull();
+        await Assert.That(response.IsTerminal).IsTrue();
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)6);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)30);
+        await Assert.That(fixture.Store.Reads).IsEqualTo(1);
+        await Assert.That(resolver.FinalResponseHandoffConfirmed).IsFalse();
+    }
+
+    [Test]
     public async Task DeviceStreamLookupReportsThePeerErrorWithoutSendingAnotherMessage()
     {
         using var keys = new AuthenticationFixture();

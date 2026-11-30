@@ -283,20 +283,42 @@ public sealed class FdoRendezvousServerSession : IDisposable
             Fdo11SignatureInfo signature = default;
             if (Protocol == FdoRendezvousProtocol.OwnerRegistration)
             {
-                Fdo11To0Codec.ReadHello(body);
+                try
+                {
+                    Fdo11To0Codec.ReadHello(body);
+                }
+                catch (CborContentException)
+                {
+                    return RejectFdo11(FdoRendezvousMessageType.OwnerHello, FdoErrorCodes.MessageBodyError);
+                }
+
                 type = FdoRendezvousMessageType.OwnerHelloAck;
             }
             else
             {
-                Fdo11To1Codec.Hello hello11 = Fdo11To1Codec.ReadHello(body);
+                Fdo11To1Codec.Hello hello11;
+                try
+                {
+                    hello11 = Fdo11To1Codec.ReadHello(body);
+                }
+                catch (CborContentException)
+                {
+                    return RejectFdo11(FdoRendezvousMessageType.DeviceHello, FdoErrorCodes.MessageBodyError);
+                }
+
                 signature = hello11.Offer;
                 if (signature.Type is not (-7 or -35))
                 {
-                    throw new NotSupportedException("This FDO 1.1 lookup supports only ECDSA attestation.");
+                    return RejectFdo11(FdoRendezvousMessageType.DeviceHello, FdoErrorCodes.InvalidMessageError);
                 }
 
-                (_lookup, _lookupRevision) = await FindCurrentAsync(hello11.DeviceGuid, cancellationToken)
-                    .ConfigureAwait(false);
+                if (await FindCurrentAsync(hello11.DeviceGuid, cancellationToken)
+                    .ConfigureAwait(false) is not { } found)
+                {
+                    return RejectFdo11(FdoRendezvousMessageType.DeviceHello, FdoErrorCodes.ResourceNotFound);
+                }
+
+                (_lookup, _lookupRevision) = found;
                 _fdo11AttestationAlgorithm = (FdoCoseSignatureAlgorithm)signature.Type;
                 type = FdoRendezvousMessageType.DeviceHelloAck;
             }
@@ -326,7 +348,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
             }
             else
             {
-                (_lookup, _lookupRevision) = await FindCurrentAsync(guid, cancellationToken).ConfigureAwait(false);
+                (_lookup, _lookupRevision) = await RequireCurrentAsync(guid, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -486,7 +508,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         else
         {
             Guid? revision;
-            (current, revision) = await FindCurrentAsync(guid, cancellationToken).ConfigureAwait(false);
+            (current, revision) = await RequireCurrentAsync(guid, cancellationToken).ConfigureAwait(false);
             if (revision != _lookupRevision || !SameRegistration(initial, current))
             {
                 throw new InvalidOperationException("The rendezvous registration changed during the Device lookup.");
@@ -654,15 +676,27 @@ public sealed class FdoRendezvousServerSession : IDisposable
         return new FdoRendezvousResponse(200, FdoRendezvousMessageType.Redirect, _lastRedirectPage);
     }
 
-    private async ValueTask<(FdoRendezvousRegistration Registration, Guid? Revision)> FindCurrentAsync(
+    private async ValueTask<(FdoRendezvousRegistration Registration, Guid? Revision)> RequireCurrentAsync(
+        ReadOnlyMemory<byte> guid,
+        CancellationToken cancellationToken) =>
+        await FindCurrentAsync(guid, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("No eligible rendezvous registration exists for the Device.");
+
+    private async ValueTask<(FdoRendezvousRegistration Registration, Guid? Revision)?> FindCurrentAsync(
         ReadOnlyMemory<byte> guid,
         CancellationToken cancellationToken)
     {
         if (_atomicStore is null)
         {
-            FdoRendezvousRegistration record = await _store!.FindAsync(guid.ToArray(), cancellationToken)
-                .ConfigureAwait(false) ?? throw new InvalidOperationException("No rendezvous registration exists for the Device.");
+            FdoRendezvousRegistration? record = await _store!.FindAsync(guid.ToArray(), cancellationToken)
+                .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (record is null || (WireVersion == 101 && record.ExpiresAt <= _clock.GetUtcNow() &&
+                CryptographicOperations.FixedTimeEquals(record.DeviceGuid.Span, guid.Span)))
+            {
+                return null;
+            }
+
             ValidateStoredRegistration(record, guid);
             return (record, null);
         }
@@ -689,7 +723,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
         if (selected is null)
         {
-            throw new InvalidOperationException("No eligible rendezvous registration exists for the Device.");
+            return null;
         }
 
         ValidateStoredRegistration(selected.Registration, guid, selected.DelegateSource is not null);
@@ -777,6 +811,14 @@ public sealed class FdoRendezvousServerSession : IDisposable
         {
             throw new CborContentException("The rendezvous message exceeds the server limit or is empty.");
         }
+    }
+
+    private FdoRendezvousResponse RejectFdo11(FdoRendezvousMessageType previous, ushort code)
+    {
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec(_maxMessageSize).Encode(
+            code, (byte)previous, FdoErrorCodes.NewCorrelationId());
+        _phase = Phase.Complete;
+        return new FdoRendezvousResponse(WireVersion, FdoRendezvousMessageType.Error, error);
     }
 
     private static bool SameRegistration(FdoRendezvousRegistration first, FdoRendezvousRegistration second) =>

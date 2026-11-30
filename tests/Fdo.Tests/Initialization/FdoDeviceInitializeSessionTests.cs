@@ -60,6 +60,55 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11ManufacturerReturnsTerminalErrorForMalformedRequest(bool afterAppStart)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        string? token = null;
+        if (afterAppStart)
+        {
+            ReadOnlyMemory<byte> start = new FdoDeviceInitializeCodec().EncodeFdo11AppStart(null);
+            FdoHttpServerResponse credentials = await SendAsync(binding, 10, start, null);
+            token = credentials.Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+            binding.ConfirmResponseSent();
+        }
+
+        byte previous = afterAppStart ? (byte)12 : (byte)10;
+        byte[] malformed = [0x80];
+        FdoHttpServerResponse response = await SendAsync(binding, previous, malformed, token);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(response.EncodedBody);
+
+        await Assert.That(response.MessageType).IsEqualTo((ushort)255);
+        await Assert.That(response.StatusCode).IsEqualTo(500);
+        await Assert.That(response.Authorization).IsEqualTo(token);
+        await Assert.That(response.IsTerminal).IsTrue();
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo(previous);
+        await Assert.That(fixture.Manufacturer.PreparationStarted).IsEqualTo(afterAppStart);
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsFalse();
+        await CatchAsync<ObjectDisposedException>(() =>
+            SendAsync(binding, previous, malformed, token));
+
+        static async Task<FdoHttpServerResponse> SendAsync(
+            FdoHttpServerSession binding, byte type, ReadOnlyMemory<byte> body, string? authorization)
+        {
+            using var stream = new MemoryStream(body.ToArray(), writable: false);
+            return await binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = type == 10 ? "/fdo/101/msg/10" : "/fdo/101/msg/12",
+                ContentTypeValues = ["application/cbor"],
+                AuthorizationValues = authorization is null ? [] : [authorization],
+                ContentLength = body.Length,
+                Body = stream,
+            });
+        }
+    }
+
+    [Test]
     [Arguments(false, 200)]
     [Arguments(true, 200)]
     [Arguments(false, 101)]
