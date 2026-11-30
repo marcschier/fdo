@@ -41,8 +41,9 @@ public sealed class Fdo11ServiceInfoRoleTests
         using var keys = new AuthenticationFixture();
         (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
             Provision(keys);
+        FdoDeviceMetadata metadata = Devmod with { BinarySerialNumber = new byte[] { 0x11, 0x22 } };
         var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
-            credential, BypassDirective, keys.DeviceSigningKey, Devmod);
+            credential, BypassDirective, keys.DeviceSigningKey, metadata);
         using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
             voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
             X509RevocationMode.NoCheck, BypassDirective);
@@ -65,11 +66,18 @@ public sealed class Fdo11ServiceInfoRoleTests
         modules[0] = modules[1];
         owner.ConfigureServiceInfoModules(
         [
-            new OwnerModule("missing", false, _ => throw new InvalidOperationException("Not advertised.")),
-            new OwnerModule("echo", true, messages =>
+            new OwnerModule("missing", false, (_, _) => throw new InvalidOperationException("Not advertised.")),
+            new OwnerModule("echo", true, (messages, inventory) =>
             {
                 if (messages.Count == 0)
                 {
+                    if (!inventory.Single(field => field.Name == "sn").EncodedValue.Span
+                        .SequenceEqual(new byte[] { 0x42, 0x11, 0x22 }) ||
+                        inventory.Count(field => field.Name == "modules") != 3)
+                    {
+                        throw new InvalidOperationException("The handler did not receive all devmod fields.");
+                    }
+
                     effects.Add("owner:send");
                     return new Fdo11ServiceInfoStep(false, chunks);
                 }
@@ -84,7 +92,7 @@ public sealed class Fdo11ServiceInfoRoleTests
                 effects.Add("owner:received");
                 return new Fdo11ServiceInfoStep(true, []);
             }),
-            new OwnerModule("last", true, messages =>
+            new OwnerModule("last", true, (messages, _) =>
             {
                 if (messages.Count != 0)
                 {
@@ -386,7 +394,7 @@ public sealed class Fdo11ServiceInfoRoleTests
             voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
             X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host, BypassDirective);
         var calls = new List<string>();
-        owner.ConfigureServiceInfoModules([new OwnerModule(Module, true, _ =>
+        owner.ConfigureServiceInfoModules([new OwnerModule(Module, true, (_, _) =>
         {
             calls.Add("completed");
             return new Fdo11ServiceInfoStep(true, []);
@@ -567,13 +575,16 @@ public sealed class Fdo11ServiceInfoRoleTests
     }
 
     private sealed class OwnerModule(
-        string name, bool required, Func<IReadOnlyList<Fdo11ServiceInfoValue>, Fdo11ServiceInfoStep> receive)
+        string name, bool required,
+        Func<IReadOnlyList<Fdo11ServiceInfoValue>, IReadOnlyList<Fdo11ServiceInfoValue>, Fdo11ServiceInfoStep> receive)
         : IFdo11OwnerServiceInfoModule
     {
         public string Name { get; } = name;
         public bool IsRequired { get; } = required;
 
-        public Fdo11ServiceInfoStep Receive(IReadOnlyList<Fdo11ServiceInfoValue> messages) => receive(messages);
+        public Fdo11ServiceInfoStep Receive(
+            IReadOnlyList<Fdo11ServiceInfoValue> messages, IReadOnlyList<Fdo11ServiceInfoValue> inventory) =>
+            receive(messages, inventory);
     }
 
     private sealed class FixtureHmac(byte[] bytes) : IFdoDeviceInitializeHmacSecret

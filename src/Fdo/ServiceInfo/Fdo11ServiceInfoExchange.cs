@@ -263,7 +263,7 @@ internal static class Fdo11ServiceInfoExchange
                     ReadOnlyMemory<byte> reply;
                     if (_dispatch is not null)
                     {
-                        reply = SendDispatchReply(_dispatch.Start(modules));
+                        reply = SendDispatchReply(_dispatch.Start(modules, entries));
                     }
                     else if (_module is not null && Contains(modules, _module))
                     {
@@ -301,6 +301,7 @@ internal static class Fdo11ServiceInfoExchange
         public void Dispose()
         {
             ClearQueue(_outbound);
+            _dispatch?.ClearInventory();
             _wire.Close();
         }
 

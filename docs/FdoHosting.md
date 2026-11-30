@@ -169,7 +169,8 @@ has been assembled. The library owns the module prefixes, activation
 acknowledgments, message size limits, and continuation in both directions.
 An unconfigured Device acknowledges an unknown module as unavailable.
 Device handlers receive `active` notifications; they must not emit that
-key. Owner handlers receive application values only. To send a final
+key. Owner handlers receive application values and the validated initial
+`devmod` inventory, but not activation acknowledgments. To send a final
 application value, return a nonterminal step and mark the module complete
 on the next response. The callbacks run synchronously. Do not reenter
 the session or hold on to input buffers without copying them. Hosts

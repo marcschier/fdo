@@ -42,7 +42,9 @@ public interface IFdo11OwnerServiceInfoModule
     /// Copy any input bytes needed after the call; the library clears its input buffers.
     /// </remarks>
     /// <param name="messages">The Device's application messages for this round, which may be empty.</param>
-    Fdo11ServiceInfoStep Receive(IReadOnlyList<Fdo11ServiceInfoValue> messages);
+    /// <param name="inventory">The validated devmod messages from the initial Device transfer, in wire order.</param>
+    Fdo11ServiceInfoStep Receive(
+        IReadOnlyList<Fdo11ServiceInfoValue> messages, IReadOnlyList<Fdo11ServiceInfoValue> inventory);
 }
 
 /// <summary>The next action for a selected Owner module.</summary>

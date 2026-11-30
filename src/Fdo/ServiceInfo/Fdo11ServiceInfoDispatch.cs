@@ -11,7 +11,7 @@ namespace Fdo.ServiceInfo;
 
 internal static class Fdo11ServiceInfoDispatch
 {
-    // Leave room for all 15 devmod fields and the devmod name in the inventory.
+    /// <summary>Leaves room for all 15 devmod fields and the devmod name in the inventory.</summary>
     private const int MaxModules = FdoServiceInfoBatches.MaxAssembledEntries - 16;
     internal const string Active = "active";
     internal const string Devmod = "devmod";
@@ -183,10 +183,12 @@ internal static class Fdo11ServiceInfoDispatch
     {
         private readonly bool[] _required = CopyRequirements(modules);
         private HashSet<string>? _advertised;
+        private IReadOnlyList<Fdo11ServiceInfoValue> _inventory = [];
         private int _index;
         private bool _awaitingActivation;
 
-        public (bool Done, IReadOnlyList<Entry> Entries) Start(IReadOnlyList<string> advertised)
+        public (bool Done, IReadOnlyList<Entry> Entries) Start(
+            IReadOnlyList<string> advertised, IReadOnlyList<Entry> inventory)
         {
             _advertised = new HashSet<string>(advertised, StringComparer.Ordinal);
             for (int i = 0; i < modules.Count; i++)
@@ -197,6 +199,14 @@ internal static class Fdo11ServiceInfoDispatch
                 }
             }
 
+            var values = new Fdo11ServiceInfoValue[inventory.Count];
+            for (int i = 0; i < values.Length; i++)
+            {
+                (_, string message) = SplitKey(inventory[i].Key);
+                values[i] = new Fdo11ServiceInfoValue(message, inventory[i].EncodedValue.ToArray());
+            }
+
+            _inventory = Array.AsReadOnly(values);
             return Next();
         }
 
@@ -244,7 +254,7 @@ internal static class Fdo11ServiceInfoDispatch
                 values[i] = new Fdo11ServiceInfoValue(message, entry.EncodedValue);
             }
 
-            Fdo11ServiceInfoStep step = selected.Value.Receive(Array.AsReadOnly(values))
+            Fdo11ServiceInfoStep step = selected.Value.Receive(Array.AsReadOnly(values), _inventory)
                 ?? throw new InvalidOperationException("The Owner module returned no ServiceInfo step.");
             ArgumentNullException.ThrowIfNull(step.Values);
             if (step.IsComplete)
@@ -268,6 +278,16 @@ internal static class Fdo11ServiceInfoDispatch
             {
                 output.Clear();
             }
+        }
+
+        public void ClearInventory()
+        {
+            foreach (Fdo11ServiceInfoValue value in _inventory)
+            {
+                FdoSecretBuffer.ClearOwned(value.EncodedValue);
+            }
+
+            _inventory = [];
         }
 
         private (bool Done, IReadOnlyList<Entry> Entries) Next()
