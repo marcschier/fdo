@@ -68,7 +68,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <remarks>
     /// The host selects the installed directive and authorizes and opens the Owner
     /// connection according to its network and TLS policies. TO2 still verifies
-    /// the authenticated Owner and extended voucher.
+    /// the Owner and voucher, including proof of the initial Owner for zero entries.
     /// </remarks>
     /// <param name="credential">The installed version-101 Device credential.</param>
     /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>
@@ -145,7 +145,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     /// <exception cref="InvalidOperationException">The session has already been used.</exception>
-    /// <exception cref="CborContentException">The Owner presented a voucher with no ownership entries.</exception>
+    /// <exception cref="CborContentException">Rendezvous returned a voucher with no ownership entries.</exception>
     public async ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transport);
@@ -166,9 +166,9 @@ public sealed class Fdo11DeviceReuseSession
             ushort.MaxValue, cancellationToken).ConfigureAwait(false);
         Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
             ownerProof, hello.Span, nonce);
-        if (candidate.EntryCount == 0)
+        if (candidate.EntryCount == 0 && redirect is not null)
         {
-            throw new CborContentException("The FDO 1.1 session requires an extended voucher.");
+            throw new CborContentException("A voucher reached through Rendezvous must contain an ownership entry.");
         }
 
         RequireAttestationResponse(candidate);

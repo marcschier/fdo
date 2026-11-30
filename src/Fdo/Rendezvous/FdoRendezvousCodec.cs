@@ -160,7 +160,8 @@ internal sealed class FdoRendezvousCodec
         Voucher voucher,
         IFdoOwnerDeviceTrustPolicy trustPolicy,
         AsymmetricAlgorithm? expectedOwner = null,
-        FdoProtocolVersion? version = null)
+        FdoProtocolVersion? version = null,
+        bool initialFdo11Owner = false)
     {
         ArgumentNullException.ThrowIfNull(voucher);
         ArgumentNullException.ThrowIfNull(trustPolicy);
@@ -171,8 +172,9 @@ internal sealed class FdoRendezvousCodec
             verifier.AppendEntry(i, voucher.Entries[i]);
         }
 
-        FdoOwnershipVoucherChainVerifier.CheckedRendezvousVoucher checkedVoucher =
-            verifier.CompleteRendezvousChecks(voucher.CertificateChain);
+        FdoOwnershipVoucherChainVerifier.CheckedOwnerVoucher checkedVoucher = initialFdo11Owner
+            ? verifier.CompleteInitialFdo11OwnerChecks(voucher.CertificateChain)
+            : verifier.CompleteRendezvousChecks(voucher.CertificateChain).Voucher;
         using FdoPublicKeyCodec.DecodedKey owner = _keys.Decode(checkedVoucher.OwnerKey);
         if (expectedOwner is not null)
         {
@@ -194,10 +196,10 @@ internal sealed class FdoRendezvousCodec
         }
         else
         {
-            certificates = new FdoX5ChainCodec().Decode(checkedVoucher.Voucher.DeviceCertificateChain);
+            certificates = new FdoX5ChainCodec().Decode(checkedVoucher.DeviceCertificateChain);
         }
         trustPolicy.Validate(new FdoOwnerDeviceTrustEvidence(
-            checkedVoucher.Voucher.Guid, checkedVoucher.Voucher.ManufacturerKey, certificates));
+            checkedVoucher.Guid, checkedVoucher.ManufacturerKey, certificates));
         using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(certificates[0]);
         FdoDerEncoding.RequireSigningKeyUsage(leaf);
         using ECDsa deviceKey = leaf.GetECDsaPublicKey()
@@ -208,8 +210,8 @@ internal sealed class FdoRendezvousCodec
             hmac.Algorithm == FdoHashAlgorithm.HmacSha384
                 ? FdoHashAlgorithm.Sha384 : FdoHashAlgorithm.Sha256;
         return new CheckedVoucher(
-            checkedVoucher.Voucher.Guid.ToArray(), checkedVoucher.Voucher.ManufacturerKey.ToArray(),
-            checkedVoucher.Voucher.DeviceCertificateChain.ToArray(), checkedVoucher.OwnerKey.ToArray(), hash);
+            checkedVoucher.Guid.ToArray(), checkedVoucher.ManufacturerKey.ToArray(),
+            checkedVoucher.DeviceCertificateChain.ToArray(), checkedVoucher.OwnerKey.ToArray(), hash);
     }
 
     public ReadOnlyMemory<byte> EncodeOwnerSign(

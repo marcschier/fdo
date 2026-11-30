@@ -359,14 +359,38 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
                 throw new InvalidOperationException("Paired onboarding requires at least one voucher entry.");
             }
 
-            ReadOnlyMemory<byte> checkedChain = CheckDeviceCertificateChain(encodedDeviceCertificateChain);
-            ReadOnlyMemory<byte> exactOwnerKey = Complete(ownerKey, requireDeviceCredentials: false);
-            return new CheckedOwnerVoucher(_guid, _manufacturerKey, checkedChain, exactOwnerKey);
+            return CompleteOwnerCore(ownerKey, encodedDeviceCertificateChain);
         }
         finally
         {
             Dispose();
         }
+    }
+
+    internal CheckedOwnerVoucher CompleteInitialFdo11OwnerChecks(ReadOnlyMemory<byte> encodedDeviceCertificateChain)
+    {
+        ThrowIfClosed();
+        try
+        {
+            if (_version != FdoProtocolVersion.V11 || _entryCount != 0)
+            {
+                throw new InvalidOperationException("An initial FDO 1.1 Owner must have a zero-entry voucher.");
+            }
+
+            return CompleteOwnerCore(_manufacturerKey, encodedDeviceCertificateChain);
+        }
+        finally
+        {
+            Dispose();
+        }
+    }
+
+    private CheckedOwnerVoucher CompleteOwnerCore(
+        ReadOnlyMemory<byte> ownerKey, ReadOnlyMemory<byte> encodedDeviceCertificateChain)
+    {
+        ReadOnlyMemory<byte> checkedChain = CheckDeviceCertificateChain(encodedDeviceCertificateChain);
+        ReadOnlyMemory<byte> exactOwnerKey = Complete(ownerKey, requireDeviceCredentials: false);
+        return new CheckedOwnerVoucher(_guid, _manufacturerKey, checkedChain, exactOwnerKey);
     }
 
     /// <summary>

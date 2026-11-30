@@ -56,6 +56,35 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
         ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
         AsymmetricAlgorithm owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo,
         IFdoOwnerReplacementHandler handler, bool restrictedReplacementRsa = false)
+        : this(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode, owner2SigningKey,
+            replacementRendezvousInfo, handler, restrictedReplacementRsa, null)
+    {
+    }
+
+    /// <summary>Creates a direct TO2 replacement session for the initial Owner of a zero-entry voucher.</summary>
+    /// <param name="voucher">The version-101 voucher with no transfer entries.</param>
+    /// <param name="signingKey">The private key matching the voucher manufacturer key.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    /// <param name="owner2SigningKey">The private key of the replacement Owner.</param>
+    /// <param name="replacementRendezvousInfo">The approved replacement rendezvous instructions.</param>
+    /// <param name="handler">The host's durable voucher commit callback.</param>
+    /// <param name="bypassDirectiveIndex">The zero-based index of the voucher's Device bypass directive.</param>
+    /// <param name="restrictedReplacementRsa">Whether the replacement key uses RSA2048RESTR.</param>
+    public static Fdo11OwnerReplacementSession CreateForInitialOwner(
+        ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
+        AsymmetricAlgorithm owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo,
+        IFdoOwnerReplacementHandler handler, int bypassDirectiveIndex, bool restrictedReplacementRsa = false) =>
+        new(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode, owner2SigningKey,
+            replacementRendezvousInfo, handler, restrictedReplacementRsa, bypassDirectiveIndex);
+
+    private Fdo11OwnerReplacementSession(
+        ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
+        AsymmetricAlgorithm owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo,
+        IFdoOwnerReplacementHandler handler, bool restrictedReplacementRsa, int? bypassDirectiveIndex)
     {
         ArgumentNullException.ThrowIfNull(owner2SigningKey);
         ArgumentNullException.ThrowIfNull(handler);
@@ -67,7 +96,7 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
         _handler = handler;
         _session = new Fdo11OwnerReuseSession(voucher, signingKey, trustedManufacturerKey,
             deviceTrustAnchor, revocationMode, owner2SigningKey, replacementRendezvousInfo,
-            restrictedReplacementRsa ? FdoPublicKeyCodec.Rsa2048Restricted : null);
+            restrictedReplacementRsa ? FdoPublicKeyCodec.Rsa2048Restricted : null, bypassDirectiveIndex);
     }
 
     /// <summary>The local identifier for this Owner run.</summary>

@@ -62,7 +62,7 @@ public sealed class Fdo11DeviceReplacementSession
     /// <remarks>
     /// The host selects the installed directive and authorizes and opens the Owner
     /// connection according to its network and TLS policies. TO2 still verifies
-    /// the authenticated Owner and extended voucher.
+    /// the Owner and voucher, including proof of the initial Owner for zero entries.
     /// </remarks>
     /// <param name="credential">The installed version-101 Device credential.</param>
     /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>

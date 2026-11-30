@@ -77,10 +77,24 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
     }
 
+    /// <summary>Creates a direct TO2 reuse session for the initial Owner of a zero-entry voucher.</summary>
+    /// <param name="voucher">The version-101 voucher with no transfer entries.</param>
+    /// <param name="signingKey">The private key matching the voucher manufacturer key.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    /// <param name="bypassDirectiveIndex">The zero-based index of the voucher's Device bypass directive.</param>
+    public static Fdo11OwnerReuseSession CreateForInitialOwner(
+        ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode, int bypassDirectiveIndex) =>
+        new(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode,
+            null, default, bypassDirectiveIndex: bypassDirectiveIndex);
+
     internal Fdo11OwnerReuseSession(
         ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
         ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
-        AsymmetricAlgorithm? replacementKey, ReadOnlyMemory<byte> replacementRoutes, int? replacementKeyType = null)
+        AsymmetricAlgorithm? replacementKey, ReadOnlyMemory<byte> replacementRoutes, int? replacementKeyType = null,
+        int? bypassDirectiveIndex = null)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
         if (replacementKey is not null)
@@ -91,13 +105,21 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
         _replacementKey = replacementKey;
         _replacementKeyType = replacementKeyType;
-        _voucher = Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
+        bool initialOwner = bypassDirectiveIndex.HasValue;
+        _voucher = initialOwner
+            ? Fdo11VoucherCodec.Decode(voucher, 0, 0)
+            : Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
+        if (bypassDirectiveIndex is int index)
+        {
+            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(_voucher.Header.RendezvousInfo, index);
+        }
+
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
             trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode);
         var fields = new FdoRendezvousCodec.Voucher(_voucher.Header.EncodedTag, _voucher.EncodedHeaderHmac,
             _voucher.EncodedCertificateChain, _voucher.Entries);
         FdoRendezvousCodec.CheckedVoucher checkedVoucher = new FdoRendezvousCodec().CheckVoucher(
-            fields, trustPolicy, signingKey, FdoProtocolVersion.V11);
+            fields, trustPolicy, signingKey, FdoProtocolVersion.V11, initialFdo11Owner: initialOwner);
         _digestAlgorithm = checkedVoucher.HashAlgorithm;
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(checkedVoucher.OwnerKey);
         _ownerKeyType = owner.KeyType;
@@ -195,7 +217,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
             hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;
-        _phase = Phase.Entries;
+        _phase = _voucher.Entries.Count == 0 ? Phase.Proof : Phase.Entries;
         return Respond(FdoTo2MessageType.ProveOVHdr11, proof);
     }
 

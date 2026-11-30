@@ -35,7 +35,9 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective(bool zeroEntries)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -64,14 +66,47 @@ public sealed class Fdo11To0CodecTests
 
         var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
             credential, 1, keys.DeviceSigningKey, metadata);
-        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
-            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        using var owner = zeroEntries
+            ? Fdo11OwnerReuseSession.CreateForInitialOwner(original, keys.Voucher.Manufacturer,
+                header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 1)
+            : new Fdo11OwnerReuseSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
+                header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
         var transport = new ReuseTransport((version, type, body, _) =>
             ValueTask.FromResult(owner.Process(version, type, body)), false);
 
         await device.RunAsync(transport);
 
         await Assert.That(transport.SentDone2).IsTrue();
+        await Assert.That(transport.VoucherEntryRequests).IsEqualTo(zeroEntries ? 0 : 1);
+        if (zeroEntries)
+        {
+            await Assert.That(Rejects(() => Fdo11To0Codec.EncodeOwnerSignData(original, 120, new byte[16], 1)))
+                .IsTrue();
+            await Assert.That(RejectsCrypto(() => Fdo11OwnerReuseSession.CreateForInitialOwner(
+                original, keys.Voucher.FinalOwner, header.ManufacturerKey, keys.RootCertificate.RawData,
+                X509RevocationMode.NoCheck, 1))).IsTrue();
+            await CheckInitialOwnerReplacementAsync(credential, keys, original, header, metadata);
+        }
+    }
+
+    private static async Task CheckInitialOwnerReplacementAsync(
+        FdoDeviceInitializeCredential credential, AuthenticationFixture keys, ReadOnlyMemory<byte> original,
+        Fdo11VoucherHeader header, FdoDeviceMetadata metadata)
+    {
+        using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var host = new ReplacementFixture();
+        using var owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
+            original, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host, 1);
+        var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata, host);
+        var transport = new ReuseTransport(owner.ProcessAsync, false);
+
+        await device.RunAsync(transport);
+
+        await Assert.That(transport.VoucherEntryRequests).IsEqualTo(0);
+        await Assert.That(device.TryGetCompletedCredential(out _)).IsTrue();
+        await Assert.That(owner.CommittedReplacement).IsNotNull();
     }
 
     [Test]
@@ -984,6 +1019,7 @@ public sealed class Fdo11To0CodecTests
         bool tamperDone2) : IFdoDeviceTransport
     {
         public bool SentDone2 { get; private set; }
+        public int VoucherEntryRequests { get; private set; }
         public int DeviceServiceInfoRequests { get; private set; }
         public int? OfferedCipher { get; private set; }
         public FdoKeyExchangeSuite? OfferedExchange { get; private set; }
@@ -1004,6 +1040,11 @@ public sealed class Fdo11To0CodecTests
             if (messageType == FdoTo2MessageType.DeviceServiceInfo11)
             {
                 DeviceServiceInfoRequests++;
+            }
+
+            if (messageType == FdoTo2MessageType.GetOVNextEntry11)
+            {
+                VoucherEntryRequests++;
             }
 
             FdoOwnerResponse response = await process(protocolVersion, messageType, encodedBody, cancellationToken);
