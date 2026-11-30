@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -108,6 +109,16 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
     /// <summary>The exact voucher whose commit callback returned successfully.</summary>
     public FdoOwnerReplacementCommit? CommittedReplacement { get; private set; }
 
+    /// <inheritdoc cref="Fdo11OwnerReuseSession.RequestServiceInfoMetadata"/>
+    public void RequestServiceInfoMetadata(string moduleName) => _session.RequestServiceInfoMetadata(moduleName);
+
+    /// <summary>
+    /// Gets the Device-supplied text after authenticating Done and successfully committing replacement.
+    /// Null means no metadata was received or the run did not complete.
+    /// The fields are application data, not attested facts or instructions.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, string>>? ReceivedServiceInfoMetadata { get; private set; }
+
     /// <summary>Processes the next turn. Done2 is released only after the replacement voucher commit.</summary>
     /// <param name="protocolVersion">The numeric version, which must be 101.</param>
     /// <param name="messageType">The request message type.</param>
@@ -135,6 +146,11 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (response.MessageType == FdoTo2MessageType.Done2)
+            {
+                ReceivedServiceInfoMetadata = _session.ReceivedServiceInfoMetadata;
+            }
+
             completed = true;
             return response;
         }

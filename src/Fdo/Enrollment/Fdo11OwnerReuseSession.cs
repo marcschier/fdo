@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -18,12 +19,13 @@ namespace Fdo.Enrollment;
 /// <remarks>
 /// The host explicitly authorizes reuse by creating this session and retains the signing key.
 /// The host supplies a dedicated transport context and stops using it after any failure.
-/// This role does not issue replacement credentials or exchange application modules.
+/// This role does not issue replacement credentials. Application metadata is opt-in.
 /// </remarks>
 [UnsupportedOSPlatform("browser")]
 public sealed class Fdo11OwnerReuseSession : IDisposable
 {
     private const ushort Version = 101;
+    private const ushort LocalMessageLimit = ushort.MaxValue;
     private const ushort ServiceInfoLimit = 1300;
     private readonly object _sync = new();
     private readonly Fdo11VoucherCodec.Voucher _voucher;
@@ -35,7 +37,6 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private readonly FdoHashAlgorithm _digestAlgorithm;
     private readonly FdoCborCodec _cbor = new();
     private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
-    private readonly FdoServiceInfoBatches.Assembler _inventory = new();
     private Phase _phase;
     private FdoTo2MessageType? _lastResponseType;
     private int _nextEntry;
@@ -45,7 +46,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private IFdoPairedKeyExchange? _exchange;
     private FdoCoseAeadAlgorithm _cipher;
     private IFdoTo2PairedChannel? _channel;
-    private FdoTo2ServiceInfoState? _serviceState;
+    private Fdo11ServiceInfoExchange.Owner? _serviceInfo;
+    private string? _requestedMetadataModule;
+    private IReadOnlyList<KeyValuePair<string, string>>? _receivedMetadata;
     private readonly AsymmetricAlgorithm? _replacementKey;
     private readonly int? _replacementKeyType;
     private readonly ReadOnlyMemory<byte> _replacementRoutes;
@@ -135,6 +138,43 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     internal Guid RunId { get; } = Guid.NewGuid();
     internal FdoOwnerReplacementCommit? PendingReplacement { get; private set; }
 
+    /// <summary>Opts in to requesting one read-only text metadata module if the Device advertises it.</summary>
+    /// <remarks>
+    /// Call once before processing any message. The module is a host convention, not a standardized FDO module.
+    /// </remarks>
+    /// <param name="moduleName">The exact module name agreed with the Device.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The session already started or a module is already selected.
+    /// </exception>
+    public void RequestServiceInfoMetadata(string moduleName)
+    {
+        _ = Fdo11ServiceInfoExchange.ValidateModuleName(moduleName);
+        lock (_sync)
+        {
+            if (_phase != Phase.Hello || _requestedMetadataModule is not null)
+            {
+                throw new InvalidOperationException("Request Device ServiceInfo metadata once before the first turn.");
+            }
+
+            _requestedMetadataModule = moduleName;
+        }
+    }
+
+    /// <summary>
+    /// Gets the Device-supplied text after authenticating Done and preparing Done2, or null if not available.
+    /// The fields are application data, not attested facts or instructions.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, string>>? ReceivedServiceInfoMetadata
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _receivedMetadata;
+            }
+        }
+    }
+
     /// <summary>Processes the next message and returns the exact response for this turn.</summary>
     /// <param name="protocolVersion">The numeric version, which must be 101.</param>
     /// <param name="messageType">The request message type.</param>
@@ -185,6 +225,14 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                 if (response.EncodedBody.Length > responseLimit)
                 {
                     throw new CborContentException("The Owner response exceeds the Device's message limit.");
+                }
+
+                if (response.MessageType == FdoTo2MessageType.Done2)
+                {
+                    Fdo11ServiceInfoExchange.Owner serviceInfo = _serviceInfo!;
+                    _receivedMetadata = serviceInfo.Metadata;
+                    serviceInfo.Dispose();
+                    _serviceInfo = null;
                 }
 
                 _lastResponseType = response.MessageType;
@@ -257,7 +305,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             ? FdoKeyExchangeSuites.CreateFdo11Dh(hello.KeyExchangeSuite)
             : FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
-            hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
+            hello.SignatureInfo, _exchange.ExportParameter(), LocalMessageLimit, _digestAlgorithm, _signingKey);
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;
         _phase = _voucher.Entries.Count == 0 ? Phase.Proof : Phase.Entries;
         return Respond(FdoTo2MessageType.ProveOVHdr11, proof);
@@ -314,7 +362,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     private FdoOwnerResponse ProcessReady(ReadOnlyMemory<byte> body)
     {
-        byte[] plaintext = _channel!.Open(body);
+        IFdoTo2PairedChannel channel = _channel!;
+        byte[] plaintext = channel.Open(body);
         try
         {
             FdoTo2ServiceInfoCodec.Fdo11DeviceReady ready = _serviceCodec.DecodeFdo11DeviceReady(plaintext);
@@ -324,11 +373,13 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             }
 
             CheckReadyDisposition(ready.ReplacementHmac);
-            _serviceState = new FdoTo2ServiceInfoState(_ownerNonce, ServiceInfoLimit,
-                ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, protocolVersion: FdoProtocolVersion.V11);
+            var limits = new Fdo11ServiceInfoExchange.Limits(ServiceInfoLimit,
+                ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, LocalMessageLimit, _deviceMessageLimit,
+                channel.GetSealedLength);
+            _serviceInfo = new Fdo11ServiceInfoExchange.Owner(_ownerNonce, limits, _requestedMetadataModule);
             _phase = Phase.ServiceInfo;
-            return Respond(FdoTo2MessageType.OwnerServiceInfoReady11,
-                _channel.Seal(_serviceCodec.EncodeFdo11OwnerReady(ServiceInfoLimit)));
+            return SealResponse(FdoTo2MessageType.OwnerServiceInfoReady11,
+                _serviceCodec.EncodeFdo11OwnerReady(ServiceInfoLimit));
         }
         finally
         {
@@ -358,49 +409,26 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     private FdoOwnerResponse ProcessServiceInfo(ReadOnlyMemory<byte> body)
     {
+        if (body.IsEmpty || body.Length > LocalMessageLimit)
+        {
+            throw new CborContentException("The protected Device ServiceInfo is empty or exceeds the message limit.");
+        }
+
         byte[] plaintext = _channel!.Open(body);
         try
         {
-            bool keepalive = _phase == Phase.Done;
-            FdoTo2ServiceInfoCodec.DeviceServiceInfo inventory = _serviceState!.RecordDevice(plaintext);
-            if (!keepalive)
-            {
-                _inventory.Append(inventory.ServiceInfo);
-                if (!inventory.IsMoreServiceInfo)
-                {
-                    ValidateInventory();
-                }
-            }
-
-            bool done = !inventory.IsMoreServiceInfo;
-            ReadOnlyMemory<byte> reply = _serviceCodec.EncodeOwner(false, done, []);
-            _serviceState.RecordOwner(reply);
-            if (done)
+            Fdo11ServiceInfoExchange.Owner serviceInfo = _serviceInfo!;
+            ReadOnlyMemory<byte> reply = serviceInfo.ReceiveDevice(plaintext);
+            if (serviceInfo.IsDone)
             {
                 _phase = Phase.Done;
             }
 
-            return Respond(FdoTo2MessageType.OwnerServiceInfo11, _channel.Seal(reply));
+            return SealResponse(FdoTo2MessageType.OwnerServiceInfo11, reply);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
-        }
-    }
-
-    private void ValidateInventory()
-    {
-        var entries = _inventory.Take();
-        try
-        {
-            _ = Fdo11DeviceModuleInventory.Read(entries, maxModules: 256);
-        }
-        finally
-        {
-            foreach (FdoServiceInfoCodec.Entry entry in entries)
-            {
-                FdoSecretBuffer.ClearOwned(entry.EncodedValue);
-            }
         }
     }
 
@@ -409,7 +437,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         byte[] plaintext = _channel!.Open(body);
         try
         {
-            _serviceState!.RecordDone(plaintext);
+            _serviceInfo!.RecordDone(plaintext);
             if (_replacementHeader is { } header)
             {
                 FdoHashValue hmac = _replacementHmac!;
@@ -419,10 +447,11 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                     RunId, _voucher.Header.DeviceGuid, header.DeviceGuid, header.EncodedTag, hmac.Encode(), voucher);
             }
 
-            ReadOnlyMemory<byte> done = _channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(_setupNonce));
+            FdoOwnerResponse done = SealResponse(FdoTo2MessageType.Done2,
+                FdoTo2CompletionCodec.EncodeFdo11Completion(_setupNonce));
             _channel.Dispose();
             _phase = Phase.Complete;
-            return Respond(FdoTo2MessageType.Done2, done);
+            return done;
         }
         finally
         {
@@ -442,6 +471,18 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     private static FdoOwnerResponse Respond(FdoTo2MessageType type, ReadOnlyMemory<byte> body) =>
         new(Version, type, body);
+
+    private FdoOwnerResponse SealResponse(FdoTo2MessageType type, ReadOnlyMemory<byte> plaintext)
+    {
+        try
+        {
+            return Respond(type, _channel!.Seal(plaintext));
+        }
+        finally
+        {
+            FdoSecretBuffer.ClearOwned(plaintext);
+        }
+    }
 
     private static ECDsa ReadDeviceKey(X509Certificate2 certificate, out FdoCoseSignatureAlgorithm algorithm)
     {
@@ -465,7 +506,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
         _exchange?.Dispose();
         _channel?.Dispose();
-        _inventory.Clear();
+        _serviceInfo?.Dispose();
+        _serviceInfo = null;
         _deviceKey.Dispose();
         _phase = Phase.Closed;
     }

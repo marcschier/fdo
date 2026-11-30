@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -96,6 +97,10 @@ public sealed class Fdo11DeviceReplacementSession
 
     /// <summary>Whether the matching protected Done2 was authenticated.</summary>
     public bool Done2Authenticated => _session.Done2Authenticated;
+
+    /// <inheritdoc cref="Fdo11DeviceReuseSession.AdvertiseServiceInfoMetadata"/>
+    public void AdvertiseServiceInfoMetadata(string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields) =>
+        _session.AdvertiseServiceInfoMetadata(moduleName, fields);
 
     /// <summary>
     /// Gets the activated credential for a later transfer after matching Done2.
