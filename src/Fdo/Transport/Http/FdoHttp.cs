@@ -365,14 +365,16 @@ public static class FdoHttp
         }
         catch (Exception exception)
         {
-            FdoRendezvousAttemptResult result = exception is FdoTransportException
-                { Failure: FdoTransportFailure.Network or FdoTransportFailure.UnexpectedStatus } or
-                FdoTransportException
-                {
-                    Failure: FdoTransportFailure.PeerError,
-                    PeerErrorCode: FdoErrorCodes.ResourceNotFound,
-                    PreviousMessageId: (byte)FdoMessageTypes.TO1HelloRV,
-                }
+            bool missingRegistration = exception is FdoTransportException
+            {
+                Failure: FdoTransportFailure.PeerError,
+                PeerErrorCode: FdoErrorCodes.ResourceNotFound,
+                PreviousMessageId: (byte)FdoMessageTypes.TO1HelloRV,
+            };
+            FdoRendezvousAttemptResult result = missingRegistration || exception is FdoTransportException
+            {
+                Failure: FdoTransportFailure.Network or FdoTransportFailure.UnexpectedStatus,
+            }
                 ? FdoRendezvousAttemptResult.Failed
                 : FdoRendezvousAttemptResult.Stop;
             plan.Report(attempt, result);
