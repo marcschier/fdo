@@ -733,6 +733,11 @@ internal sealed class FdoRendezvousCodec
 
     private static void WriteAddress(CborWriter writer, FdoRendezvousAddress address)
     {
+        if (!address.IsHttp)
+        {
+            throw new NotSupportedException("The paired FDO 2.0 Owner address requires HTTP or HTTPS.");
+        }
+
         writer.WriteStartArray(5);
         if (address.IpAddress is ReadOnlyMemory<byte> ip)
         {

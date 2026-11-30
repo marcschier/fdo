@@ -224,6 +224,8 @@ public sealed class Fdo11To0CodecTests
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.ExtendFdo11(
             host.Voucher!.EncodedVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        var tcp = new FdoRendezvousAddress(null, "owner.example.test", 8042, FdoRendezvousTransportProtocol.Tcp);
+        var bareTls = new FdoRendezvousAddress(null, "owner.example.test", 8442, FdoRendezvousTransportProtocol.Tls);
         var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
         {
             ProtocolVersion = 101,
@@ -237,6 +239,7 @@ public sealed class Fdo11To0CodecTests
             DeviceRevocationMode = X509RevocationMode.NoCheck,
             OwnerSigningKey = keys.Voucher.FinalOwner,
             OwnerAddress = fixture.Address,
+            AdditionalOwnerAddresses = [tcp, bareTls],
             WaitSeconds = 120,
         });
         var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
@@ -263,6 +266,12 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(resolver.FinalResponseHandoffConfirmed).IsTrue();
         await Assert.That(result.SignedRedirect.Span.SequenceEqual(fixture.Store.LastWritten!.SignedRedirect.Span))
             .IsTrue();
+        await Assert.That(result.CandidateAddresses.Count).IsEqualTo(3);
+        await Assert.That(result.CandidateAddresses[0].Protocol).IsEqualTo(FdoRendezvousTransportProtocol.Https);
+        await Assert.That(result.CandidateAddresses[1].Protocol).IsEqualTo(FdoRendezvousTransportProtocol.Tcp);
+        await Assert.That(result.CandidateAddresses[1].Port).IsEqualTo(tcp.Port);
+        await Assert.That(result.CandidateAddresses[2].Protocol).IsEqualTo(FdoRendezvousTransportProtocol.Tls);
+        await Assert.That(result.CandidateAddresses[2].Port).IsEqualTo(bareTls.Port);
         if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
             await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, useHttpTo2, timeout.Token);

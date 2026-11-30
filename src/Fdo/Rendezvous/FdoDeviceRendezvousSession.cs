@@ -121,7 +121,7 @@ public sealed class FdoDeviceRendezvousResult
         new(guid, blob, new FdoRendezvousCodec().ReadUntrustedRedirectAddresses(blob, allowDelegateChain));
 
     internal static FdoDeviceRendezvousResult FromFdo11Blob(ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> blob) =>
-        new(guid, blob, Fdo11To0Codec.ReadUntrustedHttpAddresses(blob), protocolVersion: 101);
+        new(guid, blob, Fdo11To0Codec.ReadUntrustedAddresses(blob), protocolVersion: 101);
 
     /// <summary>The exact, not-yet-authenticated Owner-signed or Delegate-signed TO1 blob.</summary>
     public ReadOnlyMemory<byte> SignedRedirect => (byte[])_signedRedirect.Clone();

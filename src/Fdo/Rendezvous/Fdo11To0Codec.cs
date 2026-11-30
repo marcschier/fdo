@@ -54,10 +54,25 @@ internal static class Fdo11To0Codec
         return nonce;
     }
 
-    public static ReadOnlyMemory<byte> EncodeAddress(FdoRendezvousAddress address)
+    public static ReadOnlyMemory<byte> EncodeAddress(FdoRendezvousAddress address) => EncodeAddresses(address, []);
+
+    public static ReadOnlyMemory<byte> EncodeAddresses(
+        FdoRendezvousAddress first, IReadOnlyList<FdoRendezvousAddress> additional)
     {
         var writer = new CborWriter(CborConformanceMode.Canonical);
-        writer.WriteStartArray(1);
+        writer.WriteStartArray(1 + additional.Count);
+        WriteAddress(writer, first);
+        foreach (FdoRendezvousAddress address in additional)
+        {
+            WriteAddress(writer, address);
+        }
+
+        writer.WriteEndArray();
+        return Cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    private static void WriteAddress(CborWriter writer, FdoRendezvousAddress address)
+    {
         writer.WriteStartArray(4);
         if (address.IpAddress is ReadOnlyMemory<byte> ip)
         {
@@ -80,8 +95,6 @@ internal static class Fdo11To0Codec
         writer.WriteUInt32(address.Port);
         writer.WriteUInt32((uint)address.Protocol);
         writer.WriteEndArray();
-        writer.WriteEndArray();
-        return writer.Encode();
     }
 
     /// <summary>Encodes the data that the Owner must bind to its signed redirect.</summary>
@@ -238,7 +251,7 @@ internal static class Fdo11To0Codec
         _ = ReadRedirectPayload(payload);
     }
 
-    internal static IReadOnlyList<FdoRendezvousAddress> ReadUntrustedHttpAddresses(ReadOnlyMemory<byte> redirect)
+    internal static IReadOnlyList<FdoRendezvousAddress> ReadUntrustedAddresses(ReadOnlyMemory<byte> redirect)
     {
         var reader = new CborReader(Cbor.ValidateAndCopy(redirect), CborConformanceMode.Canonical);
         RequireRedirectEnvelope(redirect);
@@ -250,7 +263,7 @@ internal static class Fdo11To0Codec
         _ = ReadRedirectPayload(ReadBytes(reader), candidates);
         if (candidates.Count == 0)
         {
-            throw new NotSupportedException("The FDO 1.1 redirect contains no HTTP or HTTPS address.");
+            throw new NotSupportedException("The FDO 1.1 redirect contains no supported Owner address.");
         }
 
         return candidates.AsReadOnly();
@@ -342,7 +355,12 @@ internal static class Fdo11To0Codec
                 throw new CborContentException("The FDO 1.1 redirect transport protocol is not defined.");
             }
 
-            if (candidates is not null && protocol is 3 or 5)
+            if (protocol is 1 or 2 && port is null)
+            {
+                throw new CborContentException("A bare TCP or TLS redirect must specify a port.");
+            }
+
+            if (candidates is not null && protocol is 1 or 2 or 3 or 5)
             {
                 candidates.Add(new FdoRendezvousAddress(
                     ip, dns, port ?? (protocol == 3 ? (ushort)80 : (ushort)443),

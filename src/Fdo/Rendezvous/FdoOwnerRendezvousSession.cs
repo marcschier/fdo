@@ -47,7 +47,9 @@ public sealed class FdoOwnerRendezvousOptions
     /// <summary>The primary TO2 address to register.</summary>
     public required FdoRendezvousAddress OwnerAddress { get; init; }
 
-    /// <summary>Up to two extra addresses in signed order. Only available with a Delegate chain.</summary>
+    /// <summary>
+    /// Extra addresses in signed order. The 2.0 path permits up to two and requires a Delegate chain.
+    /// </summary>
     public IReadOnlyList<FdoRendezvousAddress>? AdditionalOwnerAddresses { get; init; }
 
     /// <summary>Leaf-first DER Delegate certificates. Setting this opts into delegated TO0.</summary>
@@ -96,6 +98,9 @@ public sealed class FdoOwnerRendezvousSession
 
     /// <summary>Snapshots and verifies the voucher and configured trust material.</summary>
     /// <param name="options">The configuration for this operation.</param>
+    /// <exception cref="NotSupportedException">
+    /// FDO 1.1 cannot use delegation, or a paired FDO 2.0 address does not use HTTP or HTTPS.
+    /// </exception>
     public FdoOwnerRendezvousSession(FdoOwnerRendezvousOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -129,9 +134,9 @@ public sealed class FdoOwnerRendezvousSession
 
         if (WireVersion == 101)
         {
-            if (options.DelegateCertificates is not null || options.AdditionalOwnerAddresses is { Count: > 0 })
+            if (options.DelegateCertificates is not null)
             {
-                throw new NotSupportedException("The FDO 1.1 Owner registration path supports one direct address.");
+                throw new NotSupportedException("FDO 1.1 does not support delegated Owner registrations.");
             }
 
             _voucher = Fdo11VoucherCodec.Encode(
@@ -144,6 +149,11 @@ public sealed class FdoOwnerRendezvousSession
         }
         else
         {
+            if (!options.OwnerAddress.IsHttp)
+            {
+                throw new NotSupportedException("The paired FDO 2.0 Owner address requires HTTP or HTTPS.");
+            }
+
             _voucher = _codec.EncodeVoucher(
                 options.EncodedVoucherHeaderTag, options.EncodedVoucherHeaderHmac,
                 options.EncodedDeviceCertificateChain, options.EncodedVoucherEntries);
@@ -155,20 +165,44 @@ public sealed class FdoOwnerRendezvousSession
         if (options.AdditionalOwnerAddresses is { Count: > 0 } extra)
         {
             int count = extra.Count;
-            if (count > 2 || options.DelegateCertificates is null)
+            if (WireVersion == 101)
             {
-                throw new ArgumentException("Only a delegated registration can add up to two TO2 addresses.", nameof(options));
-            }
+                if (count > byte.MaxValue)
+                {
+                    throw new ArgumentException("The redirect exceeds the local address limit.", nameof(options));
+                }
 
-            var all = new FdoRendezvousAddress[count + 1];
-            all[0] = options.OwnerAddress;
-            for (int i = 0; i < count; i++)
+                _additionalAddresses = new FdoRendezvousAddress[count];
+                for (int i = 0; i < count; i++)
+                {
+                    _additionalAddresses[i] = extra[i] ??
+                        throw new ArgumentException("A TO2 address must not be null.", nameof(options));
+                }
+            }
+            else
             {
-                all[i + 1] = extra[i];
-            }
+                if (count > 2 || options.DelegateCertificates is null)
+                {
+                    throw new ArgumentException(
+                        "Only a delegated registration can add up to two TO2 addresses.", nameof(options));
+                }
 
-            FdoDelegatedRendezvousRoutes.Validate(all);
-            _additionalAddresses = all[1..];
+                var all = new FdoRendezvousAddress[count + 1];
+                all[0] = options.OwnerAddress;
+                for (int i = 0; i < count; i++)
+                {
+                    FdoRendezvousAddress address = extra[i];
+                    if (!address.IsHttp)
+                    {
+                        throw new NotSupportedException("The paired FDO 2.0 Owner address requires HTTP or HTTPS.");
+                    }
+
+                    all[i + 1] = address;
+                }
+
+                FdoDelegatedRendezvousRoutes.Validate(all);
+                _additionalAddresses = all[1..];
+            }
         }
         if (options.DelegateCertificates is { } certificates)
         {
@@ -262,7 +296,8 @@ public sealed class FdoOwnerRendezvousSession
             _voucher, _waitSeconds, nonce.Span, byte.MaxValue);
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(_checkedVoucher.OwnerKey);
         ReadOnlyMemory<byte> redirect = Fdo11To0Codec.SignRedirect(
-            Fdo11To0Codec.EncodeAddress(_address), data, _signingKey, owner.Algorithm, _checkedVoucher.HashAlgorithm);
+            Fdo11To0Codec.EncodeAddresses(_address, _additionalAddresses ?? []),
+            data, _signingKey, owner.Algorithm, _checkedVoucher.HashAlgorithm);
         ReadOnlyMemory<byte> request = Fdo11To0Codec.EncodeOwnerSign(data, redirect, byte.MaxValue);
         ReadOnlyMemory<byte> accept = await FdoRendezvousExchange.SendAsync(
             101, transport, FdoRendezvousMessageType.OwnerSign, request,

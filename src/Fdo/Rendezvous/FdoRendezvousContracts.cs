@@ -39,9 +39,15 @@ public enum FdoRendezvousMessageType : ushort
     Error = 255,
 }
 
-/// <summary>HTTP transports supported for a paired TO2 address.</summary>
+/// <summary>Transports supported for an Owner TO2 address.</summary>
 public enum FdoRendezvousTransportProtocol
 {
+    /// <summary>Bare TCP stream (FDO 1.1 only).</summary>
+    Tcp = 1,
+
+    /// <summary>Bare TLS stream (FDO 1.1 only).</summary>
+    Tls = 2,
+
     /// <summary>HTTP over TCP.</summary>
     Http = 3,
 
@@ -56,7 +62,7 @@ public sealed class FdoRendezvousAddress
 
     /// <summary>
     /// Creates an address with an IPv4 or IPv6 byte string, a DNS name, or
-    /// both. Port zero and protocols other than HTTP and HTTPS are rejected.
+    /// both. The port must be nonzero. TCP and TLS are for FDO 1.1 only.
     /// </summary>
     /// <param name="ipAddress">The IP address in the advertised endpoint.</param>
     /// <param name="dnsName">The DNS name in the advertised address.</param>
@@ -84,7 +90,8 @@ public sealed class FdoRendezvousAddress
         }
 
         ArgumentOutOfRangeException.ThrowIfZero(port);
-        if (protocol is not (FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https))
+        if (protocol is not (FdoRendezvousTransportProtocol.Tcp or FdoRendezvousTransportProtocol.Tls or
+            FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https))
         {
             throw new ArgumentOutOfRangeException(nameof(protocol));
         }
@@ -105,8 +112,11 @@ public sealed class FdoRendezvousAddress
     /// <summary>The explicitly supplied TCP port.</summary>
     public ushort Port { get; }
 
-    /// <summary>The Owner's HTTP transport.</summary>
+    /// <summary>The Owner's transport.</summary>
     public FdoRendezvousTransportProtocol Protocol { get; }
+
+    internal bool IsHttp =>
+        Protocol is FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https;
 }
 
 /// <summary>A detached TO0 or TO1 response.</summary>
