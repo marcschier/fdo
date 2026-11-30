@@ -119,14 +119,31 @@ internal sealed record Fdo11VoucherHeader(
 
             for (int j = 0; j < length; j++)
             {
-                if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 2 ||
-                    !ReadByteNumber(reader))
+                if (reader.PeekState() != CborReaderState.StartArray ||
+                    reader.ReadStartArray() is not (1 or 2) ||
+                    reader.PeekState() != CborReaderState.UnsignedInteger)
                 {
-                    throw new CborContentException(
-                        "An FDO 1.1 rendezvous instruction must contain a uint8 and a value.");
+                    throw new CborContentException("An FDO 1.1 rendezvous instruction is invalid.");
                 }
 
-                reader.SkipValue();
+                ulong variable = reader.ReadUInt64();
+                if (variable > byte.MaxValue)
+                {
+                    throw new CborContentException("An FDO 1.1 rendezvous variable must fit in uint8.");
+                }
+
+                if (reader.PeekState() == CborReaderState.EndArray)
+                {
+                    if (variable is not (0 or 1 or 14))
+                    {
+                        throw new CborContentException("The FDO 1.1 rendezvous instruction requires a value.");
+                    }
+                }
+                else
+                {
+                    reader.SkipValue();
+                }
+
                 reader.ReadEndArray();
             }
 

@@ -150,10 +150,26 @@ public static class FdoRendezvousInfo
         FdoRendezvousProtocol protocol) =>
         new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true));
 
+    /// <summary>Reads version-101 HTTP and HTTPS rendezvous directives in wire order.</summary>
+    /// <remarks>
+    /// The endpoints are untrusted and do not authorize a connection. Device-only
+    /// and Owner-only markers select the role, and explicit delays are retained for
+    /// the host. This parser does not require the FDO 2.0 local DNS directive.
+    /// Unsupported applicable instructions, including certificate pins and bypass,
+    /// are rejected rather than ignored.
+    /// </remarks>
+    /// <param name="encodedRendezvousInfo">The encoded FDO 1.1 RendezvousInfo array.</param>
+    /// <param name="protocol">The Owner registration or Device lookup role.</param>
+    public static FdoRendezvousDirectiveSet ParseFdo11Directives(
+        ReadOnlyMemory<byte> encodedRendezvousInfo,
+        FdoRendezvousProtocol protocol) =>
+        new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true, fdo11: true));
+
     private static ReadOnlyCollection<FdoRendezvousDirective> ParseCore(
         ReadOnlyMemory<byte> encodedRendezvousInfo,
         FdoRendezvousProtocol protocol,
-        bool allowDelay)
+        bool allowDelay,
+        bool fdo11 = false)
     {
         if (protocol is not (FdoRendezvousProtocol.OwnerRegistration or FdoRendezvousProtocol.DeviceLookup))
         {
@@ -174,34 +190,20 @@ public static class FdoRendezvousInfo
             bool ownerOnly = false;
             for (int i = 0; i < instructionCount; i++)
             {
-                if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 2)
-                {
-                    throw new CborContentException("A rendezvous instruction must contain two fields.");
-                }
-
-                ulong variable = ReadUnsigned(reader);
-                if (variable > byte.MaxValue)
-                {
-                    throw new CborContentException("A rendezvous variable must fit in uint8.");
-                }
-
-                if (reader.PeekState() != CborReaderState.ByteString)
-                {
-                    throw new CborContentException("A rendezvous instruction value must be a byte string.");
-                }
-
-                ReadOnlyMemory<byte> encodedValue =
-                    cbor.ValidateEmbeddedValueAndCopy(reader.ReadDefiniteLengthByteString());
-                reader.ReadEndArray();
-                if (!seen.Add((byte)variable))
+                (byte variable, ReadOnlyMemory<byte> encodedValue) = ReadInstruction(reader, cbor, fdo11);
+                if (!seen.Add(variable))
                 {
                     throw new CborContentException("A rendezvous directive contains a duplicate variable.");
                 }
 
-                instructions[i] = ((byte)variable, encodedValue);
+                instructions[i] = (variable, encodedValue);
                 if (variable is 0 or 1)
                 {
-                    ReadMarker(new CborReader(encodedValue, CborConformanceMode.Strict));
+                    if (!encodedValue.IsEmpty)
+                    {
+                        ReadMarker(new CborReader(encodedValue, CborConformanceMode.Strict));
+                    }
+
                     deviceOnly |= variable == 0;
                     ownerOnly |= variable == 1;
                 }
@@ -216,7 +218,7 @@ public static class FdoRendezvousInfo
             if ((protocol == FdoRendezvousProtocol.OwnerRegistration && deviceOnly) ||
                 (protocol == FdoRendezvousProtocol.DeviceLookup && ownerOnly))
             {
-                if (!hasLocal && deviceOnly)
+                if (!fdo11 && !hasLocal && deviceOnly)
                 {
                     foreach ((byte variable, ReadOnlyMemory<byte> encodedValue) in instructions)
                     {
@@ -300,7 +302,7 @@ public static class FdoRendezvousInfo
             }
 
             bool https = protocol == FdoRendezvousProtocol.OwnerRegistration ||
-                SelectDeviceHttps(deviceProtocol, devicePort);
+                SelectDeviceHttps(deviceProtocol, devicePort, fdo11);
             ushort port = protocol == FdoRendezvousProtocol.OwnerRegistration
                 ? ownerPort ?? 443
                 : devicePort ?? (https ? (ushort)443 : (ushort)80);
@@ -322,12 +324,38 @@ public static class FdoRendezvousInfo
         }
 
         reader.ReadEndArray();
-        if (!hasLocal)
+        if (!fdo11 && !hasLocal)
         {
             throw new CborContentException("RendezvousInfo requires a Device-applicable rvserver.local DNS directive.");
         }
 
         return directives.AsReadOnly();
+    }
+
+    private static (byte Variable, ReadOnlyMemory<byte> Value) ReadInstruction(
+        CborReader reader, FdoCborCodec cbor, bool fdo11)
+    {
+        int fields = ReadArray(reader, 2);
+        ulong variable = ReadUnsigned(reader);
+        if (variable > byte.MaxValue)
+        {
+            throw new CborContentException("A rendezvous variable must fit in uint8.");
+        }
+
+        if (fields == 1 && fdo11 && variable is 0 or 1 or 14)
+        {
+            reader.ReadEndArray();
+            return ((byte)variable, default);
+        }
+
+        if (fields != 2 || reader.PeekState() != CborReaderState.ByteString)
+        {
+            throw new CborContentException("A rendezvous instruction requires a variable and a byte-string value.");
+        }
+
+        ReadOnlyMemory<byte> encoded = cbor.ValidateEmbeddedValueAndCopy(reader.ReadDefiniteLengthByteString());
+        reader.ReadEndArray();
+        return ((byte)variable, encoded);
     }
 
     /// <summary>Reads RendezvousInfo from an encoded Ownership Voucher header tag.</summary>
@@ -348,10 +376,11 @@ public static class FdoRendezvousInfo
         return Parse(header.RendezvousInfo, protocol);
     }
 
-    private static bool SelectDeviceHttps(byte? protocol, ushort? port) => protocol switch
+    private static bool SelectDeviceHttps(byte? protocol, ushort? port, bool fdo11) => protocol switch
     {
         0 or 2 => true,
         1 => false,
+        null when fdo11 => true,
         null when port is null or 443 => true,
         null when port == 80 => false,
         null => throw new NotSupportedException("A nonstandard Device port requires an explicit HTTP or HTTPS protocol."),
