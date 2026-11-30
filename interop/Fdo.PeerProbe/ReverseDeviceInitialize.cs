@@ -23,7 +23,7 @@ internal static partial class Program
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, bool runReplacement, CancellationToken cancellationToken)
+        Uri address, bool runLookup, bool runReplacement, bool useCoseKey, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
         string phase = "DI";
@@ -38,7 +38,7 @@ internal static partial class Program
             using X509Certificate2 ca = authority.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
             byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(address);
             var station = new RegistrationStation(request =>
-                PrepareGoDeviceVoucher(request, manufacturerKey, ca, rendezvousInfo, now));
+                PrepareGoDeviceVoucher(request, manufacturerKey, ca, rendezvousInfo, now, useCoseKey));
             var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
                 ProtocolVersion = 101,
@@ -50,7 +50,8 @@ internal static partial class Program
             using HttpListener listener = StartReverseListener(address);
             (FdoHttpServerResponse done, _) = await ExchangeReverseAsync(listener, binding,
                 token => RunGoPeerAsync(token, "client", "-di", address.AbsoluteUri, "-di-key", "ec256",
-                    "-blob", credentialPath), cancellationToken).ConfigureAwait(false);
+                    "-di-key-enc", useCoseKey ? "cose" : "x509", "-blob", credentialPath), cancellationToken)
+                .ConfigureAwait(false);
             FdoManufacturerInitializeVoucher? voucher = station.Voucher;
             if (done.MessageType != (ushort)FdoDeviceInitializeMessageType.Done ||
                 !manufacturer.VoucherPersistenceStarted || !manufacturer.DoneHandoffConfirmed ||
@@ -59,7 +60,9 @@ internal static partial class Program
                 throw new InvalidOperationException(".NET Manufacturer did not retain the Go Device's voucher.");
             }
 
-            ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
+            var keys = new FdoPublicKeyCodec();
+            ReadOnlyMemory<byte> manufacturerPublicKey = useCoseKey
+                ? keys.EncodeFdo11CoseKey(manufacturerKey) : keys.Encode(manufacturerKey);
             await VerifyGoDeviceCredentialAsync(credentialPath, voucher.DeviceGuid, voucher.EncodedVoucherHeaderTag,
                 voucher.EncodedVoucherHeaderHmac, manufacturerPublicKey, rendezvousInfo,
                 cancellationToken).ConfigureAwait(false);
@@ -208,13 +211,13 @@ internal static partial class Program
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(
         FdoManufacturerInitializeRequest request, ECDsa manufacturerKey, X509Certificate2 ca,
-        ReadOnlyMemory<byte> rendezvousInfo, DateTimeOffset now)
+        ReadOnlyMemory<byte> rendezvousInfo, DateTimeOffset now, bool useCoseKey)
     {
         var reader = new CborReader(request.EncodedDeviceMfgInfo ?? throw new CborContentException("Missing CSR."),
             CborConformanceMode.Canonical);
         // The pinned Go example sends its custom AppStart fields before the DER CSR.
         if (request.ProtocolVersion != 101 || reader.ReadStartArray() != 5 ||
-            reader.ReadInt32() != 10 || reader.ReadInt32() != 1 ||
+            reader.ReadInt32() != 10 || reader.ReadInt32() != (useCoseKey ? 3 : 1) ||
             !long.TryParse(reader.ReadTextString(), NumberStyles.None, CultureInfo.InvariantCulture, out _) ||
             reader.ReadTextString() != "gotest")
         {
@@ -243,8 +246,11 @@ internal static partial class Program
         leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         using X509Certificate2 certificate = leaf.Create(
             ca, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
-        return FdoManufacturerInitializeProposal.CreateFdo11(
-            ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo);
+        return useCoseKey
+            ? FdoManufacturerInitializeProposal.CreateFdo11WithCoseKey(
+                ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo)
+            : FdoManufacturerInitializeProposal.CreateFdo11(
+                ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo);
     }
 
     private static byte[] EncodeReverseDeviceRendezvous(Uri address)

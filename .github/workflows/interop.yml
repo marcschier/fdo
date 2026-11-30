@@ -33,6 +33,10 @@ jobs:
             id: fdo11-di-reverse
             builder: build-go-peer-v11.sh
             mode: --fdo11-di-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Manufacturer COSE EC2 DI)
+            id: fdo11-di-cose-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-di-cose-reverse
           - name: FDO 1.1 upstream peer (wire TO0)
             id: fdo11-to0
             builder: build-go-peer-v11.sh

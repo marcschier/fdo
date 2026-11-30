@@ -25,7 +25,8 @@ internal static partial class Program
     private static async Task<int> Main(string[] args)
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
-        bool fdo11DiReverse = args.Length == 2 && args[1] == "--fdo11-di-reverse";
+        bool fdo11DiCoseReverse = args.Length == 2 && args[1] == "--fdo11-di-cose-reverse";
+        bool fdo11DiReverse = fdo11DiCoseReverse || (args.Length == 2 && args[1] == "--fdo11-di-reverse");
         bool fdo11LookupReverse = args.Length == 2 && args[1] == "--fdo11-to1-reverse";
         bool fdo11ReplaceReverse = args.Length == 2 && args[1] == "--fdo11-replace-reverse";
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
@@ -45,7 +46,8 @@ internal static partial class Program
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-di-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
+                "[--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|" +
+                "--fdo11-to1|--fdo11-to1-reverse|" +
                 "--fdo11-reuse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|" +
                 "--fdo11-replace-reverse]");
@@ -56,7 +58,8 @@ internal static partial class Program
         if (fdo11DiReverse || fdo11LookupReverse || fdo11ReplaceReverse)
         {
             return await RunReverseDeviceInitializeAsync(
-                address, fdo11LookupReverse, fdo11ReplaceReverse, timeout.Token).ConfigureAwait(false);
+                address, fdo11LookupReverse, fdo11ReplaceReverse, fdo11DiCoseReverse, timeout.Token)
+                .ConfigureAwait(false);
         }
 
         if (fdo11Register || fdo11RegisterReverse)

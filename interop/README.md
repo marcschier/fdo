@@ -28,6 +28,11 @@ key hash, and loopback rendezvous directive, and that its secret reproduces
 the voucher HMAC. The credential stays in disposable container scratch
 storage and is not printed. This mode does not start TO1 or TO2.
 
+Pass `--fdo11-di-cose-reverse` for the same exchange with the Go Device
+requesting the standardized COSE key format. The .NET Manufacturer sends
+an uncompressed P-256 EC2 key and the fixture checks that the installed
+credential hashes that exact encoding and reproduces the retained HMAC.
+
 Pass `--fdo11-to1-reverse` to continue from reverse DI. A .NET Owner registers
 the voucher with .NET Rendezvous. The pinned Go Device then performs TO1
 and stops without connecting to the Owner. The fixture checks the final
