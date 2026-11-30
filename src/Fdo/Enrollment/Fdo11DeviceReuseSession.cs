@@ -429,8 +429,7 @@ public sealed class Fdo11DeviceReuseSession
         byte[]? opened = channel?.Open(body);
         try
         {
-            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(
-                opened is null ? body : opened);
+            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(opened ?? body);
             if (error.PreviousMessageId != (ushort)requestType)
             {
                 throw new CborContentException("The FDO 1.1 Owner Error does not name the preceding request.");

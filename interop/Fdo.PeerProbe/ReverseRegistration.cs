@@ -260,7 +260,7 @@ internal static partial class Program
         {
             cancellationToken.ThrowIfCancellationRequested();
             FdoRendezvousRegistration? stored = Registration;
-            return ValueTask.FromResult(stored is not null && stored.DeviceGuid.Span.SequenceEqual(deviceGuid.Span)
+            return ValueTask.FromResult(stored?.DeviceGuid.Span.SequenceEqual(deviceGuid.Span) == true
                 ? stored : null);
         }
     }

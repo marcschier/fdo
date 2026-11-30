@@ -211,8 +211,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         byte[]? opened = _channel?.Open(body);
         try
         {
-            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(
-                opened is null ? body : opened);
+            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(opened ?? body);
             if (error.PreviousMessageId != (ushort)previous)
             {
                 throw new CborContentException("The FDO 1.1 Device Error does not name the preceding response.");
