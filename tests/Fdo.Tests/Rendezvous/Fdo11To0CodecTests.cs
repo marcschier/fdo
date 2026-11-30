@@ -161,6 +161,11 @@ public sealed class Fdo11To0CodecTests
     public Task ClosesVersion101HttpOwnerBindingAfterDone2() =>
         CheckLiveConnectionsAsync(useTls: false, useHttpTo2: true);
 
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public Task HttpsOwnerRequiresTheConfiguredPrivateCa() =>
+        CheckLiveConnectionsAsync(useTls: true, useHttpTo2: true);
+
     private static async Task CheckLiveConnectionsAsync(bool useTls, bool useHttpTo2 = false)
     {
         using var keys = new AuthenticationFixture();
@@ -249,7 +254,7 @@ public sealed class Fdo11To0CodecTests
             owner2, header.RendezvousInfo, host);
         if (useHttp)
         {
-            await CheckHttpReplacementAsync(owner, device, cancellationToken);
+            await CheckHttpReplacementAsync(owner, device, tls, cancellationToken);
         }
         else
         {
@@ -267,9 +272,16 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static async Task CheckHttpReplacementAsync(
-        Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, CancellationToken cancellationToken)
+        Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, StreamTlsFixture? tls,
+        CancellationToken cancellationToken)
     {
         using var listener = new LoopbackHttpServer();
+        Uri address = tls is null ? listener.Address : new UriBuilder(listener.Address) { Scheme = "https" }.Uri;
+        if (tls is not null)
+        {
+            await CheckUntrustedHttpsAsync(listener, address, tls.ServerCertificate, cancellationToken);
+        }
+
         using FdoHttpServerSession binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
         var serving = listener.ServeSessionAsync(binding, cancellationToken, transformResponse: response =>
         {
@@ -280,9 +292,10 @@ public sealed class Fdo11To0CodecTests
             }
 
             return response.EncodedBody;
-        });
+        }, serverCertificate: tls?.ServerCertificate);
+        FdoHttpPrivateTrust? trust = tls is null ? null : new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
         await Task.WhenAll(serving, FdoHttp.RunFdo11DeviceReplacementAsync(
-            device, listener.Address, cancellationToken).AsTask());
+            device, address, trust, cancellationToken).AsTask());
         var requests = await serving;
         await Assert.That(binding.IsComplete).IsTrue();
         await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/60");
@@ -290,6 +303,28 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(requests[^1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/70");
         await Assert.That(requests[^1].Authorization == requests[1].Authorization &&
             !string.IsNullOrEmpty(requests[1].Authorization)).IsTrue();
+    }
+
+    private static async Task CheckUntrustedHttpsAsync(
+        LoopbackHttpServer listener, Uri address, X509Certificate2 certificate, CancellationToken cancellationToken)
+    {
+        Task<bool> requestArrived = listener.AcceptTlsOnceAsync(certificate, cancellationToken);
+        using FdoHttpClient untrusted = FdoHttpClient.CreatePaired();
+        var session = new FdoHttpClientSession(
+            untrusted, address, FdoProtocolKind.TransferOwnership2, FdoProtocolVersion.V11);
+        FdoTransportException? rejected = null;
+        try
+        {
+            await session.CreateDeviceTransport().SendAsync(
+                101, FdoTo2MessageType.HelloDevice11, new byte[] { 0x80 }, cancellationToken);
+        }
+        catch (FdoTransportException exception)
+        {
+            rejected = exception;
+        }
+
+        await Assert.That(rejected?.Failure).IsEqualTo((FdoTransportFailure?)FdoTransportFailure.Network);
+        await Assert.That(await requestArrived).IsFalse();
     }
 
     private sealed class StreamTlsFixture : IDisposable
@@ -313,6 +348,7 @@ public sealed class Fdo11To0CodecTests
                 [new Oid("1.3.6.1.5.5.7.3.1")], false));
             var san = new SubjectAlternativeNameBuilder();
             san.AddDnsName("localhost");
+            san.AddIpAddress(IPAddress.Loopback);
             request.CertificateExtensions.Add(san.Build());
             using X509Certificate2 certificate = request.Create(
                 RootCertificate, notBefore.AddMinutes(1), notAfter.AddMinutes(-1), [1, 2, 3, 6]);
