@@ -31,7 +31,8 @@ internal sealed class FdoCertificateChainHash
     {
         FdoHashAlgorithm.Sha256 => HashAlgorithmName.SHA256,
         FdoHashAlgorithm.Sha384 => HashAlgorithmName.SHA384,
-        _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "A SHA-256 or SHA-384 digest is required."),
+        _ => throw new ArgumentOutOfRangeException(
+            nameof(algorithm), algorithm, "A SHA-256 or SHA-384 digest is required."),
     };
 
     private static FdoHashValue ComputeCertificates(

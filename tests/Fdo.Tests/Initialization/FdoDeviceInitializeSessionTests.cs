@@ -1021,7 +1021,8 @@ public sealed class FdoDeviceInitializeSessionTests
             if (_protocolVersion == 101)
             {
                 return ValueTask.FromResult(FdoManufacturerInitializeProposal.CreateFdo11(
-                    "test-device", ManufacturerKey, Certificates, Convert.FromHexString("818182054A696C6F63616C686F7374")));
+                    "test-device", ManufacturerKey, Certificates,
+                    Convert.FromHexString("818182054A696C6F63616C686F7374")));
             }
 
             FdoManufacturerInitializeProposal proposal = RsaManufacturerKey is RSA rsa

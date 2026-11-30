@@ -56,8 +56,8 @@ public sealed class FdoTo2ServiceInfoCodecTests
         await Assert.That(data.IsMoreServiceInfo).IsTrue();
         await Assert.That(data.ServiceInfo.Select(entry => entry.Key).SequenceEqual(["m:x", "m:x"])).IsTrue();
         await Assert.That(Convert.ToHexString(codec.EncodeFdo11Device(true, data.ServiceInfo).Span)).IsEqualTo(wire);
-        await Assert.That(Throws<CborContentException>(
-            () => new FdoTo2ServiceInfoCodec(maxEncodedBytes: source.Length - 1).EncodeFdo11Device(true, data.ServiceInfo)))
+        var belowLimit = new FdoTo2ServiceInfoCodec(maxEncodedBytes: source.Length - 1);
+        await Assert.That(Throws<CborContentException>(() => belowLimit.EncodeFdo11Device(true, data.ServiceInfo)))
             .IsTrue();
         await Assert.That(Throws<CborContentException>(() => codec.DecodeDevice(Convert.FromHexString(wire)))).IsTrue();
         await Assert.That(Throws<CborContentException>(

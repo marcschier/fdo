@@ -24,8 +24,8 @@ public sealed class Fdo11DeviceModuleInventoryTests
         entries.Add(first);
         entries.Add(second);
 
-        await Assert.That(Convert.ToHexString(entries.Single(entry => entry.Key == "devmod:nummodules").EncodedValue.Span))
-            .IsEqualTo("02");
+        Entry count = entries.Single(entry => entry.Key == "devmod:nummodules");
+        await Assert.That(Convert.ToHexString(count.EncodedValue.Span)).IsEqualTo("02");
         await Assert.That(Convert.ToHexString(first.EncodedValue.Span)).IsEqualTo("830001666465766D6F64");
         await Assert.That(Convert.ToHexString(second.EncodedValue.Span)).IsEqualTo("8301016463657274");
         await Assert.That(Fdo11DeviceModuleInventory.Read(entries, 2).SequenceEqual(names)).IsTrue();

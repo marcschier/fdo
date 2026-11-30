@@ -258,12 +258,14 @@ public sealed class FdoOwnerRendezvousSession
             101, transport, FdoRendezvousMessageType.OwnerHello, Fdo11To0Codec.EncodeHello(),
             FdoRendezvousMessageType.OwnerHelloAck, _maxMessageSize, cancellationToken).ConfigureAwait(false);
         ReadOnlyMemory<byte> nonce = Fdo11To0Codec.ReadHelloAck(ack);
-        ReadOnlyMemory<byte> data = Fdo11To0Codec.EncodeOwnerSignData(_voucher, _waitSeconds, nonce.Span, byte.MaxValue);
+        ReadOnlyMemory<byte> data = Fdo11To0Codec.EncodeOwnerSignData(
+            _voucher, _waitSeconds, nonce.Span, byte.MaxValue);
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(_checkedVoucher.OwnerKey);
         ReadOnlyMemory<byte> redirect = Fdo11To0Codec.SignRedirect(
             Fdo11To0Codec.EncodeAddress(_address), data, _signingKey, owner.Algorithm, _checkedVoucher.HashAlgorithm);
+        ReadOnlyMemory<byte> request = Fdo11To0Codec.EncodeOwnerSign(data, redirect, byte.MaxValue);
         ReadOnlyMemory<byte> accept = await FdoRendezvousExchange.SendAsync(
-            101, transport, FdoRendezvousMessageType.OwnerSign, Fdo11To0Codec.EncodeOwnerSign(data, redirect, byte.MaxValue),
+            101, transport, FdoRendezvousMessageType.OwnerSign, request,
             FdoRendezvousMessageType.AcceptOwner, _maxMessageSize, cancellationToken).ConfigureAwait(false);
         return Fdo11To0Codec.ReadAcceptOwner(accept, _waitSeconds);
     }

@@ -30,7 +30,8 @@ internal sealed record Fdo11VoucherHeader(
         ReadOnlyMemory<byte> contents = cbor.ValidateAndCopy(cbor.ReadByteStringPayload(tag));
         var reader = new CborReader(contents, CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 6 ||
-            reader.PeekState() != CborReaderState.UnsignedInteger || reader.ReadUInt64() != FdoProtocolVersion.V11.Value)
+            reader.PeekState() != CborReaderState.UnsignedInteger ||
+            reader.ReadUInt64() != FdoProtocolVersion.V11.Value)
         {
             throw new CborContentException("The Ownership Voucher header must contain six FDO 1.1 fields.");
         }
@@ -84,7 +85,8 @@ internal sealed record Fdo11VoucherHeader(
 
         for (int i = 0; i < count; i++)
         {
-            if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int length || length == 0)
+            if (reader.PeekState() != CborReaderState.StartArray ||
+                reader.ReadStartArray() is not int length || length == 0)
             {
                 throw new CborContentException("An FDO 1.1 rendezvous directive must contain an instruction.");
             }
@@ -94,7 +96,8 @@ internal sealed record Fdo11VoucherHeader(
                 if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 2 ||
                     !ReadByteNumber(reader))
                 {
-                    throw new CborContentException("An FDO 1.1 rendezvous instruction must contain a uint8 and a value.");
+                    throw new CborContentException(
+                        "An FDO 1.1 rendezvous instruction must contain a uint8 and a value.");
                 }
 
                 reader.SkipValue();

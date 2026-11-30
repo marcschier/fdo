@@ -187,8 +187,9 @@ internal sealed class FdoRendezvousCodec
         IReadOnlyList<ReadOnlyMemory<byte>> certificates;
         if (version == FdoProtocolVersion.V11)
         {
-            FdoHashValue digest = Fdo11VoucherHeader.Decode(voucher.Header, _cbor).CertificateChainHash
-                ?? throw new CryptographicException("The selected rendezvous path requires a Device certificate chain.");
+            Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(voucher.Header, _cbor);
+            FdoHashValue digest = header.CertificateChainHash ??
+                throw new CryptographicException("The selected rendezvous path requires a Device certificate chain.");
             certificates = Fdo11VoucherCodec.VerifyCertificateChainHash(voucher.CertificateChain, digest);
         }
         else

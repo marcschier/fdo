@@ -110,7 +110,8 @@ internal sealed class FdoCoseSignature
         ArgumentNullException.ThrowIfNull(publicKey);
         verifiedPayload = default;
         byte[] toBeSigned = PrepareSignedInput(
-            operation, expectedAlgorithm, protectedHeader, payload, signature.Length, out byte[] payloadCopy, protocolVersion);
+            operation, expectedAlgorithm, protectedHeader, payload, signature.Length,
+            out byte[] payloadCopy, protocolVersion);
 
         bool valid = expectedAlgorithm switch
         {

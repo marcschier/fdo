@@ -398,7 +398,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
     private async ValueTask<FdoRendezvousResponse> StoreRegistrationAsync(
         FdoRendezvousCodec.CheckedVoucher voucher, ReadOnlyMemory<byte> signingKey, IPAddress? source,
-        ReadOnlyMemory<byte> signedRedirect, uint lifetime, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte> signedRedirect, uint lifetime, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken)
     {
         var registration = new FdoRendezvousRegistration(
             Guid.NewGuid(), voucher.Guid, voucher.ManufacturerKey, voucher.OwnerKey,

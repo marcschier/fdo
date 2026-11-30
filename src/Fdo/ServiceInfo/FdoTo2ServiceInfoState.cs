@@ -175,7 +175,7 @@ internal sealed class FdoTo2ServiceInfoState
 
                 if (_fdo11 && replacementAlgorithm is not null)
                 {
-                    throw new InvalidOperationException("FDO 1.1 carries the replacement HMAC in Device ServiceInfo Ready.");
+                    throw new InvalidOperationException("FDO 1.1 carries the replacement HMAC in Device Ready.");
                 }
 
                 ReadOnlyMemory<byte> nonce;

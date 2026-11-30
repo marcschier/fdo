@@ -19,7 +19,8 @@ public sealed class FdoManufacturerInitializeRequest
     private readonly byte[]? _manufacturingInfo;
     private readonly byte[] _capabilityFlags;
 
-    internal FdoManufacturerInitializeRequest(Guid runId, ushort protocolVersion, FdoDeviceInitializeCodec.AppStart message)
+    internal FdoManufacturerInitializeRequest(
+        Guid runId, ushort protocolVersion, FdoDeviceInitializeCodec.AppStart message)
     {
         RunId = runId;
         ProtocolVersion = protocolVersion;
@@ -450,7 +451,8 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
             _deviceGuid = header.DeviceGuid;
             FdoHashValue digest = header.CertificateChainHash ??
                 throw new CborContentException("ECDSA Device Initialize requires a certificate-chain digest.");
-            IReadOnlyList<ReadOnlyMemory<byte>> certificates = Fdo11VoucherCodec.VerifyCertificateChainHash(_chain, digest);
+            IReadOnlyList<ReadOnlyMemory<byte>> certificates =
+                Fdo11VoucherCodec.VerifyCertificateChainHash(_chain, digest);
             _expectedHmac = FdoInitializationFields.SelectHmac(
                 FdoInitializationFields.GetDeviceKeyType(certificates),
                 FdoInitializationFields.GetKeyType(header.ManufacturerKey));

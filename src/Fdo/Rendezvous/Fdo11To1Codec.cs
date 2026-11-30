@@ -69,7 +69,8 @@ internal static class Fdo11To1Codec
         writer.WriteInt32(UeidClaim);
         writer.WriteByteString(ueid);
         writer.WriteEndMap();
-        return Signatures.Sign(FdoSignatureOperation.TO1ProveToRV, algorithm, key, writer.Encode(), FdoProtocolVersion.V11);
+        return Signatures.Sign(
+            FdoSignatureOperation.TO1ProveToRV, algorithm, key, writer.Encode(), FdoProtocolVersion.V11);
     }
 
     /// <summary>

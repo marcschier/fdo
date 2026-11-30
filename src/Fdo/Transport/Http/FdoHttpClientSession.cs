@@ -268,7 +268,8 @@ internal sealed class FdoHttpClientSession
              !(Version == FdoProtocolVersion.V11 &&
                Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0))))
         {
-            throw new ArgumentException("The selected paired version is not supported or the body exceeds uint16.", nameof(body));
+            throw new ArgumentException(
+                "The selected paired version is not supported or the body exceeds uint16.", nameof(body));
         }
 
         body = ValidateOutboundBody(body, nameof(body));
@@ -844,7 +845,8 @@ internal sealed class FdoHttpClientSession
         {
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            return new FdoRendezvousResponse(protocolVersion, (FdoRendezvousMessageType)response.MessageType, response.Body);
+            return new FdoRendezvousResponse(
+                protocolVersion, (FdoRendezvousMessageType)response.MessageType, response.Body);
         }
     }
 

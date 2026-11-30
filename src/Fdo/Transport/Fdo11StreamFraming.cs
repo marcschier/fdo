@@ -76,7 +76,7 @@ internal static class Fdo11StreamFraming
             <= 23 => prefix[1],
             0x18 when prefix[2] >= 24 => prefix[2],
             0x19 when prefix[2] != 0 => BinaryPrimitives.ReadUInt16BigEndian(prefix[2..]),
-            _ => throw new CborContentException("The FDO 1.1 frame length must be a canonical 16-bit unsigned integer."),
+            _ => throw new CborContentException("The FDO 1.1 frame length must be a canonical uint16."),
         };
         if (length < MinimumFrameLength)
         {

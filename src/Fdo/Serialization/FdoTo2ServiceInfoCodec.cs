@@ -202,13 +202,15 @@ internal sealed class FdoTo2ServiceInfoCodec
     /// <summary>Writes the provisional 2.0 Device ServiceInfo plaintext.</summary>
     /// <param name="isMoreServiceInfo">Whether another ServiceInfo round follows.</param>
     /// <param name="serviceInfo">The ServiceInfo entries carried by the message.</param>
-    public ReadOnlyMemory<byte> EncodeDevice(bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
+    public ReadOnlyMemory<byte> EncodeDevice(
+        bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
         EncodeDevice(isMoreServiceInfo, serviceInfo, fdo11: false);
 
     /// <summary>Writes 1.1 Device ServiceInfo plaintext without a replacement HMAC field.</summary>
     /// <param name="isMoreServiceInfo">Whether the Device has more entries to send.</param>
     /// <param name="serviceInfo">The ServiceInfo entries carried by the message.</param>
-    public ReadOnlyMemory<byte> EncodeFdo11Device(bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
+    public ReadOnlyMemory<byte> EncodeFdo11Device(
+        bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
         EncodeDevice(isMoreServiceInfo, serviceInfo, fdo11: true);
 
     private ReadOnlyMemory<byte> EncodeDevice(

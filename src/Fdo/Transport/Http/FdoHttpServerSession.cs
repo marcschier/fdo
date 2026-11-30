@@ -210,7 +210,8 @@ public sealed class FdoHttpServerSession : IDisposable
             async (type, body, _, cancellationToken) =>
             {
                 FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
-                    manufacturer.WireVersion, (FdoDeviceInitializeMessageType)type, body, cancellationToken).ConfigureAwait(false);
+                    manufacturer.WireVersion, (FdoDeviceInitializeMessageType)type, body, cancellationToken)
+                    .ConfigureAwait(false);
                 return new ServerMessage(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
             },
             manufacturer.ConfirmResponseSent, manufacturer.Dispose, protocolVersion: manufacturer.WireVersion);

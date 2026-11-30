@@ -98,7 +98,8 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(fixture.Store.Writes).IsEqualTo(replaceChallenge ? 0 : 1);
         if (!replaceChallenge)
         {
-            await Assert.That(fixture.Store.LastWritten!.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsTrue();
+            ReadOnlyMemory<byte> storedGuid = fixture.Store.LastWritten!.DeviceGuid;
+            await Assert.That(storedGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsTrue();
         }
     }
 
@@ -167,7 +168,8 @@ public sealed class Fdo11To0CodecTests
     [Arguments(VoucherPrefix + "82" + Sign1 + Sign1, Sign1)]
     [Arguments(VoucherPrefix + "81" + Sign1, "8440A041804101")]
     [Arguments(VoucherPrefix + "81" + Sign1, "D284408041804101")]
-    public async Task OwnerSignRejectsOtherVoucherVersionsEntryBoundsAndMalformedRedirects(string voucher, string redirect)
+    public async Task OwnerSignRejectsOtherVoucherVersionsEntryBoundsAndMalformedRedirects(
+        string voucher, string redirect)
     {
         byte[] wire = CreateOwnerSign("83" + voucher + "015000000000000000000000000000000000", redirect);
         await Assert.That(Rejects(() => Fdo11To0Codec.ReadOwnerSign(wire, maxVoucherEntries: 1))).IsTrue();
@@ -247,8 +249,9 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(verifiedPayload.Span.SequenceEqual(payload)).IsTrue();
         Fdo11To0Codec.OwnerSign message = Fdo11To0Codec.ReadOwnerSign(
             Fdo11To0Codec.EncodeOwnerSign(data, signed, maxVoucherEntries: 1), maxVoucherEntries: 1);
-        await Assert.That(Convert.ToHexString(Fdo11To0Codec.VerifyRedirect(
-            message, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256).Span)).IsEqualTo(httpAddressesHex);
+        ReadOnlyMemory<byte> verifiedAddresses = Fdo11To0Codec.VerifyRedirect(
+            message, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256);
+        await Assert.That(Convert.ToHexString(verifiedAddresses.Span)).IsEqualTo(httpAddressesHex);
         await Assert.That(Convert.ToHexString(FdoCoseSigningInput.CreateToBeSigned(
             FdoSignatureOperation.TO0OwnerSign, Convert.FromHexString("A10126"), Convert.FromHexString("80"),
             FdoProtocolVersion.V11))).IsEqualTo("846A5369676E61747572653143A10126404180");
@@ -311,8 +314,9 @@ public sealed class Fdo11To0CodecTests
 
         using var wrongLink = new FdoOwnershipVoucherChainVerifier(tag, hmac, 2, version: FdoProtocolVersion.V11);
         wrongLink.AppendEntry(0, first);
-        await Assert.That(RejectsCrypto(() =>
-            wrongLink.AppendEntry(1, Sign(EntryPayload(firstPayload.Span, owner), intermediate, FdoProtocolVersion.V11))))
+        ReadOnlyMemory<byte> wrongEntry = Sign(
+            EntryPayload(firstPayload.Span, owner), intermediate, FdoProtocolVersion.V11);
+        await Assert.That(RejectsCrypto(() => wrongLink.AppendEntry(1, wrongEntry)))
             .IsTrue();
 
         ReadOnlyMemory<byte> EntryPayload(ReadOnlySpan<byte> link, ECDsa nextKey)

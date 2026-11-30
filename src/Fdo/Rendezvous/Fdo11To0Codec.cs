@@ -152,7 +152,8 @@ internal static class Fdo11To0Codec
         RequireRedirectEnvelope(redirect);
         reader.ReadEndArray();
 
-        (ReadOnlyMemory<byte> voucher, uint wait, ReadOnlyMemory<byte> nonce) = ReadOwnerSignData(data, maxVoucherEntries);
+        (ReadOnlyMemory<byte> voucher, uint wait, ReadOnlyMemory<byte> nonce) =
+            ReadOwnerSignData(data, maxVoucherEntries);
         return new OwnerSign(data, voucher, wait, nonce, redirect);
     }
 

@@ -140,7 +140,7 @@ internal static class Fdo11DeviceModuleInventory
 
         if (requiredFields != 7 || declared is not int count || !hasModuleList || modules.Count != count)
         {
-            throw new CborContentException("The initial Device ServiceInfo does not contain a complete devmod inventory.");
+            throw new CborContentException("The initial Device ServiceInfo lacks a complete devmod inventory.");
         }
 
         var result = new string[count];

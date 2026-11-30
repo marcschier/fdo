@@ -83,7 +83,8 @@ internal static class Fdo11VoucherCodec
         ReadOnlyMemory<byte> owned = Cbor.ValidateAndCopy(encoded);
         var reader = new CborReader(owned, CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 5 ||
-            reader.PeekState() != CborReaderState.UnsignedInteger || reader.ReadUInt64() != FdoProtocolVersion.V11.Value)
+            reader.PeekState() != CborReaderState.UnsignedInteger ||
+            reader.ReadUInt64() != FdoProtocolVersion.V11.Value)
         {
             throw new CborContentException("An Ownership Voucher must contain five FDO 1.1 fields.");
         }
