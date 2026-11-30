@@ -29,9 +29,9 @@ remove those rows.
 | [§5.2.2][messages] | DI.SetCredentials (11) | Manufacturer, Device | Internal codec retains the version-101 voucher header and checks the field shapes, including the optional certificate-chain digest. Fixture run, voucher policy, and credential initialization remain open. |
 | [§5.2.3][messages] | DI.SetHMAC (12) | Device, Manufacturer | Use the exact encoded header contents, excluding the byte-string wrapper. This follows §3.4.2 and the pinned Go peer; the wording in §5.2.2 refers more broadly to the message body. Test both algorithms and reject a wrapper-inclusive HMAC. |
 | [§5.2.4][messages] | DI.Done (13) | Manufacturer, Device | Version-101 certificate-backed ECDSA roles use host persistence and installation callbacks. The .NET Device completed DI over HTTP with the [unmodified Go Manufacturer][peer-di]. Other attestation options remain open. |
-| [§§5.3.1–5.3.2][messages] | TO0.Hello (20), HelloAck (21) | Owner, Rendezvous | The internal 1.1 codec frames the empty Hello and the single nonce field in HelloAck. Focused validation, fresh challenge generation, and state and token binding remain open. |
-| [§5.3.3][messages] | TO0.OwnerSign (22) | Owner, Rendezvous | The codec signs the redirect over the exact TO0 data using empty 1.1 external AAD. Given an independently verified Owner key, it checks the signature, signed hash, and four-field address list. Focused validation, voucher authority, nonce checks, and registration remain open. |
-| [§5.3.4][messages] | TO0.AcceptOwner (23) | Rendezvous, Owner | In the paired .NET path, the server verifies the registration before calling the store, and the Owner checks the accepted lifetime. Versions 101 and 200 require separate stores. The Go example seeds its store, so its fixture does not exercise wire TO0. |
+| [§§5.3.1–5.3.2][messages] | TO0.Hello (20), HelloAck (21) | Owner, Rendezvous | The 1.1 path exchanges the empty Hello and a fresh server nonce in HelloAck. The [paired fixture][paired-resale] also checks that changing this challenge prevents registration. |
+| [§5.3.3][messages] | TO0.OwnerSign (22) | Owner, Rendezvous | The signed redirect includes the hash of the exact TO0 data and uses empty 1.1 external AAD. The paired .NET Rendezvous checks voucher authority, signature, data hash, address list, and session nonce before storing the redirect. The [wire fixture][peer-to0] also sends OwnerSign to the unmodified Go Rendezvous. |
+| [§5.3.4][messages] | TO0.AcceptOwner (23) | Rendezvous, Owner | In the paired .NET path, the server verifies the registration before calling the store. A [.NET Owner registered a fresh voucher over HTTP][peer-to0] with the unmodified Go Rendezvous server, checked the accepted lifetime, and retrieved the registered redirect in TO1. Versions 101 and 200 require separate stores. The reverse wire pairing remains open. |
 | [§§5.4.1–5.4.2][messages] | TO1.HelloRV (30), HelloRVAck (31) | Device, Rendezvous | The internal codec frames the GUID or nonce and `SigInfo`, without 2.0 capability fields. Role lookup, nonce generation, and attestation remain open. |
 | [§5.4.3][messages] | TO1.ProveToRV (32) | Device, Rendezvous | The ECDSA codec checks the signature, nonce, and UEID against caller-supplied evidence. Registration trust, EPID, other attestation options, and role state are open. |
 | [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The certificate-backed server returns the original signed blob after a valid ECDSA proof. The Device treats HTTP(S) candidates as untrusted and verifies the redirect against the voucher-proven Owner key during TO2. The [Go fixture][peer-replacement] exercised this path. |
@@ -61,8 +61,10 @@ The [independent Go peer run][peer-di] passed at `2b4337f`. The .NET Device
 completed version-101 DI and installed the credential returned by the
 unmodified Go Manufacturer. The subsequent [replacement run][peer-replacement]
 at `31a709b` added version-101 TO1 and TO2 through authenticated Done2.
-Neither run covers wire TO0 or the reverse role pairing. An adapted FDO 2.0
-fixture is not 1.1 evidence.
+Those fixtures seed the Rendezvous store. The separate [wire TO0 run][peer-to0]
+at `fba6b06` checked direct registration from a .NET Owner to a Go Rendezvous
+server, then queried that registration in TO1. An adapted FDO 2.0 fixture is
+not 1.1 evidence.
 
 Device Credential persisted format in §3.4.1 and the DI protocol in §5.2
 are non-normative; the latter is still in scope as the standardized wire
@@ -138,6 +140,7 @@ servicing, other platforms, or production bindings.
 [resale]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#resale
 [reuse]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#credreuse
 [peer-di]: https://github.com/marcschier/fdo/actions/runs/46377486177
+[peer-to0]: https://github.com/marcschier/fdo/actions/runs/46395278438/job/141767609297
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [paired-resale]: https://github.com/marcschier/fdo/actions/runs/46392469720

@@ -23,8 +23,9 @@ does not follow the redirect or start TO2.
 Pass `--fdo11-to0` to initialize a fresh voucher in .NET, register it over
 HTTP with the unmodified Go Rendezvous server, and look it up in a separate
 TO1 session. The fresh GUID and expected Owner address distinguish this
-registration from the example's pre-seeded records. The probe checks the
-accepted registration lifetime and the returned address without following it.
+registration from the example's pre-seeded records. The [wire TO0 run][go-to0-run]
+checked the accepted registration lifetime and the returned address without
+following it. It did not exercise a Go Owner registering with .NET Rendezvous.
 The **Go peer interoperability** workflow runs each mode as a separate job.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential
@@ -110,3 +111,4 @@ FDO Base Profile conformance.
 [ov-next-entry]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#MSGT2-63
 [go-reuse-run]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [go-replacement-run]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
+[go-to0-run]: https://github.com/marcschier/fdo/actions/runs/46395278438/job/141767609297
