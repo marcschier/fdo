@@ -74,7 +74,7 @@ public sealed class FdoDhKeyExchangeTests
         try
         {
             await Assert.That(actual.Length).IsEqualTo(width);
-            await Assert.That(actual.AsSpan((width - expected.Length)).SequenceEqual(expected)).IsTrue();
+            await Assert.That(actual.AsSpan(width - expected.Length).SequenceEqual(expected)).IsTrue();
             if (fdo11)
             {
                 await Assert.That(expected[0]).IsNotEqualTo((byte)0);

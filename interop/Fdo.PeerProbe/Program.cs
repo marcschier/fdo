@@ -147,8 +147,13 @@ internal static class Program
                         throw new InvalidOperationException("The replacement run did not activate and authenticate.");
                     }
 
-                    string exchange = fdo11ReplaceDh ? "DHKEXid14" : fdo11ReplaceAsym ? "ASYMKEX2048" : "ECDH256";
-                    Console.WriteLine($"version=101 phase=TO2 outcome=complete disposition=replacement " +
+                    string exchange = args[1] switch
+                    {
+                        "--fdo11-replace-dh" => "DHKEXid14",
+                        "--fdo11-replace-asym" => "ASYMKEX2048",
+                        _ => "ECDH256",
+                    };
+                    Console.WriteLine("version=101 phase=TO2 outcome=complete disposition=replacement " +
                         $"cipher={cipher} exchange={exchange}");
                 }
 

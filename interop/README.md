@@ -34,6 +34,13 @@ exchange with AES-256-GCM. The probe checks Device activation and authenticated 
 an in-memory fixture host. The [replacement run][go-replacement-run] passed
 against the unmodified Go Owner; it does not qualify durable recovery or resale.
 
+The `--fdo11-replace-asym` and `--fdo11-replace-dh` diagnostic modes request
+an RSA2048RESTR voucher with a P-256 Device certificate. The [pinned Go run][go-rsa-run]
+completed DI and TO1, then rejected both modes at HelloDevice. Its TO2 Owner
+requires the Device signature type to match the voucher manufacturer key type.
+FDO 1.1 §3.6.5 permits ECDSA Device attestation with an RSA Owner. The
+fixtures leave Go unchanged and do not count as passing RSA or DH interop.
+
 The `--fdo11-reuse` mode is a diagnostic reproduction, not a passing
 fixture. The [isolated run][go-reuse-run] accepted the protected SetupDevice
 and ServiceInfo Ready exchange, but the Go example returned an unexpected
@@ -113,3 +120,4 @@ FDO Base Profile conformance.
 [go-reuse-run]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [go-replacement-run]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [go-to0-run]: https://github.com/marcschier/fdo/actions/runs/46395278438/job/141767609297
+[go-rsa-run]: https://github.com/marcschier/fdo/actions/runs/46402796747
