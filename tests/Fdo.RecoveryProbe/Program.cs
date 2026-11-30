@@ -18,7 +18,7 @@ internal static partial class Program
     public static async Task<int> Main(string[] args)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        if (args is [string command, string directory, string boundary] && Array.IndexOf(Boundaries, boundary) >= 0)
+        if (args is [string command, string directory, string selected] && Array.IndexOf(Boundaries, selected) >= 0)
         {
             var journal = new RecoveryJournal(directory);
             if (command == "--contend")
@@ -41,14 +41,14 @@ internal static partial class Program
             if (command == "--write")
             {
                 using FileStream held = journal.AcquireLease();
-                await WriteRunAsync(journal, boundary, timeout.Token).ConfigureAwait(false);
+                await WriteRunAsync(journal, selected, timeout.Token).ConfigureAwait(false);
                 throw new InvalidOperationException("The writer did not reach the selected interruption boundary.");
             }
 
             if (command == "--recover")
             {
                 using FileStream held = journal.AcquireLease();
-                await RecoverAsync(journal, boundary, timeout.Token).ConfigureAwait(false);
+                await RecoverAsync(journal, selected, timeout.Token).ConfigureAwait(false);
                 return 0;
             }
         }

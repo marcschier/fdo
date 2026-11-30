@@ -12,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
-using Fdo.Serialization;
 using Fdo.Transport.Http;
 
 namespace Fdo.PeerProbe;
