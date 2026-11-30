@@ -66,11 +66,11 @@ with a voucher extended to the Go Owner's RSA2048RESTR key. The Device
 attestation certificate remains P-256. This mode exercises the .NET
 Rendezvous role's RSA voucher and redirect checks, not RSA TO2.
 
-Pass `--fdo11-to0-rsa-chain-reverse` to use RSA2048RESTR X5CHAIN entries
-instead of SPKI. The fixture CA signs a certificate for the Go Owner's
-public key. .NET Rendezvous checks the current Owner chain against that
-private root and retains the exact chain and redirect for lookup. This
-mode does not exercise RSA-PSS or RSA TO2.
+`--fdo11-to0-rsa-chain-reverse` is a diagnostic that substitutes
+RSA2048RESTR X5CHAIN for SPKI. The unchanged Go Owner rejects the voucher
+when its CBOR decoder attempts to read the certificate slice. The
+[diagnostic log](https://github.com/marcschier/fdo/actions/runs/46485917768/job/142085334351)
+does not establish a TO0 request or qualify RSA X5CHAIN interoperability.
 
 The **Go peer interoperability** workflow runs each mode as a separate job.
 

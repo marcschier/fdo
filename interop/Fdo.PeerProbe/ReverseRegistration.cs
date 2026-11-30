@@ -21,7 +21,7 @@ internal static partial class Program
     private static async Task RunReverseRegistrationAsync(
         Uri address, FdoTransferredOwnershipVoucher voucher, ReadOnlyMemory<byte> deviceGuid, ECDsa deviceKey,
         ReadOnlyMemory<byte> encodedOwnerKey, ReadOnlyMemory<byte> trustedManufacturerKey,
-        ReadOnlyMemory<byte> trustAnchor, DateTimeOffset now, CancellationToken cancellationToken, bool rsaChain)
+        ReadOnlyMemory<byte> trustAnchor, DateTimeOffset now, bool rsaChain, CancellationToken cancellationToken)
     {
         const string voucherPath = "reverse-voucher.pem";
         const string ownerDns = "go-to0-owner.local";

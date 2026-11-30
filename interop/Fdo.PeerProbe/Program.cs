@@ -278,14 +278,15 @@ internal static partial class Program
             }
 
             byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
-            FdoManufacturerInitializeProposal proposal = manufacturerCertificate is not null
-                ? FdoManufacturerInitializeProposal.CreateFdo11WithRsaOwnerCertificateChain(
-                    "fdo-to0-fixture", [manufacturerCertificate.RawData], [certificate.RawData], routes, true)
-                : rsaManufacturer is not null
-                    ? FdoManufacturerInitializeProposal.CreateFdo11Rsa(
-                        "fdo-to0-fixture", rsaManufacturer, [certificate.RawData], routes, restricted: true)
-                    : FdoManufacturerInitializeProposal.CreateFdo11(
-                        "fdo-to0-fixture", manufacturerKey, [certificate.RawData], routes);
+            FdoManufacturerInitializeProposal proposal = (manufacturerCertificate, rsaManufacturer) switch
+            {
+                ({ } cert, _) => FdoManufacturerInitializeProposal.CreateFdo11WithRsaOwnerCertificateChain(
+                    "fdo-to0-fixture", [cert.RawData], [certificate.RawData], routes, restricted: true),
+                (_, { } rsa) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+                    "fdo-to0-fixture", rsa, [certificate.RawData], routes, restricted: true),
+                _ => FdoManufacturerInitializeProposal.CreateFdo11(
+                    "fdo-to0-fixture", manufacturerKey, [certificate.RawData], routes),
+            };
             var station = new RegistrationStation(_ => proposal);
             using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
@@ -335,7 +336,7 @@ internal static partial class Program
             {
                 phase = "reverse TO0/TO1";
                 await RunReverseRegistrationAsync(address, voucher, credential.DeviceGuid, deviceKey, encodedOwnerKey,
-                    trustedManufacturerKey, root.RawData, now, cancellationToken, rsaChain).ConfigureAwait(false);
+                    trustedManufacturerKey, root.RawData, now, rsaChain, cancellationToken).ConfigureAwait(false);
                 return 0;
             }
 
