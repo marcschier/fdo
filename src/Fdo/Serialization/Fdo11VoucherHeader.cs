@@ -75,7 +75,7 @@ internal sealed record Fdo11VoucherHeader(
         return new Fdo11VoucherHeader(tag, contents, guid, rendezvousInfo, deviceInfo, key, chainHash);
     }
 
-    private static void ValidateRendezvousInfo(ReadOnlyMemory<byte> encoded)
+    internal static void ValidateRendezvousInfo(ReadOnlyMemory<byte> encoded)
     {
         var reader = new CborReader(encoded, CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int count || count == 0)

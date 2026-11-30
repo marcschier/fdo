@@ -18,6 +18,37 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoTo2SetupDeviceCodecTests
 {
     [Test]
+    public async Task Fdo11SetupRequiresTheDeviceChallengeAndExplicitReusePermission()
+    {
+        using ECDsa current = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var keys = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> currentKey = keys.Encode(current);
+        byte[] guid = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
+        byte[] nonce = Convert.FromHexString("101112131415161718191A1B1C1D1E1F");
+        byte[] addresses = Convert.FromHexString("818182054A696C6F63616C686F7374");
+        var installed = new Fdo11VoucherHeader(default, default, guid, addresses, "device", currentKey, null);
+        ReadOnlyMemory<byte> reuse = Fdo11To2SetupCodec.Sign(addresses, guid, nonce, current);
+        await Assert.That(Fdo11To2SetupCodec.Verify(reuse, installed, currentKey, nonce, allowReuse: true).Reuse)
+            .IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+            Fdo11To2SetupCodec.Verify(reuse, installed, currentKey, nonce, allowReuse: false))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+            Fdo11To2SetupCodec.Verify(reuse, installed, currentKey, new byte[16], allowReuse: true))).IsTrue();
+
+        ReadOnlyMemory<byte> replace = Fdo11To2SetupCodec.Sign(addresses, guid, nonce, replacement);
+        Fdo11To2SetupCodec.Setup setup = Fdo11To2SetupCodec.Verify(
+            replace, installed, currentKey, nonce, allowReuse: false);
+        await Assert.That(setup.Reuse).IsFalse();
+        await Assert.That(setup.Owner2Key.Span.SequenceEqual(keys.Encode(replacement).Span)).IsTrue();
+
+        byte[] altered = replace.ToArray();
+        altered[^1] ^= 1;
+        await Assert.That(Throws<CryptographicException>(() =>
+            Fdo11To2SetupCodec.Verify(altered, installed, currentKey, nonce, allowReuse: false))).IsTrue();
+    }
+
+    [Test]
     [Arguments(256, 0, 1)]
     [Arguments(384, 1, 3)]
     public async Task SignsAndVerifiesCredentialReuseWithTheProvenOwnerKey(
