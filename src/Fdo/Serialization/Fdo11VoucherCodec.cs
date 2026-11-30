@@ -106,17 +106,17 @@ internal static class Fdo11VoucherCodec
             entries[i] = reader.ReadEncodedValue();
         }
 
-        private static void RequireEntry(CborReader reader)
-        {
-            if (reader.PeekState() != CborReaderState.Tag || reader.PeekTag() != (CborTag)18)
-            {
-                throw new CborContentException("An Ownership Voucher entry must carry a COSE_Sign1 tag.");
-            }
-        }
-
         reader.ReadEndArray();
         reader.ReadEndArray();
         return new Voucher(header, encodedHmac, chain, Array.AsReadOnly(entries));
+    }
+
+    private static void RequireEntry(CborReader reader)
+    {
+        if (reader.PeekState() != CborReaderState.Tag || reader.PeekTag() != (CborTag)18)
+        {
+            throw new CborContentException("An Ownership Voucher entry must carry a COSE_Sign1 tag.");
+        }
     }
 
     private static void RequireHmac(FdoHashValue hash)
