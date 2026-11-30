@@ -256,7 +256,7 @@ public sealed class Fdo11To0CodecTests
         using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
         using var binding = FdoHttpServerSession.ForRendezvous(resolver);
         ReadOnlyMemory<byte> hello = Fdo11To1Codec.EncodeHello(
-            keys.Voucher.Guid.Span, new Fdo11SignatureInfo(-7, default));
+            keys.Voucher.Guid, new Fdo11SignatureInfo(-7, default));
         using var body = new MemoryStream(hello.ToArray(), writable: false);
         FdoHttpServerResponse response = await binding.ProcessAsync(new FdoHttpServerRequest
         {
