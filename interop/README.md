@@ -18,11 +18,16 @@ The probe reports `version=101 phase=DI outcome=complete` only after it
 installs the fixture credential. It does not follow the voucher's
 rendezvous instructions in this mode. Pass `--fdo11-to1` instead to query
 the same loopback server and check its untrusted HTTP redirect. This mode
-does not follow the redirect or start TO2. Pass `--fdo11-reuse` to also run
-ECDH/AES-128-GCM TO2 with credential reuse and check the protected Done2.
-The **Go peer interoperability** workflow runs each mode and the adapted
-2.0 exchange in separate jobs with separate logs. The
-[coverage matrix](../docs/Fdo11Coverage.md) tracks the evidence still needed.
+does not follow the redirect or start TO2. The **Go peer interoperability**
+workflow runs DI, TO1, and the adapted 2.0 exchange as separate jobs.
+
+The `--fdo11-reuse` mode is a diagnostic reproduction, not a passing
+fixture. The [isolated run][go-reuse-run] accepted the protected SetupDevice
+and ServiceInfo Ready exchange, but the Go example returned an unexpected
+message type on the first DeviceServiceInfo request. In the pinned Go
+source, credential reuse skips storing a replacement GUID, while the
+ServiceInfo context requires one. The fixture does not patch the peer or
+treat the rejection as success and has not verified protected Done2.
 
 ## FDO 2.0 adapted fixture
 
@@ -92,3 +97,4 @@ FDO Base Profile conformance.
 
 [rv-address]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#rvto2addr
 [ov-next-entry]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#MSGT2-63
+[go-reuse-run]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
