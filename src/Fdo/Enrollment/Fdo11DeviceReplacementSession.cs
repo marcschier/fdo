@@ -1,12 +1,15 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 
 namespace Fdo.Enrollment;
 
@@ -50,6 +53,28 @@ public sealed class Fdo11DeviceReplacementSession
 
     /// <summary>Whether the matching protected Done2 was authenticated.</summary>
     public bool Done2Authenticated => _session.Done2Authenticated;
+
+    /// <summary>
+    /// Gets the activated credential for a later transfer after matching Done2.
+    /// The host must separately authorize re-enabling onboarding for resale.
+    /// </summary>
+    /// <param name="credential">The replacement credential if activation and acknowledgment both succeeded.</param>
+    public bool TryGetCompletedCredential([NotNullWhen(true)] out FdoDeviceInitializeCredential? credential)
+    {
+        credential = null;
+        if (!Done2Authenticated || ActivatedReplacement is not { } replacement)
+        {
+            return false;
+        }
+
+        FdoDeviceReplacementProposal proposal = replacement.Proposal;
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        credential = new FdoDeviceInitializeCredential(
+            RunId, 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.Decode(proposal.EncodedOwnerPublicKeyHash), proposal.VoucherHmacAlgorithm,
+            replacement.VoucherHmacSecret);
+        return true;
+    }
 
     /// <summary>Runs once, returning only after authenticating the Owner's Done2.</summary>
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>

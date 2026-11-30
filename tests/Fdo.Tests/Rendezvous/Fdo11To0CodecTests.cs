@@ -200,6 +200,59 @@ public sealed class Fdo11To0CodecTests
         ReadOnlyMemory<byte> stagedTag = device.ActivatedReplacement!.Proposal.EncodedVoucherHeaderTag;
         await Assert.That(voucher.Header.EncodedTag.Span.SequenceEqual(stagedTag.Span)).IsTrue();
         await Assert.That(voucher.Header.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsFalse();
+        bool available = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? completed);
+        await Assert.That(available).IsEqualTo(!tamperDone2);
+        if (completed is not null)
+        {
+            await CheckResaleAsync(keys, owner2, committed.EncodedVoucher, voucher.Header, completed);
+        }
+    }
+
+    private static async Task CheckResaleAsync(
+        AuthenticationFixture keys, ECDsa owner2, ReadOnlyMemory<byte> replacementVoucher,
+        Fdo11VoucherHeader header, FdoDeviceInitializeCredential credential)
+    {
+        using ECDsa buyer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        FdoTransferredOwnershipVoucher sold = FdoOwnershipVoucherTransfer.ExtendFdo11(
+            replacementVoucher, owner2, buyer);
+        var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = header.ManufacturerKey };
+        using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+        var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            UseProvisionalPairedProfile = false,
+            EncodedVoucherHeaderTag = sold.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = sold.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = sold.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = sold.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = header.ManufacturerKey,
+            DeviceTrustAnchor = keys.RootCertificate.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = buyer,
+            OwnerAddress = fixture.Address,
+            WaitSeconds = 120,
+        });
+        await registration.RunAsync(fixture.CreateTransport(registrar));
+        using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+        var lookup = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            DeviceGuid = credential.DeviceGuid,
+            AttestationKey = keys.DeviceSigningKey,
+            UseProvisionalPairedProfile = false,
+        });
+        FdoDeviceRendezvousResult redirect = await lookup.RunAsync(fixture.CreateTransport(resolver));
+        using var owner = new Fdo11OwnerReuseSession(
+            sold.EncodedVoucher, buyer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck);
+        var transport = new ReuseTransport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)), false);
+        var device = new Fdo11DeviceReuseSession(credential, redirect, keys.DeviceSigningKey,
+            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"));
+
+        await device.RunAsync(transport);
+
+        await Assert.That(transport.SentDone2).IsTrue();
     }
 
     private sealed class ReplacementFixture : IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
