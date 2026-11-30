@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Formats.Cbor;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using Fdo.Cryptography;
 using Fdo.Serialization;
@@ -14,12 +15,16 @@ namespace Fdo.Rendezvous;
 /// <summary>One untrusted Rendezvous Server endpoint from a directive.</summary>
 public sealed class FdoRendezvousServerCandidate
 {
+    private readonly IPAddress? _resolvedAddress;
+
     internal FdoRendezvousServerCandidate(
-        int directiveIndex, Uri baseAddress, Fdo11RendezvousTlsPins? tlsPins = null)
+        int directiveIndex, Uri baseAddress, Fdo11RendezvousTlsPins? tlsPins = null,
+        IPAddress? resolvedAddress = null)
     {
         DirectiveIndex = directiveIndex;
         BaseAddress = baseAddress;
         TlsPins = tlsPins;
+        _resolvedAddress = resolvedAddress is null ? null : CopyAddress(resolvedAddress);
     }
 
     /// <summary>The zero-based position of the directive in RendezvousInfo.</summary>
@@ -30,6 +35,13 @@ public sealed class FdoRendezvousServerCandidate
 
     /// <summary>Additional certificate checks required on this version-101 Device candidate, if any.</summary>
     public Fdo11RendezvousTlsPins? TlsPins { get; }
+
+    /// <summary>The host-resolved destination, or null when the host did not bind an address.</summary>
+    public IPAddress? ResolvedAddress => _resolvedAddress is null ? null : CopyAddress(_resolvedAddress);
+
+    private static IPAddress CopyAddress(IPAddress address) => address.AddressFamily == AddressFamily.InterNetworkV6
+        ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+        : new IPAddress(address.GetAddressBytes());
 }
 
 /// <summary>One role-applicable RendezvousInfo directive and its retry delay.</summary>
@@ -58,6 +70,8 @@ public sealed class FdoRendezvousDirective
 /// <summary>The role-applicable directives of one RendezvousInfo, in order.</summary>
 public sealed class FdoRendezvousDirectiveSet
 {
+    private const int MaxAddressesPerName = 32;
+
     internal FdoRendezvousDirectiveSet(
         FdoRendezvousProtocol protocol,
         IReadOnlyList<FdoRendezvousDirective> directives)
@@ -74,6 +88,71 @@ public sealed class FdoRendezvousDirectiveSet
     /// are omitted and contribute no delay.
     /// </summary>
     public IReadOnlyList<FdoRendezvousDirective> Directives { get; }
+
+    /// <summary>Expands each Device DNS candidate into an ordered snapshot of host-resolved IP addresses.</summary>
+    /// <remarks>
+    /// Resolve before calling this method. The resolver returns one to 32 addresses per DNS candidate.
+    /// No system DNS fallback is used for a bound candidate. The original URI remains the authority for HTTP
+    /// and TLS. The host still approves each destination before a connection, and controls snapshot freshness.
+    /// For a host-managed bare stream, connect to <see cref="FdoRendezvousServerCandidate.ResolvedAddress"/>
+    /// and keep authenticating the original name. Literal IP candidates and directive delays are unchanged.
+    /// </remarks>
+    /// <param name="resolveAddresses">Returns the host's ordered results for the supplied DNS URI.</param>
+    /// <exception cref="InvalidOperationException">Only Device plans can expand DNS candidates.</exception>
+    /// <exception cref="ArgumentException">A DNS candidate did not receive a valid bounded address list.</exception>
+    public FdoRendezvousDirectiveSet BindDeviceDnsAddresses(Func<Uri, IReadOnlyList<IPAddress>> resolveAddresses)
+    {
+        ArgumentNullException.ThrowIfNull(resolveAddresses);
+        if (Protocol != FdoRendezvousProtocol.DeviceLookup)
+        {
+            throw new InvalidOperationException("Only a Device plan can bind resolved Rendezvous destinations.");
+        }
+
+        var bound = new FdoRendezvousDirective[Directives.Count];
+        for (int i = 0; i < bound.Length; i++)
+        {
+            FdoRendezvousDirective directive = Directives[i];
+            var candidates = new List<FdoRendezvousServerCandidate>();
+            foreach (FdoRendezvousServerCandidate candidate in directive.Candidates)
+            {
+                if (candidate.BaseAddress.HostNameType != UriHostNameType.Dns || candidate.ResolvedAddress is not null)
+                {
+                    candidates.Add(candidate);
+                    continue;
+                }
+
+                IReadOnlyList<IPAddress> addresses = resolveAddresses(candidate.BaseAddress);
+                if (addresses is null || addresses.Count is < 1 or > MaxAddressesPerName)
+                {
+                    throw new ArgumentException(
+                        "Supply one to 32 addresses per DNS candidate.", nameof(resolveAddresses));
+                }
+
+                var seen = new HashSet<IPAddress>();
+                foreach (IPAddress address in addresses)
+                {
+                    if (address is null ||
+                        address.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+                    {
+                        throw new ArgumentException("A bound DNS destination must be an IPv4 or IPv6 address.",
+                            nameof(resolveAddresses));
+                    }
+
+                    var item = new FdoRendezvousServerCandidate(
+                        candidate.DirectiveIndex, candidate.BaseAddress, candidate.TlsPins, address);
+                    if (seen.Add(item.ResolvedAddress!))
+                    {
+                        candidates.Add(item);
+                    }
+                }
+            }
+
+            bound[i] = new FdoRendezvousDirective(
+                directive.DirectiveIndex, candidates.AsReadOnly(), directive.DelaySeconds);
+        }
+
+        return new FdoRendezvousDirectiveSet(Protocol, Array.AsReadOnly(bound));
+    }
 }
 
 /// <summary>One host-defined external rendezvous mechanism from an FDO 1.1 bypass directive.</summary>

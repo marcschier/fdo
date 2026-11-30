@@ -669,8 +669,13 @@ the host configures `FdoHttpPrivateTrust` for that run. The custom root doesn't
 replace hostname validation or fall back to platform roots. The runner
 doesn't offer a trust bypass or client-certificate configuration.
 The host selects the endpoint and applies network policy. The client resolves
-names without exposing or pinning the resulting addresses, so address-based
-restrictions must be enforced on the network path. HTTP alone does not
+names by default. For Device TO1, resolve and pass an ordered address
+snapshot to `BindDeviceDnsAddresses` before creating the attempt plan.
+`RunDeviceRendezvousStepAsync` then exposes each resolved IP to the host's
+admission callback and connects only to that address. The original DNS
+name still supplies the HTTP authority and TLS server name. The host must
+refresh the snapshot when needed. For other HTTP runners, enforce
+address-based restrictions on the network path. HTTP alone does not
 authenticate a manufacturing station or protect the bearer token; use it only
 where the host establishes an equivalent trusted environment. A host that needs
 another transport or TLS policy must implement the existing role transport

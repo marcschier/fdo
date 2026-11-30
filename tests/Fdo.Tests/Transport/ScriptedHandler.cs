@@ -17,7 +17,10 @@ internal sealed record RecordedRequest(
     Uri? Uri,
     string? Authorization,
     string? ContentType,
-    byte[] Body);
+    byte[] Body)
+{
+    public string? Host { get; init; }
+}
 
 /// <summary>
 /// Records each request and answers it from a queue of response factories.

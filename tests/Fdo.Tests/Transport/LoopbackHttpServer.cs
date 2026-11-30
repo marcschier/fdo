@@ -176,7 +176,10 @@ internal sealed class LoopbackHttpServer : IDisposable
             new Uri(requestAddress, requestLine[1]),
             headers.GetValueOrDefault("Authorization"),
             headers.GetValueOrDefault("Content-Type"),
-            body);
+            body)
+        {
+            Host = headers.GetValueOrDefault("Host"),
+        };
     }
 
     public void Dispose() => _listener.Stop();

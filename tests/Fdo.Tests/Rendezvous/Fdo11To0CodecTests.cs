@@ -1010,11 +1010,13 @@ public sealed class Fdo11To0CodecTests
         var trust = new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
         FdoHashValue leaf = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.ServerCertificate.RawData);
         FdoHashValue authority = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.RootCertificate.RawData);
-        FdoRendezvousAttemptPlan MakePlan(FdoHashValue pin, FdoHashValue? authorityPin = null)
+        FdoRendezvousAttemptPlan MakePlan(
+            FdoHashValue pin, FdoHashValue? authorityPin = null, string? resolvedName = null)
         {
             var fields = new List<FdoRendezvousInfoTests.Instruction>
             {
-                new(2, Convert.FromHexString("447F000001")),
+                resolvedName is null ? new(2, Convert.FromHexString("447F000001"))
+                    : FdoRendezvousInfoTests.Dns(resolvedName),
                 new(3, EncodePort(listener.Address.Port)),
                 new(6, pin.Encode().ToArray()),
             };
@@ -1025,6 +1027,11 @@ public sealed class Fdo11To0CodecTests
 
             FdoRendezvousDirectiveSet directives = FdoRendezvousInfo.ParseFdo11Directives(
                 FdoRendezvousInfoTests.Info(fields.ToArray()), FdoRendezvousProtocol.DeviceLookup);
+            if (resolvedName is not null)
+            {
+                directives = directives.BindDeviceDnsAddresses(_ => [IPAddress.Loopback]);
+            }
+
             return new FdoRendezvousAttemptPlan(
                 directives,
                 new FdoRendezvousAttemptPlanOptions { MaxAttempts = 1, Deadline = DateTimeOffset.MaxValue });
@@ -1042,6 +1049,12 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(await noTrustReceived).IsFalse();
         await Assert.That(noTrust.Reported).IsEqualTo((FdoRendezvousAttemptResult?)FdoRendezvousAttemptResult.Failed);
 
+        Task<bool> wrongNameReceived = listener.AcceptTlsOnceAsync(tls.ServerCertificate, cancellationToken);
+        var wrongName = await FdoHttp.RunDeviceRendezvousStepAsync(
+            MakePlan(leaf, resolvedName: "wrong.invalid"), createDevice, _ => true, 8192, cancellationToken, trust);
+        await Assert.That(await wrongNameReceived).IsFalse();
+        await Assert.That(wrongName.Reported).IsEqualTo((FdoRendezvousAttemptResult?)FdoRendezvousAttemptResult.Failed);
+
         var needsHost = await FdoHttp.RunDeviceRendezvousStepAsync(
             MakePlan(leaf, authority), createDevice, _ => true, 8192, cancellationToken, trust);
         await Assert.That(needsHost.Error is NotSupportedException).IsTrue();
@@ -1053,7 +1066,7 @@ public sealed class Fdo11To0CodecTests
         using var binding = FdoHttpServerSession.ForRendezvous(resolver);
         var serving = listener.ServeSessionAsync(binding, cancellationToken, serverCertificate: tls.ServerCertificate);
         var step = await FdoHttp.RunDeviceRendezvousStepAsync(
-            MakePlan(leaf), createDevice, _ => true, 8192, cancellationToken, trust);
+            MakePlan(leaf, resolvedName: "localhost"), createDevice, _ => true, 8192, cancellationToken, trust);
         await serving;
         await Assert.That(step.HasValue).IsTrue();
         return step.Value!;

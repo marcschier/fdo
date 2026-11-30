@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
+using System.Net;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
@@ -209,16 +210,19 @@ public static class FdoHttp
     public static ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust) =>
-        RunDeviceRendezvousCoreAsync(device, baseAddress, maxResponseBytes, privateTrust, null, cancellationToken);
+        RunDeviceRendezvousCoreAsync(
+            device, baseAddress, maxResponseBytes, privateTrust, null, null, cancellationToken);
 
     private static async ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousCoreAsync(
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, FdoHttpPrivateTrust? privateTrust,
-        Fdo11RendezvousTlsPins? tlsPins, CancellationToken cancellationToken)
+        Fdo11RendezvousTlsPins? tlsPins, IPAddress? resolvedAddress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
-        using FdoHttpClient client = FdoHttpClient.CreatePaired(privateTrust, tlsPins);
+        IPEndPoint? resolvedEndpoint = resolvedAddress is null
+            ? null : new IPEndPoint(resolvedAddress, baseAddress.Port);
+        using FdoHttpClient client = FdoHttpClient.CreatePaired(privateTrust, tlsPins, resolvedEndpoint);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes,
             device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
@@ -254,9 +258,11 @@ public static class FdoHttp
     /// HTTP client, as <see cref="RunDeviceRendezvousAsync(FdoDeviceRendezvousSession,Uri,int,CancellationToken)"/> does.
     /// </para>
     /// <para>
-    /// Authorization is URI-only: the client resolves the name through the
-    /// system resolver and neither exposes nor pins the resulting address.
-    /// A host that must control DNS, SNI, or the admitted address implements
+    /// Without a host-bound address, authorization is URI-only and the client
+    /// uses the system resolver. To approve and connect to a specific address, use
+    /// <see cref="FdoRendezvousDirectiveSet.BindDeviceDnsAddresses"/>. The runner
+    /// still sends the original HTTP authority and uses the original TLS name.
+    /// A host that needs another transport implements
     /// <see cref="IFdoRendezvousTransport"/> and drives the plan's
     /// <see cref="FdoRendezvousAttemptPlan.Next"/> and
     /// <see cref="FdoRendezvousAttemptPlan.Report"/> members directly.
@@ -352,7 +358,8 @@ public static class FdoHttp
         try
         {
             FdoDeviceRendezvousResult value = await RunDeviceRendezvousCoreAsync(session,
-                attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust, pins, cancellationToken)
+                attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust, pins, attempt.Candidate.ResolvedAddress,
+                cancellationToken)
                 .ConfigureAwait(false);
             plan.Report(attempt, FdoRendezvousAttemptResult.Succeeded);
             return new FdoRendezvousStepResult<FdoDeviceRendezvousResult>(

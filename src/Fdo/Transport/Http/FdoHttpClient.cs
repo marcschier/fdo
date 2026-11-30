@@ -2,8 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -33,9 +36,11 @@ internal sealed class FdoHttpClient : IDisposable
     /// <summary>Creates the direct transport used by the paired role runners.</summary>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
     /// <param name="tlsPins">Optional FDO 1.1 leaf pin, applied after normal certificate validation.</param>
+    /// <param name="resolvedEndpoint">An optional host-selected address for this client.</param>
     /// <exception cref="NotSupportedException">An authority pin needs peer-chain evidence.</exception>
     public static FdoHttpClient CreatePaired(
-        FdoHttpPrivateTrust? privateTrust = null, Fdo11RendezvousTlsPins? tlsPins = null)
+        FdoHttpPrivateTrust? privateTrust = null, Fdo11RendezvousTlsPins? tlsPins = null,
+        IPEndPoint? resolvedEndpoint = null)
     {
         if (tlsPins?.RequiresPeerAuthority == true)
         {
@@ -52,6 +57,11 @@ internal sealed class FdoHttpClient : IDisposable
         bool transferred = false;
         try
         {
+            if (resolvedEndpoint is not null)
+            {
+                handler.ConnectCallback = (_, token) => ConnectResolvedAsync(resolvedEndpoint, token);
+            }
+
             if (privateTrust is not null)
             {
                 anchor = privateTrust.OpenAnchor();
@@ -83,6 +93,28 @@ internal sealed class FdoHttpClient : IDisposable
             {
                 handler.Dispose();
                 anchor?.Dispose();
+            }
+        }
+    }
+
+    private static async ValueTask<Stream> ConnectResolvedAsync(
+        IPEndPoint endpoint, CancellationToken cancellationToken)
+    {
+        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        bool connected = false;
+        try
+        {
+            socket.NoDelay = true;
+            await socket.ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false);
+            var stream = new NetworkStream(socket, ownsSocket: true);
+            connected = true;
+            return stream;
+        }
+        finally
+        {
+            if (!connected)
+            {
+                socket.Dispose();
             }
         }
     }
