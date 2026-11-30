@@ -463,6 +463,13 @@ public sealed class Fdo11DeviceReuseSession
 
             Done2Authenticated = true;
         }
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
+        {
+            await ReportProtectedErrorAsync(
+                transport, channel, FdoTo2MessageType.Done2, exception, ownerLimit, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
         finally
         {
             CryptographicOperations.ZeroMemory(done);

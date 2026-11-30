@@ -103,8 +103,9 @@ option for provisioning. The TPM credential storage draft, DIUN in peer
 projects, and hypothetical ServiceInfo modules in §3.8 are not
 interoperable features specified by this edition.
 
-The managed `Fdo.RecoveryProbe` uses separate writer and recovery
-processes. It interrupts replacement after staging, activation, Owner
+The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
+at `289514b` on .NET 10 and 11. It uses separate writer and recovery
+processes and interrupts replacement after staging, activation, Owner
 commit, an in-process transport handoff before Device receipt, or
 persisted Device Done2. A competing process cannot acquire the live
 writer's exclusive fixture lease. After the writer is killed, two fresh
@@ -195,6 +196,7 @@ servicing, other platforms, or production bindings.
 [peer-reverse-to0]: https://github.com/marcschier/fdo/actions/runs/46419664744/job/141851257348
 [peer-reverse-rsa-to0]: https://github.com/marcschier/fdo/actions/runs/46470531251/job/142030853681
 [rsa-peer]: https://github.com/marcschier/fdo/actions/runs/46470531251
+[recovery-ci]: https://github.com/marcschier/fdo/actions/runs/46471029536
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034

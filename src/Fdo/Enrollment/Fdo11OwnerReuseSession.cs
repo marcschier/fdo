@@ -199,11 +199,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     internal FdoOwnerResponse Process(
         ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
-        ushort receiveLimit, ushort sendLimit)
+        ushort receiveLimit, ushort sendLimit, bool retainFinalError = false)
     {
         lock (_sync)
         {
-            if (_phase is Phase.Complete or Phase.Closed)
+            if (_phase is Phase.Complete or Phase.Closed ||
+                (_phase == Phase.AwaitFinalError && messageType != FdoTo2MessageType.Error))
             {
                 throw new InvalidOperationException("The FDO 1.1 Owner session already ended.");
             }
@@ -250,7 +251,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                 {
                     Phase.Hello or Phase.Entries => ProcessClearRequest(messageType, body),
                     Phase.Proof => ProcessProof(body),
-                    _ => ProcessProtectedRequest(messageType, body),
+                    _ => ProcessProtectedRequest(messageType, body, retainFinalError),
                 };
                 ushort responseLimit = messageType == FdoTo2MessageType.HelloDevice11
                     ? _transportSendLimit : _deviceMessageLimit;
@@ -433,7 +434,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         return SealResponse(FdoTo2MessageType.SetupDevice11, setup);
     }
 
-    private FdoOwnerResponse ProcessProtectedRequest(FdoTo2MessageType type, ReadOnlyMemory<byte> body)
+    private FdoOwnerResponse ProcessProtectedRequest(
+        FdoTo2MessageType type, ReadOnlyMemory<byte> body, bool retainFinalError)
     {
         if (body.IsEmpty)
         {
@@ -474,8 +476,16 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         FdoOwnerResponse sealedResponse = SealResponse(responseType, response);
         if (responseType == FdoTo2MessageType.Done2)
         {
-            channel.Dispose();
-            _phase = Phase.Complete;
+            if (retainFinalError)
+            {
+                _phase = Phase.AwaitFinalError;
+            }
+            else
+            {
+                channel.Dispose();
+                _channel = null;
+                _phase = Phase.Complete;
+            }
         }
 
         return sealedResponse;
@@ -625,7 +635,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         Ready = 3,
         ServiceInfo = 4,
         Done = 5,
-        Complete = 6,
-        Closed = 7,
+        AwaitFinalError = 6,
+        Complete = 7,
+        Closed = 8,
     }
 }

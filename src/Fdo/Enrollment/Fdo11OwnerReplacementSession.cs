@@ -135,14 +135,15 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
 
     internal async ValueTask<FdoOwnerResponse> ProcessAsync(
         ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
-        ushort receiveLimit, ushort sendLimit, CancellationToken cancellationToken)
+        ushort receiveLimit, ushort sendLimit, CancellationToken cancellationToken, bool retainFinalError = false)
     {
         Enter();
         bool completed = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            FdoOwnerResponse response = _session.Process(protocolVersion, messageType, body, receiveLimit, sendLimit);
+            FdoOwnerResponse response = _session.Process(
+                protocolVersion, messageType, body, receiveLimit, sendLimit, retainFinalError);
             if (response.MessageType == FdoTo2MessageType.Done2)
             {
                 FdoOwnerReplacementCommit replacement = _session.PendingReplacement

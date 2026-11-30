@@ -131,6 +131,7 @@ public sealed class FdoHttpServerSession : IDisposable
     private readonly Action? _confirm;
     private readonly Action _disposeRole;
     private readonly FdoRendezvousServerSession? _rendezvous;
+    private readonly bool _acceptFinalTo2Error;
     private string? _authorization;
     private ushort _pendingResponseType;
     private int _busy;
@@ -146,7 +147,8 @@ public sealed class FdoHttpServerSession : IDisposable
         Action? confirm,
         Action disposeRole,
         FdoRendezvousServerSession? rendezvous = null,
-        ushort protocolVersion = 200)
+        ushort protocolVersion = 200,
+        bool acceptFinalTo2Error = false)
     {
         ArgumentNullException.ThrowIfNull(pathPrefix);
         if (maxRequestBytes is <= 0 or > ushort.MaxValue)
@@ -177,6 +179,7 @@ public sealed class FdoHttpServerSession : IDisposable
         _confirm = confirm;
         _disposeRole = disposeRole;
         _rendezvous = rendezvous;
+        _acceptFinalTo2Error = acceptFinalTo2Error;
     }
 
     /// <summary>Creates a binding that owns one Owner TO2 session.</summary>
@@ -203,7 +206,18 @@ public sealed class FdoHttpServerSession : IDisposable
     /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
     /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
     public static FdoHttpServerSession ForFdo11OwnerReuse(
-        Fdo11OwnerReuseSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
+        Fdo11OwnerReuseSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "") =>
+        ForFdo11OwnerReuse(owner, maxRequestBytes, pathPrefix, acceptFinalError: false);
+
+    /// <summary>Creates a version-101 HTTP reuse binding with optional protected Done2 Error handling.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    /// <param name="acceptFinalError">
+    /// Retain the protected channel for one Error naming Done2. The host must dispose the binding at its deadline.
+    /// </param>
+    public static FdoHttpServerSession ForFdo11OwnerReuse(
+        Fdo11OwnerReuseSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
     {
         ArgumentNullException.ThrowIfNull(owner);
         return new FdoHttpServerSession(
@@ -212,9 +226,9 @@ public sealed class FdoHttpServerSession : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return new ValueTask<ServerMessage>(FromOwnerResponse(owner.Process(
-                    101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue)));
+                    101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, acceptFinalError)));
             },
-            confirm: null, owner.Dispose, protocolVersion: 101);
+            confirm: null, owner.Dispose, protocolVersion: 101, acceptFinalTo2Error: acceptFinalError);
     }
 
     /// <summary>Creates a version-101 HTTP binding that owns one credential replacement session.</summary>
@@ -222,15 +236,27 @@ public sealed class FdoHttpServerSession : IDisposable
     /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
     /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
     public static FdoHttpServerSession ForFdo11OwnerReplacement(
-        Fdo11OwnerReplacementSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
+        Fdo11OwnerReplacementSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "") =>
+        ForFdo11OwnerReplacement(owner, maxRequestBytes, pathPrefix, acceptFinalError: false);
+
+    /// <summary>Creates a version-101 HTTP replacement binding with optional protected Done2 Error handling.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    /// <param name="acceptFinalError">
+    /// Retain the protected channel for one Error naming Done2. The host must dispose the binding at its deadline.
+    /// </param>
+    public static FdoHttpServerSession ForFdo11OwnerReplacement(
+        Fdo11OwnerReplacementSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
     {
         ArgumentNullException.ThrowIfNull(owner);
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) => FromOwnerResponse(await owner.ProcessAsync(
-                101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, cancellationToken)
+                101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, cancellationToken,
+                acceptFinalError)
                 .ConfigureAwait(false)),
-            confirm: null, owner.Dispose, protocolVersion: 101);
+            confirm: null, owner.Dispose, protocolVersion: 101, acceptFinalTo2Error: acceptFinalError);
     }
 
     private static ServerMessage FromOwnerResponse(FdoOwnerResponse response) =>
@@ -286,8 +312,9 @@ public sealed class FdoHttpServerSession : IDisposable
     /// A failure after a request is admitted ends this binding.
     /// </summary>
     /// <remarks>
-    /// After handing off the final version-101 DI, TO0 or TO1 response, a host can retain the
-    /// binding briefly to accept an Error naming that response. This does not undo durable writes.
+    /// After handing off the final version-101 DI, TO0 or TO1 response, or TO2 Done2 if configured,
+    /// a host can retain the binding briefly to accept an Error naming that response.
+    /// This does not undo durable writes.
     /// </remarks>
     /// <param name="request">The request data for this exchange.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
@@ -308,10 +335,10 @@ public sealed class FdoHttpServerSession : IDisposable
         bool completed = false;
         try
         {
-            bool finalClearError = _complete && _version == FdoProtocolVersion.V11 &&
-                _protocol != FdoProtocolKind.TransferOwnership2 &&
+            bool finalError = _complete && _version == FdoProtocolVersion.V11 &&
+                (_protocol != FdoProtocolKind.TransferOwnership2 || _acceptFinalTo2Error) &&
                 string.Equals(request.Target, _routePrefix + "255", StringComparison.Ordinal);
-            RequireUsable(allowCompleted: finalClearError || _rendezvous?.CanRepeatLastRedirectPage == true);
+            RequireUsable(allowCompleted: finalError || _rendezvous?.CanRepeatLastRedirectPage == true);
             if (_awaitingHandoff)
             {
                 throw new InvalidOperationException("Confirm the previous response handoff before another request.");

@@ -2,6 +2,7 @@
 
 using System;
 using System.Formats.Cbor;
+using System.IO;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -11,6 +12,7 @@ using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Serialization;
+using Fdo.ServiceInfo;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
@@ -149,8 +151,9 @@ public sealed class Fdo11OwnerErrorTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var serving = listener.ServeSessionAsync(binding, timeout.Token);
         IFdoDeviceTransport transport = session.CreateDeviceTransport();
-        using IFdoTo2PairedChannel channel = await OpenChannelAsync(
+        var (opened, _) = await OpenChannelAsync(
             transport, guid, keys.DeviceSigningKey, requestLimit, timeout.Token);
+        using IFdoTo2PairedChannel channel = opened;
 
         FdoOwnerResponse result = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfoReady11,
             channel.Seal(new byte[] { 0x80 }), timeout.Token);
@@ -169,7 +172,113 @@ public sealed class Fdo11OwnerErrorTests
         }
     }
 
-    private static async Task<IFdoTo2PairedChannel> OpenChannelAsync(
+    [Test]
+    [Arguments(true, FdoTo2MessageType.Done2, true)]
+    [Arguments(true, FdoTo2MessageType.OwnerServiceInfo11, true)]
+    [Arguments(true, FdoTo2MessageType.Done2, false)]
+    [Arguments(false, FdoTo2MessageType.Done2, true)]
+    public async Task HttpOwnerAcceptsOnlyAnOptedInProtectedErrorNamingDone2(
+        bool retain, FdoTo2MessageType previous, bool protect)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid);
+        using var listener = new LoopbackHttpServer();
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(
+            owner, ushort.MaxValue, "", acceptFinalError: retain);
+        using FdoHttpClient client = FdoHttpClient.CreatePaired();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var session = new FdoHttpClientSession(
+            client, listener.Address, FdoProtocolKind.TransferOwnership2, FdoProtocolVersion.V11);
+        string? authorization = null;
+        var serving = listener.ServeSessionAsync(binding, timeout.Token, transformResponse: response =>
+        {
+            authorization = response.Authorization;
+            return response.EncodedBody;
+        });
+        IFdoDeviceTransport transport = session.CreateDeviceTransport();
+        (IFdoTo2PairedChannel opened, ReadOnlyMemory<byte> ownerNonce) = await OpenChannelAsync(
+            transport, guid, keys.DeviceSigningKey, ushort.MaxValue, timeout.Token);
+        using IFdoTo2PairedChannel channel = opened;
+        var codec = new FdoTo2ServiceInfoCodec();
+        FdoOwnerResponse ready = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfoReady11,
+            channel.Seal(codec.EncodeFdo11DeviceReady(null, 1300)), timeout.Token);
+        ushort? limit = codec.DecodeFdo11OwnerReady(channel.Open(ready.EncodedBody));
+        var bounds = new Fdo11ServiceInfoExchange.Limits(limit ?? 1300, 1300, ushort.MaxValue, ushort.MaxValue,
+            channel.GetSealedLength);
+        using var info = new Fdo11ServiceInfoExchange.Device(
+            ownerNonce, bounds, new FdoDeviceMetadata("test", "test", "1", "fixture", ":", "elf"));
+        while (!info.IsDone)
+        {
+            FdoOwnerResponse reply = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfo11,
+                channel.Seal(info.CreateDeviceMessage()), timeout.Token);
+            info.ReceiveOwner(channel.Open(reply.EncodedBody));
+        }
+
+        FdoOwnerResponse done2 = await transport.SendAsync(101, FdoTo2MessageType.Done11,
+            channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(ownerNonce)), timeout.Token);
+        await serving;
+        await Assert.That(done2.MessageType).IsEqualTo(FdoTo2MessageType.Done2);
+        CryptographicOperations.ZeroMemory(channel.Open(done2.EncodedBody));
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.InvalidMessageError, (byte)previous, 1);
+        byte[] body = (protect ? channel.Seal(error) : error).ToArray();
+
+        FdoHttpServerResponse? acknowledgment = null;
+        Exception? rejected = null;
+        try
+        {
+            acknowledgment = await SendErrorAsync();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or CborContentException or
+            CryptographicException)
+        {
+            rejected = exception;
+        }
+
+        bool accepted = retain && protect && previous == FdoTo2MessageType.Done2;
+        await Assert.That(acknowledgment is { StatusCode: 200, IsTerminal: true, EncodedBody.IsEmpty: true })
+            .IsEqualTo(accepted);
+        await Assert.That(rejected switch
+        {
+            null => accepted,
+            InvalidOperationException => !retain,
+            CborContentException or CryptographicException => retain && !accepted,
+            _ => false,
+        }).IsTrue();
+        bool replayRejected = false;
+        try
+        {
+            _ = await SendErrorAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            replayRejected = true;
+        }
+
+        await Assert.That(replayRejected).IsTrue();
+        await Assert.That(binding.IsComplete).IsTrue();
+
+        async ValueTask<FdoHttpServerResponse> SendErrorAsync()
+        {
+            await using var stream = new MemoryStream(body, writable: false);
+            return await binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = "/fdo/101/msg/255",
+                AuthorizationValues = [authorization ?? throw new InvalidOperationException("No authorization token.")],
+                ContentTypeValues = ["application/cbor"],
+                ContentLength = body.Length,
+                Body = stream,
+            }, timeout.Token);
+        }
+    }
+
+    private static async Task<(IFdoTo2PairedChannel Channel, ReadOnlyMemory<byte> OwnerNonce)> OpenChannelAsync(
         IFdoDeviceTransport transport, ReadOnlyMemory<byte> guid, ECDsa deviceKey,
         ushort expectedOwnerMessageSize, CancellationToken cancellationToken)
     {
@@ -198,7 +307,7 @@ public sealed class Fdo11OwnerErrorTests
             await Assert.That(setup.MessageType).IsEqualTo(FdoTo2MessageType.SetupDevice11);
             CryptographicOperations.ZeroMemory(channel.Open(setup.EncodedBody));
             opened = true;
-            return channel;
+            return (channel, proof.ProveDeviceNonce);
         }
         finally
         {

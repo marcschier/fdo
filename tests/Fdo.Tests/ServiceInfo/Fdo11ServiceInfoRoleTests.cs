@@ -112,9 +112,11 @@ public sealed class Fdo11ServiceInfoRoleTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task DeviceReportsAuthenticatedMalformedOwnerServiceInfo(bool rejectReady)
+    [Arguments(FdoTo2MessageType.OwnerServiceInfoReady11, false)]
+    [Arguments(FdoTo2MessageType.OwnerServiceInfo11, false)]
+    [Arguments(FdoTo2MessageType.Done2, false)]
+    [Arguments(FdoTo2MessageType.Done2, true)]
+    public async Task DeviceReportsOnlyAuthenticatedInvalidResponses(FdoTo2MessageType previous, bool tamper)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -125,23 +127,23 @@ public sealed class Fdo11ServiceInfoRoleTests
         (FdoDeviceInitializeCredential credential, _, ReadOnlyMemory<byte> voucher) = Provision(keys);
         var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
             credential, BypassDirective, keys.DeviceSigningKey, Devmod);
-        using var peer = new ServiceInfoErrorPeer(keys, Fdo11VoucherCodec.Decode(voucher, 0, 0), rejectReady);
-        bool rejected = false;
+        using var peer = new ServiceInfoErrorPeer(keys, Fdo11VoucherCodec.Decode(voucher, 0, 0), previous, tamper);
+        Exception? rejected = null;
         try
         {
             await device.RunAsync(peer);
         }
-        catch (CborContentException)
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
         {
-            rejected = true;
+            rejected = exception;
         }
 
-        FdoTo2MessageType previous = rejectReady
-            ? FdoTo2MessageType.OwnerServiceInfoReady11 : FdoTo2MessageType.OwnerServiceInfo11;
-        await Assert.That(rejected).IsTrue();
-        await Assert.That(peer.ErrorCount).IsEqualTo(1);
-        await Assert.That(peer.Error?.PreviousMessageId).IsEqualTo((byte?)previous);
-        await Assert.That(peer.Error?.ErrorCode).IsEqualTo((ushort?)FdoErrorCodes.MessageBodyError);
+        bool done2 = previous == FdoTo2MessageType.Done2;
+        await Assert.That(done2 ? rejected is CryptographicException : rejected is CborContentException).IsTrue();
+        await Assert.That(peer.ErrorCount).IsEqualTo(tamper ? 0 : 1);
+        await Assert.That(peer.Error?.PreviousMessageId).IsEqualTo(tamper ? null : (byte?)previous);
+        ushort code = done2 ? FdoErrorCodes.InvalidMessageError : FdoErrorCodes.MessageBodyError;
+        await Assert.That(peer.Error?.ErrorCode).IsEqualTo(tamper ? null : (ushort?)code);
         await Assert.That(device.Done2Authenticated).IsFalse();
     }
 
@@ -342,13 +344,15 @@ public sealed class Fdo11ServiceInfoRoleTests
     }
 
     private sealed class ServiceInfoErrorPeer(
-        AuthenticationFixture keys, Fdo11VoucherCodec.Voucher voucher, bool rejectReady) :
+        AuthenticationFixture keys, Fdo11VoucherCodec.Voucher voucher, FdoTo2MessageType rejected, bool tamper) :
         IFdoDeviceTransport, IFdoDeviceErrorTransport, IDisposable
     {
         private readonly FdoEcdhKeyExchange _exchange =
             FdoEcdhKeyExchange.Create(FdoKeyExchangeSuite.Ecdh256, FdoEcdhParty.Owner);
         private readonly byte[] _nonce = RandomNumberGenerator.GetBytes(16);
+        private readonly FdoTo2ServiceInfoCodec _codec = new();
         private IFdoTo2PairedChannel? _channel;
+        private byte[]? _wrongSetupNonce;
         public FdoErrorMessageCodec.ErrorMessage? Error { get; private set; }
         public int ErrorCount { get; private set; }
 
@@ -366,10 +370,14 @@ public sealed class Fdo11ServiceInfoRoleTests
                         ushort.MaxValue, FdoHashAlgorithm.Sha256, keys.Voucher.Manufacturer)),
                 FdoTo2MessageType.ProveDevice11 => Respond(FdoTo2MessageType.SetupDevice11, Setup(encodedBody)),
                 FdoTo2MessageType.DeviceServiceInfoReady11 => Respond(FdoTo2MessageType.OwnerServiceInfoReady11,
-                    ProtectedReply(encodedBody, rejectReady
-                        ? new byte[] { 0x80 } : new FdoTo2ServiceInfoCodec().EncodeFdo11OwnerReady(1300))),
-                FdoTo2MessageType.DeviceServiceInfo11 when !rejectReady => Respond(
-                    FdoTo2MessageType.OwnerServiceInfo11, ProtectedReply(encodedBody, new byte[] { 0x80 })),
+                    ProtectedReply(encodedBody, rejected == FdoTo2MessageType.OwnerServiceInfoReady11
+                        ? new byte[] { 0x80 } : _codec.EncodeFdo11OwnerReady(1300))),
+                FdoTo2MessageType.DeviceServiceInfo11 when rejected != FdoTo2MessageType.OwnerServiceInfoReady11 =>
+                    Respond(FdoTo2MessageType.OwnerServiceInfo11,
+                        ProtectedReply(encodedBody, rejected == FdoTo2MessageType.OwnerServiceInfo11
+                            ? new byte[] { 0x80 } : _codec.EncodeOwner(false, true, []))),
+                FdoTo2MessageType.Done11 when rejected == FdoTo2MessageType.Done2 => Respond(
+                    FdoTo2MessageType.Done2, Done2(encodedBody)),
                 _ => throw new InvalidOperationException("The Device continued after the malformed response.")
             };
             return ValueTask.FromResult(response);
@@ -381,11 +389,27 @@ public sealed class Fdo11ServiceInfoRoleTests
             {
                 Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
                     body, header.DeviceGuid.Span, _nonce, keys.DeviceSigningKey, FdoCoseSignatureAlgorithm.ES256);
+                _wrongSetupNonce = proof.SetupNonce.ToArray();
+                _wrongSetupNonce[0] ^= 1;
                 _channel = Fdo11To2Protection.Create(
                     FdoTo2PairedRole.Owner, FdoCoseAeadAlgorithm.A128Gcm, _exchange, proof.KeyExchange.Span);
                 return _channel.Seal(Fdo11To2SetupCodec.Sign(header.RendezvousInfo, header.DeviceGuid.Span,
                     proof.SetupNonce.Span, keys.Voucher.Manufacturer));
             }
+        }
+
+        private ReadOnlyMemory<byte> Done2(ReadOnlyMemory<byte> request)
+        {
+            ReadOnlyMemory<byte> response =
+                ProtectedReply(request, FdoTo2CompletionCodec.EncodeFdo11Completion(_wrongSetupNonce!));
+            if (!tamper)
+            {
+                return response;
+            }
+
+            byte[] modified = response.ToArray();
+            modified[^1] ^= 1;
+            return modified;
         }
 
         private ReadOnlyMemory<byte> ProtectedReply(ReadOnlyMemory<byte> request, ReadOnlyMemory<byte> body)

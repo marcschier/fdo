@@ -736,6 +736,17 @@ receive one Error naming that response. Route it to the same binding.
 It returns an empty acknowledgment and closes; it does not undo a
 voucher or registration write. `IsComplete` records handoff, not peer
 acceptance. The stream runner does not wait for a post-final report.
+
+For version-101 TO2, the Owner HTTP factories also accept
+`acceptFinalError: true`. Use this only if the host can retain the token
+and binding for a bounded interval after sending Done2 and dispose them
+when the interval expires. This keeps the protected channel open for one
+authenticated Error naming Done2. It doesn't accept plaintext or reopen
+the enrollment. A Device that authenticates Done2 but rejects its contents
+reports the Error on the protected channel and does not expose a completed
+credential. A failed authentication sends no Error. The Owner does not undo
+a replacement voucher commit.
+
 Serialize request handling with response handoff. After sending a complete
 nonterminal response, call `ConfirmResponseSent`; do not confirm a response
 whose `IsTerminal` is true. Confirmation records the handoff, not peer
