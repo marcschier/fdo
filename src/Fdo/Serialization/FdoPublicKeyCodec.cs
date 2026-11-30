@@ -21,7 +21,6 @@ public sealed class FdoPublicKeyCodec
     private const int X509Encoding = 1;
     private const int X5ChainEncoding = 2;
     private const int CoseKeyEncoding = 3;
-    private const byte CoseKeyIdLabel = 2;
     internal const int Rsa2048Restricted = 1;
     internal const int RsaPkcs = 5;
     private const int Secp256R1 = 10;
@@ -201,15 +200,14 @@ public sealed class FdoPublicKeyCodec
         bool p256 = keyType == Secp256R1;
         FdoCoseSignatureAlgorithm algorithm = p256 ? FdoCoseSignatureAlgorithm.ES256 : FdoCoseSignatureAlgorithm.ES384;
         var reader = new CborReader(body, CborConformanceMode.Canonical);
-        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (4 or 5 or 6) ||
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (>= 4 and <= 7) ||
             !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 2))
         {
             throw new CborContentException("An FDO COSE public key must use the supported EC2 field set.");
         }
 
-        ReadOptionalCoseKeyId(reader);
-        if (reader.PeekState() == CborReaderState.UnsignedInteger &&
-            (!ReadCoseInteger(reader, 3) || !ReadCoseInteger(reader, (int)algorithm)))
+        var (advertisedAlgorithm, _) = ReadCosePublicFields(reader, rsa: false);
+        if (advertisedAlgorithm is int selected && selected != (int)algorithm)
         {
             throw new CborContentException("The COSE key algorithm must match the FDO key type.");
         }
@@ -248,19 +246,94 @@ public sealed class FdoPublicKeyCodec
             : reader.PeekState() == CborReaderState.NegativeInteger &&
                 reader.ReadCborNegativeIntegerRepresentation() == (ulong)(-1 - value);
 
-    private static void ReadOptionalCoseKeyId(CborReader reader)
+    private static (int? Algorithm, bool AllowsEncryption) ReadCosePublicFields(CborReader reader, bool rsa)
     {
-        if (reader.PeekState() == CborReaderState.UnsignedInteger &&
-            reader.PeekEncodedValue().Span[0] == CoseKeyIdLabel)
+        ulong? label = ReadCoseLabel(reader);
+        if (label == 2)
         {
-            _ = reader.ReadUInt32();
             if (reader.PeekState() != CborReaderState.ByteString)
             {
                 throw new CborContentException("A COSE key identifier must be a byte string.");
             }
 
             _ = reader.ReadDefiniteLengthByteString();
+            label = ReadCoseLabel(reader);
         }
+
+        int? algorithm = null;
+        if (label == 3)
+        {
+            if (reader.PeekState() != CborReaderState.NegativeInteger)
+            {
+                throw new CborContentException("A voucher COSE key must identify a supported signature algorithm.");
+            }
+
+            ulong encodedAlgorithm = reader.ReadCborNegativeIntegerRepresentation();
+            if (encodedAlgorithm > int.MaxValue)
+            {
+                throw new CborContentException("A voucher COSE key must identify a supported signature algorithm.");
+            }
+
+            algorithm = -1 - (int)encodedAlgorithm;
+            label = ReadCoseLabel(reader);
+        }
+
+        bool allowsEncryption = rsa && algorithm is null;
+        if (label == 4)
+        {
+            allowsEncryption = ReadCoseKeyOperations(reader, allowsEncryption);
+            label = ReadCoseLabel(reader);
+        }
+
+        if (label is not null)
+        {
+            throw new CborContentException("The voucher COSE key contains an unsupported common label.");
+        }
+
+        return (algorithm, allowsEncryption);
+    }
+
+    private static ulong? ReadCoseLabel(CborReader reader) =>
+        reader.PeekState() == CborReaderState.UnsignedInteger ? reader.ReadUInt64() : null;
+
+    private static bool ReadCoseKeyOperations(CborReader reader, bool allowEncrypt)
+    {
+        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not (1 or 2))
+        {
+            throw new CborContentException("A voucher COSE key must identify its permitted public operations.");
+        }
+
+        bool verify = false;
+        bool encrypt = false;
+        while (reader.PeekState() != CborReaderState.EndArray)
+        {
+            int operation = reader.PeekState() switch
+            {
+                CborReaderState.UnsignedInteger => reader.ReadUInt64() switch { 2 => 2, 3 => 3, _ => 0 },
+                CborReaderState.TextString => reader.ReadTextString() switch { "verify" => 2, "encrypt" => 3, _ => 0 },
+                _ => 0,
+            };
+            if (operation == 2 && !verify)
+            {
+                verify = true;
+            }
+            else if (operation == 3 && allowEncrypt && !encrypt)
+            {
+                encrypt = true;
+            }
+            else
+            {
+                throw new CborContentException("An unsupported or duplicate COSE public operation was specified.");
+            }
+        }
+
+        reader.ReadEndArray();
+        if (!verify)
+        {
+            throw new CborContentException("The COSE key must allow signature verification.");
+        }
+
+        return encrypt;
     }
 
     private static byte[] ReadCoordinate(CborReader reader, int size)
@@ -423,29 +496,13 @@ public sealed class FdoPublicKeyCodec
         int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> body)
     {
         var reader = new CborReader(body, CborConformanceMode.Canonical);
-        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (3 or 4 or 5) ||
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (>= 3 and <= 6) ||
             !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 3))
         {
             throw new CborContentException("An FDO RSA COSE public key must use the RSA public field set.");
         }
 
-        ReadOptionalCoseKeyId(reader);
-        int? advertisedAlgorithm = null;
-        if (reader.PeekState() == CborReaderState.UnsignedInteger)
-        {
-            if (!ReadCoseInteger(reader, 3) || reader.PeekState() != CborReaderState.NegativeInteger)
-            {
-                throw new CborContentException("The RSA COSE key must identify a supported signature algorithm.");
-            }
-
-            advertisedAlgorithm = reader.ReadCborNegativeIntegerRepresentation() switch
-            {
-                256 => (int)FdoCoseSignatureAlgorithm.RS256,
-                257 => (int)FdoCoseSignatureAlgorithm.RS384,
-                _ => throw new CborContentException("The RSA COSE key algorithm is unsupported."),
-            };
-        }
-
+        (int? advertisedAlgorithm, bool allowsEncryption) = ReadCosePublicFields(reader, rsa: true);
         byte[] modulus = ReadCoseRsaInteger(reader, -1, 384);
         byte[] exponent = ReadCoseRsaInteger(reader, -2, modulus.Length);
         if (reader.PeekState() != CborReaderState.EndMap)
@@ -471,7 +528,8 @@ public sealed class FdoPublicKeyCodec
                 throw new CborContentException("The RSA COSE key algorithm does not match the FDO key.");
             }
 
-            var result = new DecodedKey(keyType, algorithm, encoded, key, CoseKeyEncoding);
+            var result = new DecodedKey(keyType, algorithm, encoded, key, CoseKeyEncoding,
+                restrictRsaKeyTransport: !allowsEncryption);
             completed = true;
             return result;
         }
@@ -604,7 +662,7 @@ public sealed class FdoPublicKeyCodec
             FdoCoseSignatureAlgorithm algorithm,
             ReadOnlyMemory<byte> encoded,
             AsymmetricAlgorithm key, int keyEncoding = X509Encoding,
-            IReadOnlyList<ReadOnlyMemory<byte>>? certificateChain = null)
+            IReadOnlyList<ReadOnlyMemory<byte>>? certificateChain = null, bool restrictRsaKeyTransport = false)
         {
             KeyType = keyType;
             Algorithm = algorithm;
@@ -612,6 +670,7 @@ public sealed class FdoPublicKeyCodec
             _key = key;
             KeyEncoding = keyEncoding;
             CertificateChain = certificateChain;
+            RestrictsRsaKeyTransport = restrictRsaKeyTransport;
         }
 
         public int KeyType { get; }
@@ -621,9 +680,10 @@ public sealed class FdoPublicKeyCodec
 
         public ReadOnlyMemory<byte> Encoded { get; }
         internal IReadOnlyList<ReadOnlyMemory<byte>>? CertificateChain { get; }
+        internal bool RestrictsRsaKeyTransport { get; }
 
-        internal RSA RsaPublicKey => _key as RSA
-            ?? throw new CryptographicException("The FDO public key is not RSA.");
+        internal RSA RsaKeyTransportPublicKey => !RestrictsRsaKeyTransport && _key is RSA rsa
+            ? rsa : throw new CryptographicException("The FDO public key does not permit RSA-OAEP key transport.");
 
         public ReadOnlyMemory<byte> VerifySignature(
             FdoCoseSign1Codec codec,

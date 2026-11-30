@@ -33,6 +33,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private readonly ECDsa _deviceKey;
     private readonly FdoCoseSignatureAlgorithm _deviceAlgorithm;
     private readonly FdoKeyExchangeSuite _exchangeSuite;
+    private readonly bool _restrictsRsaKeyTransport;
     private readonly FdoHashAlgorithm _digestAlgorithm;
     private readonly FdoCborCodec _cbor = new();
     private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
@@ -133,6 +134,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             .Decode(checkedVoucher.OwnerKey);
         _ownerKeyType = owner.KeyType;
         _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(owner.Algorithm);
+        _restrictsRsaKeyTransport = owner.RestrictsRsaKeyTransport;
         var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
         using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(certificates[0]);
         FdoDerEncoding.RequireSigningKeyUsage(certificate);
@@ -382,7 +384,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             ? FdoKeyExchangeSuites.IsAsym(_exchangeSuite) &&
                 hello.KeyExchangeSuite == FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite)
             : hello.KeyExchangeSuite == _exchangeSuite;
-        if (!matches || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
+        if (!matches || (!dh && _restrictsRsaKeyTransport) || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
             throw new NotSupportedException("The FDO 1.1 key exchange or Device attestation type is incompatible.");
         }

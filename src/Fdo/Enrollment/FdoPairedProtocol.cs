@@ -81,7 +81,7 @@ internal static class FdoPairedProtocol
         FdoTo2OwnerProofCodec.RequireOwnerSuite(suite, owner);
         return FdoAsymKeyExchange.Create(
             suite == FdoKeyExchangeSuite.Asymkex2048 ? FdoAsymSuite.Asym2048 : FdoAsymSuite.Asym3072,
-            FdoAsymParty.Device, owner.RsaPublicKey);
+            FdoAsymParty.Device, owner.RsaKeyTransportPublicKey);
     }
 
     public static void RequireProvisionedAsymOwner(

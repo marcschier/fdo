@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Serialization;
 
 namespace Fdo.Tests.Serialization;
@@ -25,39 +26,21 @@ public sealed class FdoPublicKeyCodecTests
         ReadOnlyMemory<byte> plain = privateKey is RSA rsa
             ? codec.EncodeFdo11CoseKey(rsa, restricted: true)
             : codec.EncodeFdo11CoseKey((ECDsa)privateKey);
-        var reader = new CborReader(plain, CborConformanceMode.Canonical);
-        _ = reader.ReadStartArray();
-        int keyType = reader.ReadInt32();
-        int encoding = reader.ReadInt32();
-        int fields = reader.ReadStartMap() ?? throw new InvalidOperationException("Expected a definite COSE key.");
-        var writer = new CborWriter(CborConformanceMode.Canonical);
-        writer.WriteStartArray(3);
-        writer.WriteInt32(keyType);
-        writer.WriteInt32(encoding);
-        writer.WriteStartMap(fields + 2);
-        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
-        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
-        writer.WriteInt32(2);
-        if (malformed)
+        byte[] encoded = AddCoseMetadata(plain, 2, writer =>
         {
-            writer.WriteTextString("untrusted-label");
-        }
-        else
-        {
-            writer.WriteByteString([0, 0xFF, 1]);
-        }
+            writer.WriteInt32(2);
+            if (malformed)
+            {
+                writer.WriteTextString("untrusted-label");
+            }
+            else
+            {
+                writer.WriteByteString([0, 0xFF, 1]);
+            }
 
-        writer.WriteInt32(3);
-        writer.WriteInt32((int)(useRsa ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.ES256));
-        while (reader.PeekState() != CborReaderState.EndMap)
-        {
-            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
-            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
-        }
-
-        writer.WriteEndMap();
-        writer.WriteEndArray();
-        byte[] encoded = writer.Encode();
+            writer.WriteInt32(3);
+            writer.WriteInt32((int)(useRsa ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.ES256));
+        });
         if (malformed)
         {
             await Assert.That(Throws<CborContentException>(() =>
@@ -71,6 +54,93 @@ public sealed class FdoPublicKeyCodecTests
         using FdoPublicKeyCodec.DecodedKey decorated = codec.Decode(encoded);
         await Assert.That(decorated.HasSamePublicKey(original)).IsTrue();
         await Assert.That(decorated.Encoded.Span.SequenceEqual(encoded)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task Fdo11RsaCoseMetadataRestrictsAsymkex(bool permitEncryption, bool signatureAlgorithm)
+    {
+        using RSA rsa = RSA.Create(2048);
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        byte[] restrictedKey = AddCoseMetadata(codec.EncodeFdo11CoseKey(rsa, restricted: true),
+            signatureAlgorithm ? 2 : 1, writer =>
+            {
+                if (signatureAlgorithm)
+                {
+                    writer.WriteInt32(3);
+                    writer.WriteInt32((int)FdoCoseSignatureAlgorithm.RS256);
+                }
+
+                writer.WriteInt32(4);
+                writer.WriteStartArray(permitEncryption ? 2 : 1);
+                writer.WriteInt32(2);
+                if (permitEncryption)
+                {
+                    writer.WriteInt32(3);
+                }
+
+                writer.WriteEndArray();
+            });
+        using FdoPublicKeyCodec.DecodedKey decoded = codec.Decode(restrictedKey);
+        bool rejected = Throws<CryptographicException>(() =>
+        {
+            using IFdoPairedKeyExchange exchange = FdoPairedProtocol.CreateDeviceExchange(
+                FdoKeyExchangeSuite.Asymkex2048, restrictedKey, fdo11: true);
+            _ = exchange.ExportParameter();
+        });
+
+        await Assert.That(rejected).IsEqualTo(!permitEncryption);
+        await Assert.That(decoded.Encoded.Span.SequenceEqual(restrictedKey)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(3)]
+    public async Task Fdo11Ec2RejectsKeyOperationsThatOmitVerification(int operation)
+    {
+        using ECDsa key = CreateKey(256);
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        byte[] encoded = AddCoseMetadata(codec.EncodeFdo11CoseKey(key), 1, writer =>
+        {
+            writer.WriteInt32(4);
+            writer.WriteStartArray(1);
+            writer.WriteInt32(operation);
+            writer.WriteEndArray();
+        });
+
+        await Assert.That(Throws<CborContentException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(encoded);
+        })).IsTrue();
+    }
+
+    private static byte[] AddCoseMetadata(
+        ReadOnlyMemory<byte> plain, int fieldCount, Action<CborWriter> writeMetadata)
+    {
+        var reader = new CborReader(plain, CborConformanceMode.Canonical);
+        _ = reader.ReadStartArray();
+        int keyType = reader.ReadInt32();
+        int encoding = reader.ReadInt32();
+        int fields = reader.ReadStartMap() ?? throw new InvalidOperationException("Expected a definite COSE key.");
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteInt32(keyType);
+        writer.WriteInt32(encoding);
+        writer.WriteStartMap(fields + fieldCount);
+        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        writeMetadata(writer);
+        while (reader.PeekState() != CborReaderState.EndMap)
+        {
+            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+            writer.WriteEncodedValue(reader.ReadEncodedValue().Span);
+        }
+
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        return writer.Encode();
     }
 
     [Test]
