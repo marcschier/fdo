@@ -5,6 +5,10 @@ set -euo pipefail
 
 export HOME=/scratch TMPDIR=/scratch
 cd /scratch
+if [[ ${1:-} == --fdo11-to0-reverse ]]; then
+    exec timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/ "$@"
+fi
+
 peer_options=(-reuse-cred)
 if [[ ${1:-} == --fdo11-replace || ${1:-} == --fdo11-replace-* ]]; then
     peer_options=()

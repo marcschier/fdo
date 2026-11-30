@@ -17,7 +17,7 @@ using Fdo.Transport.Http;
 
 namespace Fdo.PeerProbe;
 
-internal static class Program
+internal static partial class Program
 {
     private const ushort MaxMessageSize = 16384;
     private const string FixtureHost = "rvserver.local";
@@ -26,6 +26,7 @@ internal static class Program
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
+        bool fdo11RegisterReverse = args.Length == 2 && args[1] == "--fdo11-to0-reverse";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
         bool fdo11ReplaceGcm256 = args.Length == 2 && args[1] == "--fdo11-replace-gcm256";
@@ -33,22 +34,23 @@ internal static class Program
         bool fdo11ReplaceDh = args.Length == 2 && args[1] == "--fdo11-replace-dh";
         bool fdo11Replace = args.Length == 2 &&
             (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256 || fdo11ReplaceAsym || fdo11ReplaceDh);
-        bool fdo11 = fdo11DiOnly || fdo11Register || fdo11Lookup || fdo11Reuse || fdo11Replace;
+        bool fdo11 = fdo11DiOnly || fdo11Register || fdo11RegisterReverse || fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|" +
-                "--fdo11-replace-asym|--fdo11-replace-dh]");
+                "[--fdo11-di|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-reuse|" +
+                "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh]");
             return 2;
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-        if (fdo11Register)
+        if (fdo11Register || fdo11RegisterReverse)
         {
-            return await RunRegistrationProbeAsync(address, timeout.Token).ConfigureAwait(false);
+            return await RunRegistrationProbeAsync(address, fdo11RegisterReverse, timeout.Token)
+                .ConfigureAwait(false);
         }
 
         using ECDsa attestationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -206,7 +208,8 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RunRegistrationProbeAsync(Uri address, CancellationToken cancellationToken)
+    private static async Task<int> RunRegistrationProbeAsync(
+        Uri address, bool reverse, CancellationToken cancellationToken)
     {
         const string ownerDns = "fdo-to0-owner.local";
         string phase = "local DI";
@@ -215,7 +218,16 @@ internal static class Program
             using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using ECDsa ownerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using ECDsa ownerKey = reverse ? ECDsa.Create() : ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            if (reverse)
+            {
+                phase = "Go Owner key";
+                string publicKey = await RunGoOwnerAsync(cancellationToken, "-print-owner-public", "SECP256R1")
+                    .ConfigureAwait(false);
+                ownerKey.ImportFromPem(publicKey);
+                phase = "local DI";
+            }
+
             DateTimeOffset now = DateTimeOffset.UtcNow;
             var ca = new CertificateRequest("CN=FDO TO0 fixture CA", rootKey, HashAlgorithmName.SHA256);
             ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -251,6 +263,14 @@ internal static class Program
                 ?? throw new InvalidOperationException("The local manufacturer did not retain the voucher.");
             FdoTransferredOwnershipVoucher voucher =
                 FdoOwnershipVoucherTransfer.ExtendFdo11(created.EncodedVoucher, manufacturerKey, ownerKey);
+            ReadOnlyMemory<byte> trustedManufacturerKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
+            if (reverse)
+            {
+                phase = "reverse TO0/TO1";
+                await RunReverseRegistrationAsync(address, voucher, credential.DeviceGuid, deviceKey, ownerKey,
+                    trustedManufacturerKey, root.RawData, now, cancellationToken).ConfigureAwait(false);
+                return 0;
+            }
 
             phase = "TO0";
             var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
@@ -261,7 +281,7 @@ internal static class Program
                 EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
                 EncodedVoucherEntries = voucher.EncodedVoucherEntries,
                 EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
-                TrustedManufacturerKey = new FdoPublicKeyCodec().Encode(manufacturerKey),
+                TrustedManufacturerKey = trustedManufacturerKey,
                 DeviceTrustAnchor = root.RawData,
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 OwnerSigningKey = ownerKey,
@@ -305,6 +325,11 @@ internal static class Program
             {
                 Console.Error.WriteLine(
                     $"failure={transportFailure.Failure} status={(int?)transportFailure.StatusCode}");
+            }
+
+            if (reverse)
+            {
+                Console.Error.WriteLine(exception.Message);
             }
 
             return 1;

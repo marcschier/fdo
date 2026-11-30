@@ -25,7 +25,17 @@ HTTP with the unmodified Go Rendezvous server, and look it up in a separate
 TO1 session. The fresh GUID and expected Owner address distinguish this
 registration from the example's pre-seeded records. The [wire TO0 run][go-to0-run]
 checked the accepted registration lifetime and the returned address without
-following it. It did not exercise a Go Owner registering with .NET Rendezvous.
+following it.
+
+Pass `--fdo11-to0-reverse` to run the opposite wire exchange. The unmodified Go
+example generates an ephemeral Owner key and imports a fresh certificate-backed
+voucher extended to that key. The Go Owner then registers by HTTP with the .NET
+Rendezvous. The probe checks the bounded registration lifetime, retained voucher
+identity and certificate chain, and final HTTP handoff. A separate .NET Device
+TO1 exchange must retrieve the exact stored signed redirect. It checks the
+advertised destination without following it. This fixture uses an in-memory
+registration store and does not qualify persistence, a Go Device, or TO2.
+
 The **Go peer interoperability** workflow runs each mode as a separate job.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential
