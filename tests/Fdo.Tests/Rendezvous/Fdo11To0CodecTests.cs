@@ -941,6 +941,7 @@ public sealed class Fdo11To0CodecTests
         using var server = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
         FdoRendezvousResponse hello = await server.ProcessAsync(
             101, FdoRendezvousMessageType.OwnerHello, Fdo11To0Codec.EncodeHello());
+        server.ConfirmResponseSent();
         ReadOnlyMemory<byte> nonce = Fdo11To0Codec.ReadHelloAck(hello.EncodedBody);
         ReadOnlyMemory<byte> encodedVoucher = invalidGuid
             ? ShortenVoucherGuid(voucher.EncodedVoucher, header.Contents) : voucher.EncodedVoucher;
