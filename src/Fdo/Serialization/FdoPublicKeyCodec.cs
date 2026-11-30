@@ -13,7 +13,7 @@ using Fdo.Transport;
 namespace Fdo.Serialization;
 
 /// <summary>
-/// Encodes FDO public keys using SubjectPublicKeyInfo, an ECDSA X5CHAIN, or FDO 1.1 EC2.
+/// Encodes FDO public keys using SubjectPublicKeyInfo, an ECDSA X5CHAIN, or FDO 1.1 COSE_Key.
 /// </summary>
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoPublicKeyCodec
@@ -79,11 +79,13 @@ public sealed class FdoPublicKeyCodec
             throw new NotSupportedException("The FDO public key type is not supported.");
         }
         ulong encoding = ReadUnsigned(reader);
-        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding && keyType is (Secp256R1 or Secp384R1))
+        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding)
         {
             ReadOnlyMemory<byte> body = reader.ReadEncodedValue();
             reader.ReadEndArray();
-            return DecodeFdo11CoseKey((int)keyType, copy, body);
+            return keyType is Rsa2048Restricted or RsaPkcs
+                ? DecodeFdo11CoseRsa((int)keyType, copy, body)
+                : DecodeFdo11CoseKey((int)keyType, copy, body);
         }
 
         ReadOnlyMemory<byte> subjectPublicKeyInfo;
@@ -331,6 +333,30 @@ public sealed class FdoPublicKeyCodec
         return EncodeKey(restricted ? Rsa2048Restricted : RsaPkcs, key.ExportSubjectPublicKeyInfo());
     }
 
+    /// <summary>Encodes an RSA public key as an FDO 1.1 COSE_Key, without private parameters.</summary>
+    /// <param name="key">The independently configured RSA key.</param>
+    /// <param name="restricted">Selects RSA2048RESTR instead of RSAPKCS.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11CoseKey(RSA key, bool restricted = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        RSAParameters parameters = key.ExportParameters(false);
+        _ = RequireRsaParameters(key.KeySize, parameters, restricted);
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteInt32(restricted ? Rsa2048Restricted : RsaPkcs);
+        writer.WriteInt32(CoseKeyEncoding);
+        writer.WriteStartMap(3);
+        writer.WriteInt32(1);
+        writer.WriteInt32(3);
+        writer.WriteInt32(-1);
+        writer.WriteByteString(parameters.Modulus);
+        writer.WriteInt32(-2);
+        writer.WriteByteString(parameters.Exponent);
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
     internal ReadOnlyMemory<byte> EncodeOwnerKey(AsymmetricAlgorithm key, int? expectedKeyType = null) => key switch
     {
         ECDsa ecdsa => Encode(ecdsa),
@@ -377,27 +403,110 @@ public sealed class FdoPublicKeyCodec
         }
     }
 
-    private static FdoCoseSignatureAlgorithm RequireRsaParameters(RSA key, bool restricted)
+    private static DecodedKey DecodeFdo11CoseRsa(
+        int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> body)
     {
-        RSAParameters parameters = key.ExportParameters(false);
+        var reader = new CborReader(body, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (3 or 4) ||
+            !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 3))
+        {
+            throw new CborContentException("An FDO RSA COSE public key must use the RSA public field set.");
+        }
+
+        int? advertisedAlgorithm = null;
+        if (reader.PeekState() == CborReaderState.UnsignedInteger)
+        {
+            if (!ReadCoseInteger(reader, 3) || reader.PeekState() != CborReaderState.NegativeInteger)
+            {
+                throw new CborContentException("The RSA COSE key must identify a supported signature algorithm.");
+            }
+
+            advertisedAlgorithm = reader.ReadCborNegativeIntegerRepresentation() switch
+            {
+                256 => (int)FdoCoseSignatureAlgorithm.RS256,
+                257 => (int)FdoCoseSignatureAlgorithm.RS384,
+                _ => throw new CborContentException("The RSA COSE key algorithm is unsupported."),
+            };
+        }
+
+        byte[] modulus = ReadCoseRsaInteger(reader, -1, 384);
+        byte[] exponent = ReadCoseRsaInteger(reader, -2, modulus.Length);
+        if (reader.PeekState() != CborReaderState.EndMap)
+        {
+            throw new CborContentException("An RSA COSE public key must not contain extra or private fields.");
+        }
+
+        reader.ReadEndMap();
+        if (modulus.Length is not (256 or 384) || (modulus[0] & 0x80) == 0 || (modulus[^1] & 1) == 0 ||
+            (exponent.Length == modulus.Length && exponent.AsSpan().SequenceCompareTo(modulus) >= 0))
+        {
+            throw new CryptographicException("The RSA COSE public parameters are invalid.");
+        }
+
+        RSA key = RSA.Create();
+        bool completed = false;
+        try
+        {
+            key.ImportParameters(new RSAParameters { Modulus = modulus, Exponent = exponent });
+            FdoCoseSignatureAlgorithm algorithm = RequireRsaParameters(key, keyType == Rsa2048Restricted);
+            if (advertisedAlgorithm is int selected && selected != (int)algorithm)
+            {
+                throw new CborContentException("The RSA COSE key algorithm does not match the FDO key.");
+            }
+
+            var result = new DecodedKey(keyType, algorithm, encoded, key);
+            completed = true;
+            return result;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                key.Dispose();
+            }
+        }
+    }
+
+    private static byte[] ReadCoseRsaInteger(CborReader reader, int label, int limit)
+    {
+        if (!ReadCoseInteger(reader, label) || reader.PeekState() != CborReaderState.ByteString)
+        {
+            throw new CborContentException("An RSA COSE public parameter must be a byte string.");
+        }
+
+        ReadOnlyMemory<byte> bytes = reader.ReadDefiniteLengthByteString();
+        if (bytes.IsEmpty || bytes.Length > limit || bytes.Span[0] == 0)
+        {
+            throw new CborContentException("An RSA COSE public parameter must be minimal and bounded.");
+        }
+
+        return bytes.ToArray();
+    }
+
+    private static FdoCoseSignatureAlgorithm RequireRsaParameters(RSA key, bool restricted) =>
+        RequireRsaParameters(key.KeySize, key.ExportParameters(false), restricted);
+
+    private static FdoCoseSignatureAlgorithm RequireRsaParameters(
+        int keySize, RSAParameters parameters, bool restricted)
+    {
         byte[] modulus = parameters.Modulus
             ?? throw new CryptographicException("The FDO RSA key has no modulus.");
         byte[] exponent = parameters.Exponent
             ?? throw new CryptographicException("The FDO RSA key has no public exponent.");
-        if (key.KeySize is not (2048 or 3072) ||
-            modulus.Length != key.KeySize / 8 || (modulus[0] & 0x80) == 0 ||
+        if (keySize is not (2048 or 3072) ||
+            modulus.Length != keySize / 8 || (modulus[0] & 0x80) == 0 ||
             exponent.Length == 0 || (exponent[^1] & 1) == 0 ||
             (exponent.Length == 1 && exponent[0] < 3))
         {
             throw new CryptographicException("The FDO RSA key must have a 2048- or 3072-bit modulus and a valid public exponent.");
         }
 
-        if (restricted && (key.KeySize != 2048 || !exponent.AsSpan().SequenceEqual(new byte[] { 1, 0, 1 })))
+        if (restricted && (keySize != 2048 || !exponent.AsSpan().SequenceEqual(new byte[] { 1, 0, 1 })))
         {
             throw new CryptographicException("RSA2048RESTR requires a 2048-bit modulus and public exponent 65537.");
         }
 
-        return key.KeySize == 2048 ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.RS384;
+        return keySize == 2048 ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.RS384;
     }
 
     private static ulong ReadUnsigned(CborReader reader)

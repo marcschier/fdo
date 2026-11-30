@@ -306,7 +306,7 @@ public sealed class Fdo11DeviceReuseSession
 
         using IFdoPairedKeyExchange exchange = FdoKeyExchangeSuites.IsDh(_exchangeSuite)
             ? FdoKeyExchangeSuites.CreateFdo11Dh(_exchangeSuite)
-            : FdoPairedProtocol.CreateDeviceExchange(_exchangeSuite, ownerKey);
+            : FdoPairedProtocol.CreateDeviceExchange(_exchangeSuite, ownerKey, fdo11: true);
         byte[] setupNonce = FdoRandom.GetBytes(16);
         ReadOnlyMemory<byte> prove = Fdo11To2DeviceProofCodec.Sign(
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,

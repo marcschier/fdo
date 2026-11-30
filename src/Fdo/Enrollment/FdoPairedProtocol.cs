@@ -47,14 +47,14 @@ internal static class FdoPairedProtocol
     }
 
     public static IFdoPairedKeyExchange CreateDeviceExchange(
-        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey) => suite switch
+        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey, bool fdo11 = false) => suite switch
         {
             FdoKeyExchangeSuite.Ecdh256 or FdoKeyExchangeSuite.Ecdh384 =>
                 FdoEcdhKeyExchange.Create(suite, FdoEcdhParty.Device),
             FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14),
             FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15),
             FdoKeyExchangeSuite.Asymkex2048 or FdoKeyExchangeSuite.Asymkex3072 =>
-                CreateAsymDeviceExchange(suite, provisionedOwnerKey),
+                CreateAsymDeviceExchange(suite, provisionedOwnerKey, fdo11),
             _ => throw new ArgumentOutOfRangeException(nameof(suite)),
         };
 
@@ -74,9 +74,10 @@ internal static class FdoPairedProtocol
         };
 
     private static FdoAsymKeyExchange CreateAsymDeviceExchange(
-        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey)
+        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey, bool fdo11)
     {
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(provisionedOwnerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: fdo11)
+            .Decode(provisionedOwnerKey);
         FdoTo2OwnerProofCodec.RequireOwnerSuite(suite, owner);
         return FdoAsymKeyExchange.Create(
             suite == FdoKeyExchangeSuite.Asymkex2048 ? FdoAsymSuite.Asym2048 : FdoAsymSuite.Asym3072,

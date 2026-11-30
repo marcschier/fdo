@@ -882,24 +882,30 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    [Arguments(2048, true)]
-    [Arguments(2048, false)]
-    [Arguments(3072, false)]
-    public async Task RsaVoucherOwnerRegistersAndOnboardsAnEcdsaDevice(int keyBits, bool restricted)
+    [Arguments(2048, true, false)]
+    [Arguments(2048, false, false)]
+    [Arguments(3072, false, false)]
+    [Arguments(2048, true, true)]
+    [Arguments(3072, false, true)]
+    public async Task RsaVoucherOwnerRegistersAndOnboardsAnEcdsaDevice(int keyBits, bool restricted, bool cose)
     {
         using var keys = new AuthenticationFixture();
         using RSA manufacturerKey = RSA.Create(keyBits);
         using RSA ownerKey = RSA.Create(keyBits);
-        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11Rsa(
-            "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData],
-            Convert.FromHexString("818182054A696C6F63616C686F7374"), restricted);
+        byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
+        FdoManufacturerInitializeProposal proposal = cose
+            ? FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaKey(
+                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted)
+            : FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted);
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var secret = new FixtureHmac();
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
-        FdoTransferredOwnershipVoucher voucher =
-            FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(original, manufacturerKey, ownerKey);
+        FdoTransferredOwnershipVoucher voucher = cose
+            ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseRsaKey(original, manufacturerKey, ownerKey, restricted)
+            : FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(original, manufacturerKey, ownerKey);
         var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = header.ManufacturerKey };
         var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
         {
@@ -923,7 +929,9 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(accepted).IsEqualTo(120u);
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
         FdoRendezvousRegistration registered = fixture.Store.LastWritten!;
-        ReadOnlyMemory<byte> expected = new FdoPublicKeyCodec().EncodeRsa(ownerKey, restricted);
+        var codec = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> expected = cose
+            ? codec.EncodeFdo11CoseKey(ownerKey, restricted) : codec.EncodeRsa(ownerKey, restricted);
         await Assert.That(registered.EncodedOwnerKey.Span.SequenceEqual(expected.Span)).IsTrue();
         if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {

@@ -14,6 +14,49 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoPublicKeyCodecTests
 {
     [Test]
+    public async Task Fdo11RsaCoseKeyRejectsPrivateFieldsAndPaddedExponent()
+    {
+        using RSA rsa = RSA.Create(2048);
+        byte[] modulus = rsa.ExportParameters(false).Modulus!;
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        using FdoPublicKeyCodec.DecodedKey key = codec.Decode(codec.EncodeFdo11CoseKey(rsa, restricted: true));
+        using FdoPublicKeyCodec.DecodedKey spki = codec.Decode(codec.EncodeRsa(rsa, restricted: true));
+        await Assert.That(key.HasSamePublicKey(spki)).IsTrue();
+        await Assert.That(Throws<CborContentException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(WriteKey(privateField: true));
+        })).IsTrue();
+        await Assert.That(Throws<CborContentException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(WriteKey(privateField: false));
+        })).IsTrue();
+
+        byte[] WriteKey(bool privateField)
+        {
+            var writer = new CborWriter(CborConformanceMode.Canonical);
+            writer.WriteStartArray(3);
+            writer.WriteUInt32(1);
+            writer.WriteUInt32(3);
+            writer.WriteStartMap(privateField ? 4 : 3);
+            writer.WriteUInt32(1);
+            writer.WriteUInt32(3);
+            writer.WriteInt32(-1);
+            writer.WriteByteString(modulus);
+            writer.WriteInt32(-2);
+            writer.WriteByteString(privateField ? new byte[] { 1, 0, 1 } : new byte[] { 0, 1, 0, 1 });
+            if (privateField)
+            {
+                writer.WriteInt32(-3);
+                writer.WriteByteString(new byte[] { 1 });
+            }
+
+            writer.WriteEndMap();
+            writer.WriteEndArray();
+            return writer.Encode();
+        }
+    }
+
+    [Test]
     [Arguments(256, "830A03A401022001215820")]
     [Arguments(384, "830B03A401022002215830")]
     public async Task Fdo11Ec2RetainsTheWireMapAndTheSamePublicKey(int size, string prefix)

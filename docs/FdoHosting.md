@@ -107,7 +107,8 @@ establish trust. In FDO 1.1 DI, `CreateFdo11WithOwnerCertificateChain`
 accepts a separate initial Owner chain. The Device binds its credential
 to the exact encoded Owner key, including that chain. Version 101 also
 supports uncompressed P-256/P-384 COSE EC2 via `CreateFdo11WithCoseKey`
-and `ExtendFdo11WithCoseKey`. The key type and signature algorithm must
+and `ExtendFdo11WithCoseKey`, and public COSE RSA via the `WithCoseRsaKey`
+variants. The key type and signature algorithm must
 match throughout the voucher. The method selects the
 SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result
