@@ -339,8 +339,7 @@ public sealed class FdoPublicKeyCodec
     public ReadOnlyMemory<byte> EncodeFdo11CoseKey(RSA key, bool restricted = false)
     {
         ArgumentNullException.ThrowIfNull(key);
-        RSAParameters parameters = key.ExportParameters(false);
-        _ = RequireRsaParameters(key.KeySize, parameters, restricted);
+        var (_, modulus, exponent) = GetValidatedRsaParameters(key.KeySize, key.ExportParameters(false), restricted);
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(3);
         writer.WriteInt32(restricted ? Rsa2048Restricted : RsaPkcs);
@@ -349,9 +348,9 @@ public sealed class FdoPublicKeyCodec
         writer.WriteInt32(1);
         writer.WriteInt32(3);
         writer.WriteInt32(-1);
-        writer.WriteByteString(parameters.Modulus);
+        writer.WriteByteString(modulus);
         writer.WriteInt32(-2);
-        writer.WriteByteString(parameters.Exponent);
+        writer.WriteByteString(exponent);
         writer.WriteEndMap();
         writer.WriteEndArray();
         return _cbor.ValidateAndCopy(writer.Encode());
@@ -484,9 +483,9 @@ public sealed class FdoPublicKeyCodec
     }
 
     private static FdoCoseSignatureAlgorithm RequireRsaParameters(RSA key, bool restricted) =>
-        RequireRsaParameters(key.KeySize, key.ExportParameters(false), restricted);
+        GetValidatedRsaParameters(key.KeySize, key.ExportParameters(false), restricted).Algorithm;
 
-    private static FdoCoseSignatureAlgorithm RequireRsaParameters(
+    private static (FdoCoseSignatureAlgorithm Algorithm, byte[] Modulus, byte[] Exponent) GetValidatedRsaParameters(
         int keySize, RSAParameters parameters, bool restricted)
     {
         byte[] modulus = parameters.Modulus
@@ -506,7 +505,7 @@ public sealed class FdoPublicKeyCodec
             throw new CryptographicException("RSA2048RESTR requires a 2048-bit modulus and public exponent 65537.");
         }
 
-        return keySize == 2048 ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.RS384;
+        return (keySize == 2048 ? FdoCoseSignatureAlgorithm.RS256 : FdoCoseSignatureAlgorithm.RS384, modulus, exponent);
     }
 
     private static ulong ReadUnsigned(CborReader reader)
