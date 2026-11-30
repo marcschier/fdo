@@ -119,6 +119,14 @@ managed CI][deactivate-ci] also checked Owner-driven deactivation and
 the distinction between a malformed voucher-entry request (100) and
 a valid request for the wrong entry (101).
 
+At `e5d60e6`, [Windows and Linux managed CI][cose-operations-ci] verified
+public COSE key IDs and operation restrictions on both modern targets.
+The key ID is retained in the signed bytes, not used to select a trusted
+key. If `key_ops` is present, it must permit signature verification.
+RSA keys limited to signatures cannot be used for OAEP. The [12 Go
+jobs][cose-operations-peer] exercise existing independent paths; they
+do not independently qualify these metadata fields.
+
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
 processes and interrupts replacement after staging, activation, Owner
@@ -218,6 +226,8 @@ servicing, other platforms, or production bindings.
 [module-ci]: https://github.com/marcschier/fdo/actions/runs/46477983078
 [module-peer]: https://github.com/marcschier/fdo/actions/runs/46477975450
 [deactivate-ci]: https://github.com/marcschier/fdo/actions/runs/46478909059
+[cose-operations-ci]: https://github.com/marcschier/fdo/actions/runs/46480014412
+[cose-operations-peer]: https://github.com/marcschier/fdo/actions/runs/46480006652
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
