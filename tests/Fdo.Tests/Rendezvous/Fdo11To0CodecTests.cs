@@ -38,9 +38,11 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CurrentOwnerCertificateMustChainToTheIndependentAnchorWhenConfigured(bool trusted)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task CurrentOwnerCertificateMustChainToTheIndependentAnchorWhenConfigured(bool trusted, bool useRsa)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -48,32 +50,50 @@ public sealed class Fdo11To0CodecTests
         }
 
         using var keys = new AuthenticationFixture();
+        using RSA? rsaManufacturer = useRsa ? RSA.Create(2048) : null;
+        using RSA? rsaOwner = useRsa ? RSA.Create(2048) : null;
         using ECDsa authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var ca = new CertificateRequest("CN=Test Owner CA", authorityKey, HashAlgorithmName.SHA256);
         ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 anchor = ca.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
-        var leaf = new CertificateRequest("CN=Test Owner", keys.Voucher.FinalOwner, HashAlgorithmName.SHA256);
+        CertificateRequest leaf = rsaOwner is null
+            ? new CertificateRequest("CN=Test Owner", keys.Voucher.FinalOwner, HashAlgorithmName.SHA256)
+            : new CertificateRequest("CN=Test Owner", rsaOwner, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-        using X509Certificate2 certificate = leaf.Create(anchor, now.AddHours(-1), now.AddHours(1), [1, 2, 3]);
-        var initial = new CertificateRequest("CN=Test Initial Owner", keys.Voucher.Manufacturer,
-            HashAlgorithmName.SHA256);
+        X509KeyUsageFlags usage = X509KeyUsageFlags.DigitalSignature;
+        if (rsaOwner is not null)
+        {
+            usage |= X509KeyUsageFlags.KeyEncipherment;
+        }
+
+        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(usage, true));
+        using X509Certificate2 certificate = leaf.Create(anchor.SubjectName,
+            X509SignatureGenerator.CreateForECDsa(authorityKey), now.AddHours(-1), now.AddHours(1), [1, 2, 3]);
+        const string initialName = "CN=Test Initial Owner";
+        CertificateRequest initial = rsaManufacturer is null
+            ? new CertificateRequest(initialName, keys.Voucher.Manufacturer, HashAlgorithmName.SHA256)
+            : new CertificateRequest(initialName, rsaManufacturer, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using X509Certificate2 initialCertificate = initial.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
         var trust = new Fdo11OwnerCertificateTrust(
             trusted ? anchor.RawData : keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
-        FdoManufacturerInitializeProposal proposal =
-            FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
-                "owner-chain-fixture", [initialCertificate.RawData], [keys.DeviceCertificate.RawData],
-                Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
+        byte[] routes = Convert.FromHexString("8182810E82054A696C6F63616C686F7374");
+        FdoManufacturerInitializeProposal proposal = rsaManufacturer is null
+            ? FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
+                "owner-chain-fixture", [initialCertificate.RawData], [keys.DeviceCertificate.RawData], routes)
+            : FdoManufacturerInitializeProposal.CreateFdo11WithRsaOwnerCertificateChain(
+                "owner-chain-fixture", [initialCertificate.RawData], [keys.DeviceCertificate.RawData], routes);
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var secret = new FixtureHmac();
         FdoHashValue hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> manufactured = Fdo11VoucherCodec.EncodeNew(
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
-        FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
-            manufactured, keys.Voucher.Manufacturer, [certificate.RawData]);
+        FdoTransferredOwnershipVoucher voucher = rsaManufacturer is null
+            ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+                manufactured, keys.Voucher.Manufacturer, [certificate.RawData])
+            : FdoOwnershipVoucherTransfer.ExtendFdo11WithRsaCertificateChain(
+                manufactured, rsaManufacturer, [certificate.RawData]);
         var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = header.ManufacturerKey };
         using var server = fixture.CreateServer(
             FdoRendezvousProtocol.OwnerRegistration, version: 101, ownerCertificateTrust: trust);
@@ -88,7 +108,7 @@ public sealed class Fdo11To0CodecTests
             TrustedManufacturerKey = header.ManufacturerKey,
             DeviceTrustAnchor = keys.RootCertificate.RawData,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
-            OwnerSigningKey = keys.Voucher.FinalOwner,
+            OwnerSigningKey = (AsymmetricAlgorithm?)rsaOwner ?? keys.Voucher.FinalOwner,
             OwnerAddress = fixture.Address,
             WaitSeconds = 120,
         });
@@ -115,9 +135,11 @@ public sealed class Fdo11To0CodecTests
         var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
         var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(credential, 0, keys.DeviceSigningKey, metadata);
         device.SetOwnerCertificateTrust(trust);
-        using var owner = new Fdo11OwnerReuseSession(
-            voucher.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
-            keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        using Fdo11OwnerReuseSession owner = rsaOwner is null
+            ? new Fdo11OwnerReuseSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
+                header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck)
+            : new Fdo11OwnerReuseSession(voucher.EncodedVoucher, rsaOwner,
+                header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
         int proofs = 0;
         var transport = new ReuseTransport((version, type, body, _) =>
         {

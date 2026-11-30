@@ -92,6 +92,8 @@ public sealed class FdoPublicKeyCodec
 
         ReadOnlyMemory<byte> subjectPublicKeyInfo;
         IReadOnlyList<ReadOnlyMemory<byte>>? certificates = null;
+        bool rsa = keyType is Rsa2048Restricted or RsaPkcs or RsaPss;
+        bool restrictRsaKeyTransport = false;
         if (encoding == X509Encoding)
         {
             if (reader.PeekState() != CborReaderState.ByteString)
@@ -101,11 +103,16 @@ public sealed class FdoPublicKeyCodec
 
             subjectPublicKeyInfo = reader.ReadDefiniteLengthByteString();
         }
-        else if (encoding == X5ChainEncoding && keyType is (Secp256R1 or Secp384R1))
+        else if (encoding == X5ChainEncoding && (!rsa || _allowFdo11CoseKey))
         {
             certificates = new FdoX5ChainCodec().Decode(reader.ReadEncodedValue());
             using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(certificates[0]);
             RequireEndEntity(leaf);
+            if (rsa)
+            {
+                restrictRsaKeyTransport = RestrictsRsaCertificateUsage(leaf, pss: keyType == RsaPss);
+            }
+
             subjectPublicKeyInfo = leaf.PublicKey.ExportSubjectPublicKeyInfo();
             for (int i = 1; i < certificates.Count; i++)
             {
@@ -118,9 +125,9 @@ public sealed class FdoPublicKeyCodec
         }
 
         reader.ReadEndArray();
-        if (keyType is Rsa2048Restricted or RsaPkcs or RsaPss)
+        if (rsa)
         {
-            return DecodeRsa((int)keyType, copy, subjectPublicKeyInfo);
+            return DecodeRsa((int)keyType, copy, subjectPublicKeyInfo, certificates, restrictRsaKeyTransport);
         }
 
         string curveOid = keyType == Secp256R1 ? P256Oid : P384Oid;
@@ -369,15 +376,66 @@ public sealed class FdoPublicKeyCodec
         using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(chains.Decode(body)[0]);
         using ECDsa key = leaf.GetECDsaPublicKey()
             ?? throw new CryptographicException("An FDO X5CHAIN leaf must contain an ECDSA public key.");
+        ReadOnlyMemory<byte> encoded = EncodeCertificateKey(GetEcKeyType(key), body);
+        using DecodedKey verified = Decode(encoded);
+        return encoded;
+    }
+
+    /// <summary>Encodes a leaf-first DER certificate chain as a version-101 RSA Owner key.</summary>
+    /// <param name="certificates">The ordered chain, beginning with an end-entity RSA certificate.</param>
+    /// <param name="restricted">Whether a PKCS#1 key must use the RSA2048RESTR parameters.</param>
+    /// <remarks>The leaf determines whether the key uses PKCS#1 or PSS. Encoding does not establish trust.</remarks>
+    public ReadOnlyMemory<byte> EncodeFdo11RsaCertificateChain(
+        IReadOnlyList<ReadOnlyMemory<byte>> certificates, bool restricted = false)
+    {
+        var chains = new FdoX5ChainCodec();
+        ReadOnlyMemory<byte> body = chains.Encode(certificates);
+        using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(chains.Decode(body)[0]);
+        int keyType = leaf.PublicKey.Oid.Value switch
+        {
+            RsaEncryptionOid => restricted ? Rsa2048Restricted : RsaPkcs,
+            FdoRsaPssPublicKey.PssOid when !restricted => RsaPss,
+            _ => throw new CryptographicException("The FDO 1.1 X5CHAIN leaf does not contain the requested RSA key."),
+        };
+        ReadOnlyMemory<byte> encoded = EncodeCertificateKey(keyType, body);
+        using DecodedKey verified = new FdoPublicKeyCodec(allowFdo11CoseKey: true).Decode(encoded);
+        return encoded;
+    }
+
+    private ReadOnlyMemory<byte> EncodeCertificateKey(int keyType, ReadOnlyMemory<byte> body)
+    {
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(3);
-        writer.WriteInt32(GetEcKeyType(key));
+        writer.WriteInt32(keyType);
         writer.WriteInt32(X5ChainEncoding);
         writer.WriteEncodedValue(body.Span);
         writer.WriteEndArray();
-        ReadOnlyMemory<byte> encoded = _cbor.ValidateAndCopy(writer.Encode());
-        using DecodedKey verified = Decode(encoded);
-        return encoded;
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    private static bool RestrictsRsaCertificateUsage(X509Certificate2 leaf, bool pss)
+    {
+        X509Extension? extension = leaf.Extensions["2.5.29.15"];
+        if (extension is null)
+        {
+            return false;
+        }
+
+        var usage = new X509KeyUsageExtension();
+        usage.CopyFrom(extension);
+        X509KeyUsageFlags flags = usage.KeyUsages;
+        if ((flags & X509KeyUsageFlags.DigitalSignature) == 0)
+        {
+            throw new CryptographicException("The RSA Owner certificate does not permit digital signatures.");
+        }
+
+        const X509KeyUsageFlags pssUsage = X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation;
+        if (pss && (flags & ~pssUsage) != 0)
+        {
+            throw new CryptographicException("An RSA-PSS Owner certificate cannot permit non-signature key usages.");
+        }
+
+        return (flags & X509KeyUsageFlags.KeyEncipherment) == 0;
     }
 
     private static void RequireEndEntity(X509Certificate2 leaf)
@@ -477,7 +535,8 @@ public sealed class FdoPublicKeyCodec
     }
 
     private static DecodedKey DecodeRsa(
-        int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> subjectPublicKeyInfo)
+        int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> subjectPublicKeyInfo,
+        IReadOnlyList<ReadOnlyMemory<byte>>? certificates, bool restrictRsaKeyTransport)
     {
         RSA key = RSA.Create();
         bool completed = false;
@@ -504,7 +563,8 @@ public sealed class FdoPublicKeyCodec
                 algorithm = key.KeySize == 2048 ? FdoCoseSignatureAlgorithm.PS256 : FdoCoseSignatureAlgorithm.PS384;
             }
 
-            var result = new DecodedKey(keyType, algorithm, encoded, key, restrictRsaKeyTransport: pss);
+            var result = new DecodedKey(keyType, algorithm, encoded, key,
+                certificates is null ? X509Encoding : X5ChainEncoding, certificates, pss || restrictRsaKeyTransport);
             completed = true;
             return result;
         }

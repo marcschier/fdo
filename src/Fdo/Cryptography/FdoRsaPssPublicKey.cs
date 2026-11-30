@@ -11,7 +11,7 @@ namespace Fdo.Cryptography;
 [UnsupportedOSPlatform("browser")]
 internal static class FdoRsaPssPublicKey
 {
-    private const string PssOid = "1.2.840.113549.1.1.10";
+    internal const string PssOid = "1.2.840.113549.1.1.10";
     private const string Mgf1Oid = "1.2.840.113549.1.1.8";
     private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
     private const string Sha384Oid = "2.16.840.1.101.3.4.2.2";

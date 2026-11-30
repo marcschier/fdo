@@ -163,6 +163,14 @@ provider. The library never uses an RSA-PSS key for OAEP. If the current
 Owner uses RSA-PSS and the replacement key is RSA, the replacement
 retains RSA-PSS unless the host explicitly selects RSA2048RESTR.
 
+For a version-101 RSA Owner certificate, use
+`CreateFdo11WithRsaOwnerCertificateChain` and `ExtendFdo11WithRsaCertificateChain`.
+If the leaf has a Key Usage extension, it must permit digital signatures.
+A PKCS#1 leaf that does not permit key encipherment cannot be used for
+OAEP; configure the Device to use finite-field DH where supported. The
+optional `Fdo11OwnerCertificateTrust` policy validates the current Owner's
+leaf-first chain against the configured private root.
+
 For other host-defined FDO 1.1 modules, call `ConfigureServiceInfoModules`
 on the Device and Owner reuse or replacement sessions before starting.
 Use it instead of the read-only metadata APIs. The Device advertises

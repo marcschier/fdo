@@ -16,6 +16,78 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoPublicKeyCodecTests
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11RsaCertificateRetainsTheLeafAndHonorsEnciphermentUsage(bool encipherment)
+    {
+        using RSA rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=RSA Owner", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        X509KeyUsageFlags usage = X509KeyUsageFlags.DigitalSignature;
+        if (encipherment)
+        {
+            usage |= X509KeyUsageFlags.KeyEncipherment;
+        }
+
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        byte[] der = certificate.RawData;
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        ReadOnlyMemory<byte> encoded = codec.EncodeFdo11RsaCertificateChain([der], restricted: true);
+
+        using FdoPublicKeyCodec.DecodedKey key = codec.Decode(encoded);
+        using FdoPublicKeyCodec.DecodedKey spki = codec.Decode(codec.EncodeRsa(rsa, restricted: true));
+        await Assert.That(key.CertificateChain?[0].Span.SequenceEqual(der) == true).IsTrue();
+        await Assert.That(key.HasSamePublicKey(spki)).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() => _ = key.RsaKeyTransportPublicKey))
+            .IsEqualTo(!encipherment);
+        await Assert.That(Throws<NotSupportedException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = new FdoPublicKeyCodec().Decode(encoded);
+        })).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11RsaPssCertificateIsSigningOnlyAndRejectsConflictingUsage(bool encipherment)
+    {
+        using RSA rsa = RSA.Create(2048);
+        const string sha256Oid = "2.16.840.1.101.3.4.2.1";
+        var spki = new AsnReader(WritePssSpki(rsa, sha256Oid, sha256Oid, 32), AsnEncodingRules.DER)
+            .ReadSequence();
+        AsnReader algorithm = spki.ReadSequence();
+        var publicKey = new PublicKey(new Oid(algorithm.ReadObjectIdentifier()),
+            new AsnEncodedData(algorithm.ReadEncodedValue().ToArray()),
+            new AsnEncodedData(spki.ReadBitString(out _)));
+        var name = new X500DistinguishedName("CN=RSA-PSS Owner");
+        var request = new CertificateRequest(name, publicKey, HashAlgorithmName.SHA256);
+        X509KeyUsageFlags usage = X509KeyUsageFlags.DigitalSignature;
+        if (encipherment)
+        {
+            usage |= X509KeyUsageFlags.KeyEncipherment;
+        }
+
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.Create(name, X509SignatureGenerator.CreateForRSA(
+            rsa, RSASignaturePadding.Pss), now.AddDays(-1), now.AddDays(1), [1]);
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        if (encipherment)
+        {
+            await Assert.That(Throws<CryptographicException>(() =>
+                _ = codec.EncodeFdo11RsaCertificateChain([certificate.RawData]))).IsTrue();
+            return;
+        }
+
+        using FdoPublicKeyCodec.DecodedKey key = codec.Decode(codec.EncodeFdo11RsaCertificateChain(
+            [certificate.RawData]));
+        using FdoPublicKeyCodec.DecodedKey expected = codec.Decode(codec.EncodeFdo11RsaPss(rsa));
+        await Assert.That(key.HasSamePublicKey(expected)).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() => _ = key.RsaKeyTransportPublicKey)).IsTrue();
+    }
+
+    [Test]
     [Arguments(2048, "2.16.840.1.101.3.4.2.1", 32, -37)]
     [Arguments(3072, "2.16.840.1.101.3.4.2.2", 48, -38)]
     public async Task Fdo11RsaPssEnforcesDerRestrictionsAndUsesOnlyPss(

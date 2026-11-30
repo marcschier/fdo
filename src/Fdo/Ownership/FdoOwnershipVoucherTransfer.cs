@@ -97,6 +97,19 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
             new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates), FdoProtocolVersion.V11);
 
+    /// <summary>Extends a version-101 X5CHAIN voucher to an approved RSA Owner certificate chain.</summary>
+    /// <remarks>The host authorizes the leaf and its chain. Encoding does not establish trust.</remarks>
+    /// <param name="encodedVoucher">The retained version-101 voucher.</param>
+    /// <param name="currentOwnerSigningKey">The private RSA key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerCertificates">The approved new RSA Owner chain, starting with the leaf.</param>
+    /// <param name="restricted">Selects RSA2048RESTR for a PKCS#1 key. The voucher key type must match.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11WithRsaCertificateChain(
+        ReadOnlyMemory<byte> encodedVoucher, RSA currentOwnerSigningKey,
+        IReadOnlyList<ReadOnlyMemory<byte>> approvedNewOwnerCertificates, bool restricted = false) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
+            new FdoPublicKeyCodec().EncodeFdo11RsaCertificateChain(approvedNewOwnerCertificates, restricted),
+            FdoProtocolVersion.V11);
+
     /// <summary>Extends an FDO 1.1 voucher to an approved ECDSA key encoded as a COSE EC2 key.</summary>
     /// <remarks>The manufacturer key must use the same COSE key format.</remarks>
     /// <param name="encodedVoucher">The retained version-101 voucher.</param>
