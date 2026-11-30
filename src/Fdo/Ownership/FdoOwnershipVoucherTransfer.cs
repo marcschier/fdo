@@ -42,7 +42,10 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedZeroEntryVoucher, currentOwnerSigningKey, approvedNewOwnerPublicKey);
 
     /// <summary>Extends a certificate-backed FDO 1.1 voucher to an approved ECDSA Owner key.</summary>
-    /// <remarks>The host must authorize the voucher and the new key. This method does not persist the result.</remarks>
+    /// <remarks>
+    /// Use this overload when the manufacturer key uses SPKI. The host must authorize the voucher
+    /// and the new key. This method does not persist the result.
+    /// </remarks>
     /// <param name="encodedVoucher">The original version-101 voucher, with or without prior entries.</param>
     /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
     /// <param name="approvedNewOwnerPublicKey">The approved public key of the new Owner.</param>
@@ -82,7 +85,7 @@ public static class FdoOwnershipVoucherTransfer
 
     /// <summary>Extends an FDO 1.1 voucher to an approved leaf-first ECDSA certificate chain.</summary>
     /// <remarks>
-    /// The caller authorizes the leaf key and any use of attached certificates.
+    /// The manufacturer key must use X5CHAIN. The caller authorizes the leaf key and attached certificates.
     /// This operation preserves the supplied certificates but does not establish their trust.
     /// </remarks>
     /// <param name="encodedVoucher">The retained version-101 voucher.</param>
@@ -95,6 +98,7 @@ public static class FdoOwnershipVoucherTransfer
             new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates), FdoProtocolVersion.V11);
 
     /// <summary>Extends an FDO 1.1 voucher to an approved ECDSA key encoded as a COSE EC2 key.</summary>
+    /// <remarks>The manufacturer key must use the same COSE key format.</remarks>
     /// <param name="encodedVoucher">The retained version-101 voucher.</param>
     /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
     /// <param name="approvedNewOwnerPublicKey">The approved public key of the next Owner.</param>
@@ -104,6 +108,7 @@ public static class FdoOwnershipVoucherTransfer
             new FdoPublicKeyCodec().EncodeFdo11CoseKey(approvedNewOwnerPublicKey), FdoProtocolVersion.V11);
 
     /// <summary>Extends an FDO 1.1 voucher to an approved RSA key encoded as a COSE_Key.</summary>
+    /// <remarks>The manufacturer key must use the same COSE key format.</remarks>
     /// <param name="encodedVoucher">The retained version-101 voucher.</param>
     /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
     /// <param name="approvedNewOwnerPublicKey">The approved public key of the next Owner.</param>
@@ -286,6 +291,11 @@ public static class FdoOwnershipVoucherTransfer
         if (originalOwner.KeyType != newOwner.KeyType || originalOwner.Algorithm != newOwner.Algorithm)
         {
             throw new CryptographicException("The new Owner key type and algorithm must match the voucher's current Owner.");
+        }
+
+        if (expectedVersion == FdoProtocolVersion.V11 && originalOwner.KeyEncoding != newOwner.KeyEncoding)
+        {
+            throw new CryptographicException("The FDO 1.1 Owner key encoding must match the manufacturer key.");
         }
 
         using (var original = new FdoOwnershipVoucherChainVerifier(

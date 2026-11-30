@@ -108,8 +108,10 @@ accepts a separate initial Owner chain. The Device binds its credential
 to the exact encoded Owner key, including that chain. Version 101 also
 supports uncompressed P-256/P-384 COSE EC2 via `CreateFdo11WithCoseKey`
 and `ExtendFdo11WithCoseKey`, and public COSE RSA via the `WithCoseRsaKey`
-variants. The key type and signature algorithm must
-match throughout the voucher. The method selects the
+variants. Match the manufacturer key's type and signature algorithm
+throughout the voucher. In version 101, also use the same public-key
+encoding in every entry: select the corresponding extension API instead
+of switching to or from SPKI. The method selects the
 SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result
 must fit the 65,535-byte and 255-entry limits.

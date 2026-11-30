@@ -58,11 +58,15 @@ public sealed class Fdo11To0CodecTests
         leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         using X509Certificate2 certificate = leaf.Create(anchor, now.AddHours(-1), now.AddHours(1), [1, 2, 3]);
+        var initial = new CertificateRequest("CN=Test Initial Owner", keys.Voucher.Manufacturer,
+            HashAlgorithmName.SHA256);
+        using X509Certificate2 initialCertificate = initial.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
         var trust = new Fdo11OwnerCertificateTrust(
             trusted ? anchor.RawData : keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
-        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
-            "owner-chain-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
-            Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
+        FdoManufacturerInitializeProposal proposal =
+            FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
+                "owner-chain-fixture", [initialCertificate.RawData], [keys.DeviceCertificate.RawData],
+                Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var secret = new FixtureHmac();
         FdoHashValue hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
@@ -70,7 +74,7 @@ public sealed class Fdo11To0CodecTests
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
         FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
             manufactured, keys.Voucher.Manufacturer, [certificate.RawData]);
-        var fixture = new RendezvousFixture(keys);
+        var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = header.ManufacturerKey };
         using var server = fixture.CreateServer(
             FdoRendezvousProtocol.OwnerRegistration, version: 101, ownerCertificateTrust: trust);
         var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
@@ -449,11 +453,24 @@ public sealed class Fdo11To0CodecTests
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
-        FdoTransferredOwnershipVoucher voucher = ownerEncoding == "cose"
-            ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseKey(
-                original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner)
-            : FdoOwnershipVoucherTransfer.ExtendFdo11(
-                original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        FdoTransferredOwnershipVoucher voucher;
+        if (ownerEncoding == "x5chain")
+        {
+            var request = new CertificateRequest("CN=FDO bypass next Owner", keys.Voucher.FinalOwner,
+                HashAlgorithmName.SHA256);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+            voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+                original, keys.Voucher.Manufacturer, [certificate.RawData]);
+        }
+        else
+        {
+            voucher = ownerEncoding == "cose"
+                ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseKey(
+                    original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner)
+                : FdoOwnershipVoucherTransfer.ExtendFdo11(
+                    original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        }
         var credential = new FdoDeviceInitializeCredential(
             Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
             FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),

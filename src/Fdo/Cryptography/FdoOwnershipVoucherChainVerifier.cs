@@ -26,6 +26,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
     private readonly FdoCertificateChainHash _certificateChains;
     private readonly int _entryCount;
     private readonly int _keyType;
+    private readonly int _keyEncoding;
     private readonly FdoCoseSignatureAlgorithm _keyAlgorithm;
     private readonly ReadOnlyMemory<byte> _header;
     private readonly ReadOnlyMemory<byte> _guid;
@@ -106,6 +107,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         FdoPublicKeyCodec.DecodedKey manufacturer = _keys.Decode(_manufacturerKey);
         _manufacturerKey = manufacturer.Encoded;
         _keyType = manufacturer.KeyType;
+        _keyEncoding = manufacturer.KeyEncoding;
         _keyAlgorithm = manufacturer.Algorithm;
         _currentKey = manufacturer;
     }
@@ -307,6 +309,11 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
             if (nextKey.KeyType != _keyType || nextKey.Algorithm != _keyAlgorithm)
             {
                 throw new CryptographicException("The ownership voucher public-key type or algorithm changed within the chain.");
+            }
+
+            if (_version == FdoProtocolVersion.V11 && nextKey.KeyEncoding != _keyEncoding)
+            {
+                throw new CryptographicException("The FDO 1.1 public-key encoding changed within the voucher chain.");
             }
 
             _currentKey.Dispose();

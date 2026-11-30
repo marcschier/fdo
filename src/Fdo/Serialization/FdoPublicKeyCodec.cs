@@ -141,7 +141,7 @@ public sealed class FdoPublicKeyCodec
                 throw new CryptographicException("The FDO public key type does not match its named curve.");
             }
 
-            var result = new DecodedKey((int)keyType, algorithm, copy, key, certificates);
+            var result = new DecodedKey((int)keyType, algorithm, copy, key, (int)encoding, certificates);
             completed = true;
             return result;
         }
@@ -237,7 +237,7 @@ public sealed class FdoPublicKeyCodec
             Curve = p256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
             Q = new ECPoint { X = x, Y = y },
         });
-        return new DecodedKey(keyType, algorithm, encoded, key);
+        return new DecodedKey(keyType, algorithm, encoded, key, CoseKeyEncoding);
     }
 
     private static bool ReadCoseInteger(CborReader reader, int value) =>
@@ -453,7 +453,7 @@ public sealed class FdoPublicKeyCodec
                 throw new CborContentException("The RSA COSE key algorithm does not match the FDO key.");
             }
 
-            var result = new DecodedKey(keyType, algorithm, encoded, key);
+            var result = new DecodedKey(keyType, algorithm, encoded, key, CoseKeyEncoding);
             completed = true;
             return result;
         }
@@ -585,16 +585,19 @@ public sealed class FdoPublicKeyCodec
             int keyType,
             FdoCoseSignatureAlgorithm algorithm,
             ReadOnlyMemory<byte> encoded,
-            AsymmetricAlgorithm key, IReadOnlyList<ReadOnlyMemory<byte>>? certificateChain = null)
+            AsymmetricAlgorithm key, int keyEncoding = X509Encoding,
+            IReadOnlyList<ReadOnlyMemory<byte>>? certificateChain = null)
         {
             KeyType = keyType;
             Algorithm = algorithm;
             Encoded = encoded;
             _key = key;
+            KeyEncoding = keyEncoding;
             CertificateChain = certificateChain;
         }
 
         public int KeyType { get; }
+        internal int KeyEncoding { get; }
 
         public FdoCoseSignatureAlgorithm Algorithm { get; }
 
