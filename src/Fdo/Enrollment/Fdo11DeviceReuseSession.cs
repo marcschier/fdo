@@ -72,6 +72,8 @@ public sealed class Fdo11DeviceReuseSession
     /// The host selects the installed directive and authorizes and opens the Owner
     /// connection according to its network and TLS policies. TO2 still verifies
     /// the Owner and voucher, including proof of the initial Owner for zero entries.
+    /// When the directive pins the peer certificate, use the HTTPS runner or pass
+    /// the authenticated client <see cref="System.Net.Security.SslStream"/> to the stream runner.
     /// </remarks>
     /// <param name="credential">The installed version-101 Device credential.</param>
     /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>
@@ -120,7 +122,9 @@ public sealed class Fdo11DeviceReuseSession
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(credential.EncodedVoucherHeaderTag, new FdoCborCodec());
         if (bypassDirectiveIndex is int index)
         {
-            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(header.RendezvousInfo, index);
+            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(
+                header.RendezvousInfo, index, allowPins: true, out Fdo11RendezvousTlsPins? pins);
+            BypassTlsPins = pins;
         }
 
         using FdoPublicKeyCodec.DecodedKey manufacturer = keys.Decode(header.ManufacturerKey);
@@ -142,6 +146,7 @@ public sealed class Fdo11DeviceReuseSession
     }
 
     internal Guid RunId { get; } = Guid.NewGuid();
+    internal Fdo11RendezvousTlsPins? BypassTlsPins { get; }
     internal FdoDeviceReplacementCredential? StagedReplacement { get; private set; }
     internal bool ActivationStarted { get; private set; }
     internal FdoDeviceReplacementCredential? ActivatedReplacement { get; private set; }
@@ -174,11 +179,21 @@ public sealed class Fdo11DeviceReuseSession
     /// <summary>Completes the exchange only after verifying the protected Done2 acknowledgment.</summary>
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="NotSupportedException">The selected bypass directive requires a TLS-pinning runner.</exception>
     /// <exception cref="InvalidOperationException">The session has already been used.</exception>
     /// <exception cref="CborContentException">Rendezvous returned a voucher with no ownership entries.</exception>
-    public async ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default)
+    public ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default) =>
+        RunAsync(transport, enforcedPins: null, cancellationToken);
+
+    internal async ValueTask RunAsync(
+        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transport);
+        if (BypassTlsPins is not null && !ReferenceEquals(BypassTlsPins, enforcedPins))
+        {
+            throw new NotSupportedException("The selected FDO 1.1 bypass requires TLS certificate pin validation.");
+        }
+
         lock (_sync)
         {
             if (_started)

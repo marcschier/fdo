@@ -118,10 +118,11 @@ public static class FdoHttp
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(device);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins);
         IFdoDeviceTransport transport = CreateSession(client, baseAddress,
             FdoProtocolKind.TransferOwnership2, ushort.MaxValue, FdoProtocolVersion.V11).CreateDeviceTransport();
-        await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+        await device.RunAsync(transport, pins, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs certificate-backed FDO 1.1 TO2 replacement over HTTP or HTTPS.</summary>
@@ -142,10 +143,11 @@ public static class FdoHttp
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(device);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins);
         IFdoDeviceTransport transport = CreateSession(client, baseAddress,
             FdoProtocolKind.TransferOwnership2, ushort.MaxValue, FdoProtocolVersion.V11).CreateDeviceTransport();
-        await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+        await device.RunAsync(transport, pins, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs one paired Owner TO0 registration.</summary>
@@ -493,11 +495,18 @@ public static class FdoHttp
         }
     }
 
-    private static FdoHttpClient CreateClient(Uri baseAddress, FdoHttpPrivateTrust? privateTrust)
+    private static FdoHttpClient CreateClient(
+        Uri baseAddress, FdoHttpPrivateTrust? privateTrust, Fdo11RendezvousTlsPins? pins = null)
     {
         ArgumentNullException.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
-        return FdoHttpClient.CreatePaired(privateTrust);
+        if (pins is not null && (!baseAddress.IsAbsoluteUri || baseAddress.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("FDO 1.1 bypass certificate pins require an absolute HTTPS endpoint.",
+                nameof(baseAddress));
+        }
+
+        return FdoHttpClient.CreatePaired(privateTrust, pins);
     }
 
     private static void RequireHttpsForPrivateTrust(Uri baseAddress, FdoHttpPrivateTrust? privateTrust)

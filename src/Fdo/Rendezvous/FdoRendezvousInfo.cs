@@ -200,7 +200,11 @@ public static class FdoRendezvousInfo
     /// <exception cref="ArgumentException">The selected directive does not authorize Device bypass.</exception>
     /// <exception cref="CborContentException">The directive is malformed or has conflicting addresses.</exception>
     /// <exception cref="NotSupportedException">The directive contains unsupported settings.</exception>
-    public static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(ReadOnlyMemory<byte> encoded, int directiveIndex)
+    public static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(ReadOnlyMemory<byte> encoded, int directiveIndex) =>
+        ReadFdo11BypassDirective(encoded, directiveIndex, allowPins: false, out _);
+
+    internal static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(
+        ReadOnlyMemory<byte> encoded, int directiveIndex, bool allowPins, out Fdo11RendezvousTlsPins? pins)
     {
         var cbor = new FdoCborCodec();
         var reader = new CborReader(cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
@@ -219,6 +223,9 @@ public static class FdoRendezvousInfo
         var seen = new HashSet<byte>();
         bool bypass = false;
         bool direct = false;
+        ReadOnlyMemory<byte> protocol = default;
+        FdoHashValue? leafPin = null;
+        FdoHashValue? authorityPin = null;
         Fdo11ExternalRendezvous? external = null;
         for (int i = 0; i < count; i++)
         {
@@ -234,7 +241,7 @@ public static class FdoRendezvousInfo
                     "An Owner-only directive cannot authorize Device bypass.", nameof(directiveIndex));
             }
 
-            if (variable is 6 or 7)
+            if (!allowPins && variable is (6 or 7))
             {
                 throw new NotSupportedException("The selected bypass directive requires TLS certificate hashes.");
             }
@@ -260,6 +267,15 @@ public static class FdoRendezvousInfo
                     _ = ReadDnsName(new CborReader(value, CborConformanceMode.Strict));
                     direct = true;
                     break;
+                case 6:
+                    leafPin = ReadCertificatePin(value);
+                    break;
+                case 7:
+                    authorityPin = ReadCertificatePin(value);
+                    break;
+                case 12:
+                    protocol = value;
+                    break;
                 case 15:
                     external = ReadExternalDirective(value);
                     break;
@@ -275,6 +291,18 @@ public static class FdoRendezvousInfo
         if (direct == (external is not null))
         {
             throw new CborContentException("A bypass directive must specify either a direct address or a mechanism.");
+        }
+
+        pins = null;
+        if (leafPin is not null || authorityPin is not null)
+        {
+            if (!protocol.IsEmpty && ReadUnsigned(new CborReader(protocol, CborConformanceMode.Strict))
+                is not (0 or 2 or 4))
+            {
+                throw new CborContentException("A Device certificate hash requires a TLS bypass route.");
+            }
+
+            pins = new Fdo11RendezvousTlsPins(leafPin, authorityPin);
         }
 
         return external;

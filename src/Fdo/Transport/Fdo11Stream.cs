@@ -3,7 +3,9 @@
 using System;
 using System.Formats.Cbor;
 using System.IO;
+using System.Net.Security;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Enrollment;
@@ -123,7 +125,9 @@ public static class Fdo11Stream
     {
         ArgumentNullException.ThrowIfNull(device);
         RequireConnection(stream, Version);
-        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        RequireBypassPins(stream, pins);
+        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken);
     }
 
     /// <summary>Runs the Device side of TO2 credential replacement.</summary>
@@ -135,7 +139,9 @@ public static class Fdo11Stream
     {
         ArgumentNullException.ThrowIfNull(device);
         RequireConnection(stream, Version);
-        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        RequireBypassPins(stream, pins);
+        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken);
     }
 
     /// <summary>Serves the Owner side of TO2 credential reuse and disposes its role session.</summary>
@@ -234,6 +240,25 @@ public static class Fdo11Stream
 
         return new FdoTransportException(FdoTransportFailure.PeerError,
             "The peer ended the FDO 1.1 stream exchange with an Error.");
+    }
+
+    private static void RequireBypassPins(Stream stream, Fdo11RendezvousTlsPins? pins)
+    {
+        if (pins is null)
+        {
+            return;
+        }
+
+        if (pins.RequiresPeerAuthority)
+        {
+            throw new NotSupportedException("An FDO 1.1 authority pin requires peer-chain evidence from the host.");
+        }
+
+        if (stream is not SslStream { IsAuthenticated: true, IsEncrypted: true, IsServer: false } tls ||
+            tls.RemoteCertificate is not { } leaf || !pins.MatchesServerLeaf(leaf.GetRawCertData()))
+        {
+            throw new CryptographicException("The TLS stream does not satisfy the FDO 1.1 bypass certificate pin.");
+        }
     }
 
     private static void RequireConnection(Stream stream, ushort version)

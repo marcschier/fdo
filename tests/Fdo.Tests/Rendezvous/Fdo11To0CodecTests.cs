@@ -38,6 +38,167 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    public async Task PinnedBypassRejectsPlainHttpAndUnvalidatedDeviceTransport()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using var listener = new LoopbackHttpServer();
+        FdoHashValue pin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.DeviceCertificate.RawData);
+        Fdo11DeviceReuseSession device = CreatePinnedBypass(keys, pin).CreateDevice();
+        int sends = 0;
+        var unvalidated = new ReuseTransport((_, _, _, _) =>
+        {
+            sends++;
+            throw new InvalidOperationException("The transport should not be used.");
+        }, false);
+
+        bool rejectedHttp = false;
+        try
+        {
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, listener.Address);
+        }
+        catch (ArgumentException)
+        {
+            rejectedHttp = true;
+        }
+
+        bool rejectedCustom = false;
+        try
+        {
+            await device.RunAsync(unvalidated);
+        }
+        catch (NotSupportedException)
+        {
+            rejectedCustom = true;
+        }
+
+        await Assert.That(rejectedHttp && rejectedCustom).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+        await Assert.That(sends).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PinnedBypassChecksTheLeafOfTheAuthenticatedOwnerConnection(bool useHttp)
+    {
+        if (!OperatingSystem.IsLinux() || !FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using var tls = new StreamTlsFixture();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        FdoHashValue wrong = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.RootCertificate.RawData);
+        Fdo11DeviceReuseSession rejected = CreatePinnedBypass(keys, wrong).CreateDevice();
+        FdoHashValue leaf = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.ServerCertificate.RawData);
+        var fixture = CreatePinnedBypass(keys, leaf);
+        Fdo11DeviceReuseSession device = fixture.CreateDevice();
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
+            fixture.Voucher, keys.Voucher.Manufacturer, fixture.Header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, 0);
+
+        if (useHttp)
+        {
+            using var listener = new LoopbackHttpServer();
+            Uri address = new UriBuilder(listener.Address) { Scheme = "https" }.Uri;
+            var trust = new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
+            await CheckHttpsRejectedAsync(rejected, trust);
+            await CheckHttpsRejectedAsync(fixture.CreateDevice(), null);
+
+            using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+            Task<IReadOnlyList<RecordedRequest>> serving =
+                listener.ServeSessionAsync(binding, timeout.Token, serverCertificate: tls.ServerCertificate);
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, address, trust, timeout.Token);
+            await serving;
+            await Assert.That(binding.IsComplete).IsTrue();
+
+            async Task CheckHttpsRejectedAsync(Fdo11DeviceReuseSession session, FdoHttpPrivateTrust? privateTrust)
+            {
+                Task<bool> received = listener.AcceptTlsOnceAsync(tls.ServerCertificate, timeout.Token);
+                bool refused = false;
+                try
+                {
+                    await FdoHttp.RunFdo11DeviceReuseAsync(session, address, privateTrust, timeout.Token);
+                }
+                catch (FdoTransportException exception) when (exception.Failure == FdoTransportFailure.Network)
+                {
+                    refused = true;
+                }
+
+                await Assert.That(refused).IsTrue();
+                await Assert.That(await received).IsFalse();
+            }
+        }
+        else
+        {
+            int firstByte = -1;
+            bool refused = await RunConnectionAsync(tls,
+                async (stream, token) =>
+                {
+                    firstByte = await stream.ReadAsync(new byte[1], token);
+                },
+                async (stream, token) =>
+                {
+                    try
+                    {
+                        await Fdo11Stream.RunDeviceReuseAsync(rejected, stream, token);
+                        return false;
+                    }
+                    catch (CryptographicException)
+                    {
+                        return true;
+                    }
+                }, timeout.Token);
+            await Assert.That(refused).IsTrue();
+            await Assert.That(firstByte).IsEqualTo(0);
+
+            await RunConnectionAsync(tls,
+                (stream, token) => Fdo11Stream.ServeOwnerReuseAsync(owner, stream, token),
+                async (stream, token) =>
+                {
+                    await Fdo11Stream.RunDeviceReuseAsync(device, stream, token);
+                    return device.Done2Authenticated;
+                }, timeout.Token);
+        }
+
+        await Assert.That(device.Done2Authenticated).IsTrue();
+    }
+
+    private static (Func<Fdo11DeviceReuseSession> CreateDevice, ReadOnlyMemory<byte> Voucher, Fdo11VoucherHeader Header)
+        CreatePinnedBypass(AuthenticationFixture keys, FdoHashValue pin)
+    {
+        var secret = new FixtureHmac();
+        FdoRendezvousInfoTests.Instruction[] directive =
+        [
+            new(14, [0xF6]),
+            new(2, Convert.FromHexString("447F000001")),
+            new(6, pin.Encode().ToArray()),
+        ];
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "pinned-bypass", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            FdoRendezvousInfoTests.Info(directive));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
+        ReadOnlyMemory<byte> voucher = Fdo11VoucherCodec.EncodeNew(header.EncodedTag, hmac,
+            proposal.EncodedDeviceCertificateChain);
+        var credential = new FdoDeviceInitializeCredential(
+            Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
+            FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
+        return (CreateDevice, voucher, header);
+
+        Fdo11DeviceReuseSession CreateDevice() =>
+            Fdo11DeviceReuseSession.CreateWithRendezvousBypass(credential, 0, keys.DeviceSigningKey, metadata);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective(bool zeroEntries)

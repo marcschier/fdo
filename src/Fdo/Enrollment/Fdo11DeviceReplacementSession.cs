@@ -98,6 +98,8 @@ public sealed class Fdo11DeviceReplacementSession
     /// <summary>Whether the matching protected Done2 was authenticated.</summary>
     public bool Done2Authenticated => _session.Done2Authenticated;
 
+    internal Fdo11RendezvousTlsPins? BypassTlsPins => _session.BypassTlsPins;
+
     /// <inheritdoc cref="Fdo11DeviceReuseSession.AdvertiseServiceInfoMetadata"/>
     public void AdvertiseServiceInfoMetadata(string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields) =>
         _session.AdvertiseServiceInfoMetadata(moduleName, fields);
@@ -129,4 +131,8 @@ public sealed class Fdo11DeviceReplacementSession
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     public ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default) =>
         _session.RunAsync(transport, cancellationToken);
+
+    internal ValueTask RunAsync(
+        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken) =>
+        _session.RunAsync(transport, enforcedPins, cancellationToken);
 }

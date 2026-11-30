@@ -115,7 +115,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             : Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
         if (bypassDirectiveIndex is int index)
         {
-            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(_voucher.Header.RendezvousInfo, index);
+            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(
+                _voucher.Header.RendezvousInfo, index, allowPins: true, out _);
         }
 
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
