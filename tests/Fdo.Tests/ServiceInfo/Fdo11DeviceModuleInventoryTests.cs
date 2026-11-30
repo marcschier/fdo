@@ -40,7 +40,8 @@ public sealed class Fdo11DeviceModuleInventoryTests
         var metadata = new FdoDeviceMetadata("Linux", "arm64", "1", "test", ":", "arm64")
         {
             SerialNumber = binary ? null : "SN1",
-            BinarySerialNumber = binary ? new ReadOnlyMemory<byte>(new byte[] { 0x00, 0xFF }) : null,
+            BinarySerialNumber = binary
+                ? new ReadOnlyMemory<byte>(new byte[] { 0x00, 0xFF }) : (ReadOnlyMemory<byte>?)null,
             PathSeparator = "/",
             Newline = "\r\n",
             TemporaryDirectory = "/tmp/",
