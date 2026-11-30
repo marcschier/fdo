@@ -67,11 +67,11 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         }
 
         _cbor = new FdoCborCodec(maxEncodedBytes, maxDepth, maxItems);
-        _keys = new FdoPublicKeyCodec(maxEncodedBytes, maxDepth, maxItems);
+        _version = version ?? FdoProtocolVersion.V20;
+        _keys = new FdoPublicKeyCodec(maxEncodedBytes, maxDepth, maxItems, _version == FdoProtocolVersion.V11);
         _signatures = new FdoCoseSign1Codec(maxEncodedBytes, maxDepth, maxItems);
         _certificateChains = new FdoCertificateChainHash(maxEncodedBytes, maxItems);
         _entryCount = entryCount;
-        _version = version ?? FdoProtocolVersion.V20;
         if (_version == FdoProtocolVersion.V11)
         {
             Fdo11VoucherHeader parsed = Fdo11VoucherHeader.Decode(encodedHeaderTag, _cbor);

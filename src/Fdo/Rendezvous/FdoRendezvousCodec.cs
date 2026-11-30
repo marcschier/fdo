@@ -175,11 +175,13 @@ internal sealed class FdoRendezvousCodec
         FdoOwnershipVoucherChainVerifier.CheckedOwnerVoucher checkedVoucher = initialFdo11Owner
             ? verifier.CompleteInitialFdo11OwnerChecks(voucher.CertificateChain)
             : verifier.CompleteRendezvousChecks(voucher.CertificateChain).Voucher;
-        using FdoPublicKeyCodec.DecodedKey owner = _keys.Decode(checkedVoucher.OwnerKey);
+        FdoPublicKeyCodec ownerKeys = version == FdoProtocolVersion.V11
+            ? new FdoPublicKeyCodec(allowFdo11CoseKey: true) : _keys;
+        using FdoPublicKeyCodec.DecodedKey owner = ownerKeys.Decode(checkedVoucher.OwnerKey);
         if (expectedOwner is not null)
         {
             using FdoPublicKeyCodec.DecodedKey supplied =
-                _keys.Decode(_keys.EncodeOwnerKey(expectedOwner, owner.KeyType));
+                ownerKeys.Decode(ownerKeys.EncodeOwnerKey(expectedOwner, owner.KeyType));
             if (!owner.HasSamePublicKey(supplied))
             {
                 throw new CryptographicException("The signing key does not match the voucher's final Owner key.");

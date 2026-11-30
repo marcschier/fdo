@@ -32,7 +32,7 @@ internal sealed record FdoOwnerDeviceTrustEvidence(
 [UnsupportedOSPlatform("browser")]
 internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
 {
-    private readonly FdoPublicKeyCodec _keys = new();
+    private readonly FdoPublicKeyCodec _keys;
     private readonly ReadOnlyMemory<byte> _manufacturerKey;
     private readonly byte[] _trustAnchor;
     private readonly X509RevocationMode _revocationMode;
@@ -40,13 +40,15 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
     public FdoPinnedDeviceTrustPolicy(
         ReadOnlyMemory<byte> manufacturerKey,
         ReadOnlyMemory<byte> trustAnchor,
-        X509RevocationMode revocationMode)
+        X509RevocationMode revocationMode,
+        bool allowFdo11CoseKey = false)
     {
         if (revocationMode is not (X509RevocationMode.NoCheck or X509RevocationMode.Offline or X509RevocationMode.Online))
         {
             throw new ArgumentOutOfRangeException(nameof(revocationMode));
         }
 
+        _keys = new FdoPublicKeyCodec(allowFdo11CoseKey);
         using FdoPublicKeyCodec.DecodedKey decoded = _keys.Decode(manufacturerKey);
         using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(trustAnchor);
         _manufacturerKey = decoded.Encoded.ToArray();

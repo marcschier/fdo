@@ -119,7 +119,7 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         redirect?.RequireGuid(credential.DeviceGuid.Span);
-        var keys = new FdoPublicKeyCodec();
+        var keys = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
         using FdoPublicKeyCodec.DecodedKey key = keys.Decode(keys.Encode(attestationKey));
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(credential.EncodedVoucherHeaderTag, new FdoCborCodec());
         if (bypassDirectiveIndex is int index)
@@ -466,7 +466,7 @@ public sealed class Fdo11DeviceReuseSession
         Fdo11VoucherHeader header = Fdo11VoucherHeader.CreateReplacement(previous, setup);
         FdoDeviceHmacAlgorithm algorithm = FdoInitializationFields.SelectHmac(
             FdoInitializationFields.GetKeyType(_attestationKey),
-            FdoInitializationFields.GetKeyType(setup.Owner2Key));
+            FdoInitializationFields.GetKeyType(setup.Owner2Key, Version));
         FdoHashValue ownerHash = FdoHashValue.ComputeDigest(
             FdoInitializationFields.DigestAlgorithm(algorithm), setup.Owner2Key.Span);
         var proposal = new FdoDeviceReplacementProposal(

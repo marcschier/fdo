@@ -94,6 +94,15 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
             new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates), FdoProtocolVersion.V11);
 
+    /// <summary>Extends an FDO 1.1 voucher to an approved ECDSA key encoded as a COSE EC2 key.</summary>
+    /// <param name="encodedVoucher">The retained version-101 voucher.</param>
+    /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerPublicKey">The approved public key of the next Owner.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11WithCoseKey(
+        ReadOnlyMemory<byte> encodedVoucher, ECDsa currentOwnerSigningKey, ECDsa approvedNewOwnerPublicKey) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
+            new FdoPublicKeyCodec().EncodeFdo11CoseKey(approvedNewOwnerPublicKey), FdoProtocolVersion.V11);
+
     /// <summary>Restores the first signed voucher prefix for an Owner to whom the Device was returned.</summary>
     /// <remarks>
     /// The host must authorize the exact return, verify that the Device still uses this voucher credential,
@@ -127,7 +136,8 @@ public static class FdoOwnershipVoucherTransfer
                 "The returned voucher does not match the expected Device and manufacturer.");
         }
 
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(approvedOwnerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(approvedOwnerKey);
         using var verifier = new FdoOwnershipVoucherChainVerifier(
             header.EncodedTag, voucher.EncodedHeaderHmac, voucher.Entries.Count, version: FdoProtocolVersion.V11);
         verifier.CheckDeviceCertificateChain(voucher.EncodedCertificateChain);
@@ -256,7 +266,7 @@ public static class FdoOwnershipVoucherTransfer
             FdoHashAlgorithm.HmacSha384 => FdoHashAlgorithm.Sha384,
             _ => throw new CborContentException("An Ownership Voucher header requires an HMAC."),
         };
-        var keys = new FdoPublicKeyCodec();
+        var keys = new FdoPublicKeyCodec(allowFdo11CoseKey: expectedVersion == FdoProtocolVersion.V11);
         using FdoPublicKeyCodec.DecodedKey originalOwner = keys.Decode(manufacturerKey);
         using FdoPublicKeyCodec.DecodedKey signingKey =
             keys.Decode(keys.EncodeOwnerKey(currentOwnerSigningKey, originalOwner.KeyType));

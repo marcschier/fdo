@@ -18,7 +18,7 @@ namespace Fdo.Serialization;
 internal static class Fdo11To2OwnerProofCodec
 {
     private static readonly FdoCborCodec Cbor = new();
-    private static readonly FdoPublicKeyCodec Keys = new();
+    private static readonly FdoPublicKeyCodec Keys = new(allowFdo11CoseKey: true);
     private static readonly FdoCoseSignature Signatures = new();
 
     /// <summary>Signs a 1.1 proof with the final voucher Owner key and the exact received HelloDevice body.</summary>

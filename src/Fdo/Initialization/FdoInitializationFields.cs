@@ -19,6 +19,7 @@ internal static class FdoInitializationFields
     private const int P384KeyType = 11;
     private static readonly FdoCborCodec Cbor = new();
     private static readonly FdoPublicKeyCodec Keys = new();
+    private static readonly FdoPublicKeyCodec Fdo11Keys = new(allowFdo11CoseKey: true);
 
     public static void RequireFdo20(ReadOnlyMemory<byte> flags)
     {
@@ -46,9 +47,9 @@ internal static class FdoInitializationFields
         return decoded.KeyType;
     }
 
-    public static int GetKeyType(ReadOnlyMemory<byte> encodedKey)
+    public static int GetKeyType(ReadOnlyMemory<byte> encodedKey, ushort protocolVersion = 200)
     {
-        using FdoPublicKeyCodec.DecodedKey decoded = Keys.Decode(encodedKey);
+        using FdoPublicKeyCodec.DecodedKey decoded = (protocolVersion == 101 ? Fdo11Keys : Keys).Decode(encodedKey);
         return decoded.KeyType;
     }
 
@@ -137,7 +138,7 @@ internal static class FdoInitializationFields
             : CreateLocalRendezvous();
         ReadOnlyMemory<byte> chain = new FdoX5ChainCodec().Encode(deviceCertificates);
         int deviceKeyType = GetDeviceKeyType(chain);
-        int manufacturerKeyType = GetKeyType(encodedKey);
+        int manufacturerKeyType = GetKeyType(encodedKey, protocolVersion);
         FdoDeviceHmacAlgorithm hmac = SelectHmac(deviceKeyType, manufacturerKeyType);
         FdoHashValue chainHash = new FdoCertificateChainHash().Compute(DigestAlgorithm(hmac), chain);
 

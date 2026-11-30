@@ -98,7 +98,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
         _trustPolicy = new FdoPinnedDeviceTrustPolicy(
             options.TrustedManufacturerKey.ToArray(),
-            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode);
+            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode, allowFdo11CoseKey: WireVersion == 101);
         _store = options.RegistrationStore;
         _atomicStore = options.AtomicRegistrationStore;
         if (options.AllowMultipleDelegatedRedirects && _atomicStore is null)
@@ -448,7 +448,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
             return RejectFdo11(previous, FdoErrorCodes.InvalidOwnershipVoucher);
         }
 
-        using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec().Decode(voucher.OwnerKey);
+        using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(voucher.OwnerKey);
         ReadOnlyMemory<byte> payload;
         try
         {
@@ -815,7 +816,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
         FdoDerEncoding.RequireSigningKeyUsage(leaf);
         if (WireVersion == 101)
         {
-            using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec().Decode(registration.EncodedOwnerKey);
+            using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+                .Decode(registration.EncodedOwnerKey);
             Fdo11To0Codec.VerifyStoredRedirect(registration.SignedRedirect, key);
             RequireBodySize(registration.SignedRedirect);
             return;

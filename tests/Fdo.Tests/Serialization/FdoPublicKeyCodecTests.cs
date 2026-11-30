@@ -14,6 +14,58 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoPublicKeyCodecTests
 {
     [Test]
+    [Arguments(256, "830A03A401022001215820")]
+    [Arguments(384, "830B03A401022002215830")]
+    public async Task Fdo11Ec2RetainsTheWireMapAndTheSamePublicKey(int size, string prefix)
+    {
+        using ECDsa key = ECDsa.Create(size == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
+        var standard = new FdoPublicKeyCodec();
+        var fdo11 = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        ReadOnlyMemory<byte> encoded = fdo11.EncodeFdo11CoseKey(key);
+        using FdoPublicKeyCodec.DecodedKey ec2 = fdo11.Decode(encoded);
+        using FdoPublicKeyCodec.DecodedKey spki = standard.Decode(standard.Encode(key));
+        byte[] expectedPrefix = Convert.FromHexString(prefix);
+
+        await Assert.That(encoded.Span.StartsWith(expectedPrefix)).IsTrue();
+        await Assert.That(encoded.Length).IsEqualTo(expectedPrefix.Length + 3 + (size / 4));
+        await Assert.That(ec2.Encoded.Span.SequenceEqual(encoded.Span)).IsTrue();
+        await Assert.That(ec2.HasSamePublicKey(spki)).IsTrue();
+        await Assert.That(Throws<NotSupportedException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = standard.Decode(encoded);
+        })).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11Ec2RejectsWrongCurveOrCoordinateWidth(bool wrongCurve)
+    {
+        var fdo11 = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteUInt32(10);
+        writer.WriteUInt32(3);
+        writer.WriteStartMap(4);
+        writer.WriteUInt32(1);
+        writer.WriteUInt32(2);
+        writer.WriteInt32(-1);
+        writer.WriteUInt32(wrongCurve ? 2u : 1u);
+        writer.WriteInt32(-2);
+        writer.WriteByteString(new byte[wrongCurve ? 32 : 31]);
+        writer.WriteInt32(-3);
+        writer.WriteByteString(new byte[32]);
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        byte[] encoded = writer.Encode();
+
+        await Assert.That(Throws<CborContentException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = fdo11.Decode(encoded);
+        })).IsTrue();
+    }
+
+    [Test]
     [Arguments(256, 10)]
     [Arguments(384, 11)]
     public async Task EncodesHostPublicKeysAsFdoSubjectPublicKeyInfo(int curveSize, int expectedType)

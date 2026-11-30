@@ -13,13 +13,14 @@ using Fdo.Transport;
 namespace Fdo.Serialization;
 
 /// <summary>
-/// Encodes FDO public keys using SubjectPublicKeyInfo or an ECDSA X5CHAIN.
+/// Encodes FDO public keys using SubjectPublicKeyInfo, an ECDSA X5CHAIN, or FDO 1.1 EC2.
 /// </summary>
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoPublicKeyCodec
 {
     private const int X509Encoding = 1;
     private const int X5ChainEncoding = 2;
+    private const int CoseKeyEncoding = 3;
     internal const int Rsa2048Restricted = 1;
     internal const int RsaPkcs = 5;
     private const int Secp256R1 = 10;
@@ -29,6 +30,7 @@ public sealed class FdoPublicKeyCodec
     private const string P256Oid = "1.2.840.10045.3.1.7";
     private const string P384Oid = "1.3.132.0.34";
     private readonly FdoCborCodec _cbor;
+    private readonly bool _allowFdo11CoseKey;
 
     /// <summary>Creates a codec for the supported EC and RSA key formats.</summary>
     public FdoPublicKeyCodec()
@@ -36,9 +38,15 @@ public sealed class FdoPublicKeyCodec
     {
     }
 
-    internal FdoPublicKeyCodec(int maxEncodedBytes, int maxDepth, int maxItems)
+    internal FdoPublicKeyCodec(bool allowFdo11CoseKey)
+        : this(ushort.MaxValue, 32, ushort.MaxValue, allowFdo11CoseKey)
+    {
+    }
+
+    internal FdoPublicKeyCodec(int maxEncodedBytes, int maxDepth, int maxItems, bool allowFdo11CoseKey = false)
     {
         _cbor = new FdoCborCodec(maxEncodedBytes, maxDepth, maxItems);
+        _allowFdo11CoseKey = allowFdo11CoseKey;
     }
 
     /// <summary>
@@ -71,6 +79,13 @@ public sealed class FdoPublicKeyCodec
             throw new NotSupportedException("The FDO public key type is not supported.");
         }
         ulong encoding = ReadUnsigned(reader);
+        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding && keyType is (Secp256R1 or Secp384R1))
+        {
+            ReadOnlyMemory<byte> body = reader.ReadEncodedValue();
+            reader.ReadEndArray();
+            return DecodeFdo11CoseKey((int)keyType, copy, body);
+        }
+
         ReadOnlyMemory<byte> subjectPublicKeyInfo;
         if (encoding == X509Encoding)
         {
@@ -149,6 +164,98 @@ public sealed class FdoPublicKeyCodec
     {
         ArgumentNullException.ThrowIfNull(key);
         return EncodeKey(GetEcKeyType(key), key.ExportSubjectPublicKeyInfo());
+    }
+
+    /// <summary>Encodes a P-256 or P-384 public key as an FDO 1.1 COSE EC2 key with both coordinates.</summary>
+    /// <param name="key">The independently configured ECDSA key.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11CoseKey(ECDsa key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        int keyType = GetEcKeyType(key);
+        ECPoint point = key.ExportParameters(false).Q;
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteInt32(keyType);
+        writer.WriteInt32(CoseKeyEncoding);
+        writer.WriteStartMap(4);
+        writer.WriteInt32(1);
+        writer.WriteInt32(2);
+        writer.WriteInt32(-1);
+        writer.WriteInt32(keyType == Secp256R1 ? 1 : 2);
+        writer.WriteInt32(-2);
+        writer.WriteByteString(point.X ?? throw new CryptographicException("The EC public key has no X coordinate."));
+        writer.WriteInt32(-3);
+        writer.WriteByteString(point.Y ?? throw new CryptographicException("The EC public key has no Y coordinate."));
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    private static DecodedKey DecodeFdo11CoseKey(int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> body)
+    {
+        bool p256 = keyType == Secp256R1;
+        FdoCoseSignatureAlgorithm algorithm = p256 ? FdoCoseSignatureAlgorithm.ES256 : FdoCoseSignatureAlgorithm.ES384;
+        var reader = new CborReader(body, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.StartMap || reader.ReadStartMap() is not (4 or 5) ||
+            !ReadCoseInteger(reader, 1) || !ReadCoseInteger(reader, 2))
+        {
+            throw new CborContentException("An FDO COSE public key must use the supported EC2 field set.");
+        }
+
+        if (reader.PeekState() == CborReaderState.UnsignedInteger &&
+            (!ReadCoseInteger(reader, 3) || !ReadCoseInteger(reader, (int)algorithm)))
+        {
+            throw new CborContentException("The COSE key algorithm must match the FDO key type.");
+        }
+
+        if (!ReadCoseInteger(reader, -1) || !ReadCoseInteger(reader, p256 ? 1 : 2) ||
+            !ReadCoseInteger(reader, -2))
+        {
+            throw new CborContentException("The COSE key curve must match the FDO key type.");
+        }
+
+        int size = p256 ? 32 : 48;
+        byte[] x = ReadCoordinate(reader, size);
+        if (!ReadCoseInteger(reader, -3))
+        {
+            throw new CborContentException("The COSE key must contain the Y coordinate.");
+        }
+
+        byte[] y = ReadCoordinate(reader, size);
+        if (reader.PeekState() != CborReaderState.EndMap)
+        {
+            throw new CborContentException("The COSE public key contains extra fields.");
+        }
+
+        reader.ReadEndMap();
+        ECDsa key = ECDsa.Create(new ECParameters
+        {
+            Curve = p256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
+            Q = new ECPoint { X = x, Y = y },
+        });
+        return new DecodedKey(keyType, algorithm, encoded, key);
+    }
+
+    private static bool ReadCoseInteger(CborReader reader, int value) =>
+        value >= 0
+            ? reader.PeekState() == CborReaderState.UnsignedInteger && reader.ReadUInt64() == (ulong)value
+            : reader.PeekState() == CborReaderState.NegativeInteger &&
+                reader.ReadCborNegativeIntegerRepresentation() == (ulong)(-1 - value);
+
+    private static byte[] ReadCoordinate(CborReader reader, int size)
+    {
+        if (reader.PeekState() != CborReaderState.ByteString)
+        {
+            throw new CborContentException("The COSE EC2 coordinate must be a fixed-width byte string.");
+        }
+
+        ReadOnlyMemory<byte> coordinate = reader.ReadDefiniteLengthByteString();
+        if (coordinate.Length != size)
+        {
+            throw new CborContentException("The COSE EC2 coordinate has the wrong width for the selected curve.");
+        }
+
+        return coordinate.ToArray();
     }
 
     /// <summary>Encodes a leaf-first DER certificate chain as an ECDSA FDO PublicKey.</summary>

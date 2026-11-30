@@ -120,13 +120,14 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
-            trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode);
+            trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode, allowFdo11CoseKey: true);
         var fields = new FdoRendezvousCodec.Voucher(_voucher.Header.EncodedTag, _voucher.EncodedHeaderHmac,
             _voucher.EncodedCertificateChain, _voucher.Entries);
         FdoRendezvousCodec.CheckedVoucher checkedVoucher = new FdoRendezvousCodec().CheckVoucher(
             fields, trustPolicy, signingKey, FdoProtocolVersion.V11, initialFdo11Owner: initialOwner);
         _digestAlgorithm = checkedVoucher.HashAlgorithm;
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(checkedVoucher.OwnerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(checkedVoucher.OwnerKey);
         _ownerKeyType = owner.KeyType;
         _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(owner.Algorithm);
         var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
@@ -494,7 +495,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         {
             FdoHashAlgorithm expected = FdoInitializationFields.HmacAlgorithm(FdoInitializationFields.SelectHmac(
                 FdoInitializationFields.GetKeyType(_deviceKey),
-                FdoInitializationFields.GetKeyType(header.ManufacturerKey)));
+                FdoInitializationFields.GetKeyType(header.ManufacturerKey, Version)));
             if (hmac?.Algorithm != expected)
             {
                 throw new CborContentException("Device Ready does not contain the expected replacement HMAC.");

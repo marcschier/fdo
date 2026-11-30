@@ -74,7 +74,8 @@ public static class Fdo11ReplacementRecovery
 
         FdoInitializationFields.ValidateHmacSecretHandle(activeSecret, algorithm);
         Fdo11VoucherCodec.VerifyCertificateChainHash(voucher);
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(header.ManufacturerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(header.ManufacturerKey);
         ReadOnlyMemory<byte> actualHmac = await activeSecret.ComputeAsync(header.Contents, cancellationToken)
             .ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();

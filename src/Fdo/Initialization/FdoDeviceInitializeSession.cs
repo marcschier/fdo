@@ -359,7 +359,7 @@ public sealed class FdoDeviceInitializeSession
         try
         {
             header = ReadHeader(RequireResponse(response, previous));
-            int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
+            int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey, WireVersion);
             expected = FdoInitializationFields.SelectHmac(_deviceKeyType, manufacturerKeyType);
             if (algorithm != expected)
             {

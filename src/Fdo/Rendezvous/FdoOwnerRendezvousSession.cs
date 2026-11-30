@@ -126,7 +126,7 @@ public sealed class FdoOwnerRendezvousSession
 
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
             options.TrustedManufacturerKey.ToArray(),
-            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode);
+            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode, allowFdo11CoseKey: WireVersion == 101);
         if ((options.DelegateCertificates is null) != (options.DelegateTimeProvider is null) ||
             (options.DelegateCertificates is null && options.DelegateOfflineRevocation is not null))
         {
@@ -306,7 +306,8 @@ public sealed class FdoOwnerRendezvousSession
         }
         ReadOnlyMemory<byte> data = Fdo11To0Codec.EncodeOwnerSignData(
             _voucher, _waitSeconds, nonce.Span, byte.MaxValue);
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(_checkedVoucher.OwnerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(_checkedVoucher.OwnerKey);
         ReadOnlyMemory<byte> redirect = Fdo11To0Codec.SignRedirect(
             Fdo11To0Codec.EncodeAddresses(_address, _additionalAddresses ?? []),
             data, _signingKey, owner.Algorithm, _checkedVoucher.HashAlgorithm);

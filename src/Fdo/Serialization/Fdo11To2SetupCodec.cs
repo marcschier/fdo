@@ -14,7 +14,7 @@ namespace Fdo.Serialization;
 internal static class Fdo11To2SetupCodec
 {
     private static readonly FdoCborCodec Cbor = new();
-    private static readonly FdoPublicKeyCodec Keys = new();
+    private static readonly FdoPublicKeyCodec Keys = new(allowFdo11CoseKey: true);
     private static readonly FdoCoseSign1Codec Signatures = new();
 
     public static ReadOnlyMemory<byte> Sign(
