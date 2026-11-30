@@ -299,8 +299,10 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         exception is CborContentException or CryptographicException or NotSupportedException;
 
     private static ReadOnlyMemory<byte> EncodeError(FdoTo2MessageType previous, Exception exception) =>
-        new FdoErrorMessageCodec().Encode(
-            FdoErrorCodes.Classify(exception), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        EncodeError(previous, FdoErrorCodes.Classify(exception));
+
+    private static ReadOnlyMemory<byte> EncodeError(FdoTo2MessageType previous, ushort code) =>
+        new FdoErrorMessageCodec().Encode(code, (byte)previous, FdoErrorCodes.NewCorrelationId());
 
     private FdoOwnerResponse AcceptDeviceError(ReadOnlyMemory<byte> body)
     {
@@ -332,6 +334,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoOwnerResponse ProcessHello(ReadOnlyMemory<byte> body)
     {
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
+        if (!CryptographicOperations.FixedTimeEquals(hello.DeviceGuid.Span, _voucher.Header.DeviceGuid.Span))
+        {
+            return Respond(FdoTo2MessageType.Error,
+                EncodeError(FdoTo2MessageType.HelloDevice11, FdoErrorCodes.ResourceNotFound));
+        }
+
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0
             ? _transportSendLimit : Math.Min(hello.MaxDeviceMessageSize, _transportSendLimit);
         bool dh = FdoKeyExchangeSuites.IsDh(hello.KeyExchangeSuite);

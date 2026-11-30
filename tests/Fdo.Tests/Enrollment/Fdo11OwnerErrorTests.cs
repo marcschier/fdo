@@ -22,6 +22,36 @@ namespace Fdo.Tests.Enrollment;
 public sealed class Fdo11OwnerErrorTests
 {
     [Test]
+    public async Task InitialHelloForAnUnknownDeviceReturnsResourceNotFound()
+    {
+        using var keys = new AuthenticationFixture();
+        using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid);
+        byte[] unknown = guid.ToArray();
+        unknown[0] ^= 1;
+        ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
+            ushort.MaxValue, unknown, RandomNumberGenerator.GetBytes(16), FdoKeyExchangeSuite.Ecdh256,
+            (int)FdoCoseAeadAlgorithm.A128Gcm, new Fdo11SignatureInfo((int)FdoCoseSignatureAlgorithm.ES256, default)));
+
+        FdoOwnerResponse response = owner.Process(101, FdoTo2MessageType.HelloDevice11, hello);
+
+        await Assert.That(response.MessageType).IsEqualTo(FdoTo2MessageType.Error);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(response.EncodedBody);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)6);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.HelloDevice11);
+        bool closed = false;
+        try
+        {
+            _ = owner.Process(101, FdoTo2MessageType.HelloDevice11, hello);
+        }
+        catch (InvalidOperationException)
+        {
+            closed = true;
+        }
+
+        await Assert.That(closed).IsTrue();
+    }
+
+    [Test]
     public async Task InitialHelloRejectionSendsAnErrorWithoutAllocatingAToken()
     {
         using var keys = new AuthenticationFixture();
