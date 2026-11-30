@@ -109,6 +109,18 @@ SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result
 must fit the 65,535-byte and 255-entry limits.
 
+For an authorized FDO 1.1 return, the current Owner can sign an extension
+back to an earlier Owner. `RestoreFdo11ReturnedVoucher` verifies the whole
+returned chain against the known Device GUID and manufacturer key before
+restoring the first prefix for the receiving key. A return to the
+manufacturer can restore the zero-entry voucher. Before using the result,
+the host must verify that the Device still has the matching credential and
+reconcile earlier registrations and transfers. This does not reset
+hardware, erase credentials, or change the Device's onboarding state.
+If the Device instead needs a factory reset, perform the device-specific
+reset under host authorization and use a fresh manufacturing run and
+voucher. Do not reuse the previous GUID or HMAC secret.
+
 ## Paired Owner registration and Device discovery
 
 `FdoOwnerRendezvousSession.RunAsync` registers a voucher and signed TO2 address

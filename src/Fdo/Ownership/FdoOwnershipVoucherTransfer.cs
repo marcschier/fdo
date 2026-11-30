@@ -11,7 +11,7 @@ using Fdo.Transport;
 
 namespace Fdo.Ownership;
 
-/// <summary>Appends a signed transfer to a checked Ownership Voucher.</summary>
+/// <summary>Extends or restores a checked Ownership Voucher.</summary>
 [UnsupportedOSPlatform("browser")]
 public static class FdoOwnershipVoucherTransfer
 {
@@ -93,6 +93,71 @@ public static class FdoOwnershipVoucherTransfer
         IReadOnlyList<ReadOnlyMemory<byte>> approvedNewOwnerCertificates) =>
         ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
             new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates), FdoProtocolVersion.V11);
+
+    /// <summary>Restores the first signed voucher prefix for an Owner to whom the Device was returned.</summary>
+    /// <remarks>
+    /// The host must authorize the exact return, verify that the Device still uses this voucher credential,
+    /// and control the approved Owner key. This method checks the whole return chain and its certificate-chain
+    /// digest, not Device certificate trust or the Device-held HMAC. It does not persist or activate anything.
+    /// A return to the original manufacturer key produces a zero-entry voucher.
+    /// </remarks>
+    /// <param name="encodedReturnedVoucher">The version-101 voucher with the signed transfer back to the Owner.</param>
+    /// <param name="expectedDeviceGuid">The independently known 16-byte Device GUID in wire order.</param>
+    /// <param name="trustedManufacturerKey">The independently trusted, encoded FDO manufacturer key.</param>
+    /// <param name="approvedOwnerKey">The approved recipient's encoded FDO public key.</param>
+    /// <exception cref="ArgumentException">The expected Device GUID is not 16 bytes.</exception>
+    /// <exception cref="CryptographicException">
+    /// The voucher does not match the Device, manufacturer, or previously authorized return recipient.
+    /// </exception>
+    public static FdoTransferredOwnershipVoucher RestoreFdo11ReturnedVoucher(
+        ReadOnlyMemory<byte> encodedReturnedVoucher, ReadOnlyMemory<byte> expectedDeviceGuid,
+        ReadOnlyMemory<byte> trustedManufacturerKey, ReadOnlyMemory<byte> approvedOwnerKey)
+    {
+        if (expectedDeviceGuid.Length != 16)
+        {
+            throw new ArgumentException("The expected Device GUID must contain 16 bytes.", nameof(expectedDeviceGuid));
+        }
+
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(encodedReturnedVoucher, 1, byte.MaxValue);
+        Fdo11VoucherHeader header = voucher.Header;
+        if (!CryptographicOperations.FixedTimeEquals(header.DeviceGuid.Span, expectedDeviceGuid.Span) ||
+            !CryptographicOperations.FixedTimeEquals(header.ManufacturerKey.Span, trustedManufacturerKey.Span))
+        {
+            throw new CryptographicException(
+                "The returned voucher does not match the expected Device and manufacturer.");
+        }
+
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(approvedOwnerKey);
+        using var verifier = new FdoOwnershipVoucherChainVerifier(
+            header.EncodedTag, voucher.EncodedHeaderHmac, voucher.Entries.Count, version: FdoProtocolVersion.V11);
+        verifier.CheckDeviceCertificateChain(voucher.EncodedCertificateChain);
+        int prefixCount = verifier.CurrentOwnerMatches(owner) ? 0 : -1;
+        for (int i = 0; i < voucher.Entries.Count; i++)
+        {
+            verifier.AppendEntry(i, voucher.Entries[i]);
+            if (prefixCount < 0 && verifier.CurrentOwnerMatches(owner))
+            {
+                prefixCount = i + 1;
+            }
+        }
+
+        verifier.CompleteInternalConsistency(owner.Encoded);
+        if (prefixCount < 0 || prefixCount >= voucher.Entries.Count)
+        {
+            throw new CryptographicException("The signed chain did not return to a previous Owner.");
+        }
+
+        var prefix = new ReadOnlyMemory<byte>[prefixCount];
+        for (int i = 0; i < prefix.Length; i++)
+        {
+            prefix[i] = voucher.Entries[i];
+        }
+
+        ReadOnlyMemory<byte> restored = Fdo11VoucherCodec.Encode(
+            header.EncodedTag, FdoHashValue.Decode(voucher.EncodedHeaderHmac), voucher.EncodedCertificateChain, prefix);
+        return new FdoTransferredOwnershipVoucher(
+            restored, header.EncodedTag, voucher.EncodedHeaderHmac, voucher.EncodedCertificateChain, prefix);
+    }
 
     /// <summary>Extends an Ownership Voucher to an approved RSA Owner key.</summary>
     /// <remarks>
@@ -268,7 +333,7 @@ public static class FdoOwnershipVoucherTransfer
     }
 }
 
-/// <summary>An extended Ownership Voucher and the components needed by the paired Owner.</summary>
+/// <summary>An extended or restored Ownership Voucher and the components needed by the paired Owner.</summary>
 public sealed class FdoTransferredOwnershipVoucher
 {
     private readonly byte[] _voucher;

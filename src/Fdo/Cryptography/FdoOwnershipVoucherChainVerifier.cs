@@ -339,6 +339,12 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         return _previousHashAlgorithm;
     }
 
+    internal bool CurrentOwnerMatches(FdoPublicKeyCodec.DecodedKey owner)
+    {
+        ThrowIfClosed();
+        return _currentKey!.HasSamePublicKey(owner);
+    }
+
     /// <summary>
     /// Completes the non-remanufacturing Owner checks and binds the supplied
     /// certificate chain to this header. Manufacturer and Device trust remain
@@ -485,12 +491,12 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
             }
 
             using FdoPublicKeyCodec.DecodedKey owner = _keys.Decode(advertisedOwnerKey);
-            if (!_currentKey!.HasSamePublicKey(owner))
+            if (!CurrentOwnerMatches(owner))
             {
                 throw new CryptographicException("The advertised Owner key does not match the voucher chain.");
             }
 
-            return _currentKey.Encoded;
+            return _currentKey!.Encoded;
         }
         finally
         {

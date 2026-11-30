@@ -53,6 +53,64 @@ public sealed class FdoOwnershipVoucherTransferTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11RestoresTheExactEarlierVoucherOnlyAfterVerifyingASignedReturn(bool toManufacturer)
+    {
+        using var keys = new FdoTo2OwnerDeviceAuthenticatorTests.Fixture();
+        ECDsa manufacturer = keys.Voucher.Manufacturer;
+        using ECDsa priorOwner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ECDsa laterOwner = keys.Voucher.FinalOwner;
+        var request = new CertificateRequest("CN=FDO returned fixture", priorOwner, HashAlgorithmName.SHA256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "returned-device", manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, keys.Voucher.Secret, header.Contents.Span);
+        ReadOnlyMemory<byte> manufactured = Fdo11VoucherCodec.EncodeNew(header.EncodedTag, hmac,
+            proposal.EncodedDeviceCertificateChain);
+        ReadOnlyMemory<byte> earlier = toManufacturer ? manufactured :
+            FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+                manufactured, manufacturer, [certificate.RawData]).EncodedVoucher;
+        ECDsa recipient = toManufacturer ? manufacturer : priorOwner;
+        FdoTransferredOwnershipVoucher outstanding =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(earlier, recipient, laterOwner);
+        FdoTransferredOwnershipVoucher returned = FdoOwnershipVoucherTransfer.ExtendFdo11(
+            outstanding.EncodedVoucher, laterOwner, recipient);
+        var publicKeys = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> recipientKey = publicKeys.Encode(recipient);
+
+        FdoTransferredOwnershipVoucher restored = FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+            returned.EncodedVoucher, header.DeviceGuid, header.ManufacturerKey, recipientKey);
+
+        await Assert.That(restored.EncodedVoucher.Span.SequenceEqual(earlier.Span)).IsTrue();
+        await Assert.That(restored.EncodedVoucherEntries.Count).IsEqualTo(toManufacturer ? 0 : 1);
+        await Assert.That(Throws<CryptographicException>(() =>
+            FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+                outstanding.EncodedVoucher, header.DeviceGuid, header.ManufacturerKey, recipientKey))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+            FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+                outstanding.EncodedVoucher, header.DeviceGuid, header.ManufacturerKey,
+                publicKeys.Encode(laterOwner)))).IsTrue();
+
+        byte[] badReturnSignature = returned.EncodedVoucher.ToArray();
+        badReturnSignature[^1] ^= 1;
+        await Assert.That(Throws<CryptographicException>(() =>
+            FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+                badReturnSignature, header.DeviceGuid, header.ManufacturerKey, recipientKey))).IsTrue();
+        byte[] wrongDevice = header.DeviceGuid.ToArray();
+        wrongDevice[0] ^= 1;
+        await Assert.That(Throws<CryptographicException>(() =>
+            FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+                returned.EncodedVoucher, wrongDevice, header.ManufacturerKey, recipientKey))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+            FdoOwnershipVoucherTransfer.RestoreFdo11ReturnedVoucher(
+                returned.EncodedVoucher, header.DeviceGuid, publicKeys.Encode(laterOwner), recipientKey))).IsTrue();
+    }
+
+    [Test]
     [Arguments(256)]
     [Arguments(384)]
     public async Task ExtendsAZeroEntryVoucherWithoutChangingItsEncodedFields(int curveSize)
