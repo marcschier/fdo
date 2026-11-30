@@ -127,9 +127,9 @@ internal static class Program
                 else if (fdo11Replace)
                 {
                     phase = "TO2";
-                    Fdo11AeadCipherSuite cipher = fdo11ReplaceGcm256
-                        ? Fdo11AeadCipherSuite.A256Gcm
-                        : Fdo11AeadCipherSuite.A128Gcm;
+                    Fdo11CipherSuite cipher = fdo11ReplaceGcm256
+                        ? Fdo11CipherSuite.A256Gcm
+                        : Fdo11CipherSuite.A128Gcm;
                     using var replacementHost = new ReplacementHost();
                     var replacement = new Fdo11DeviceReplacementSession(credential, result, attestationKey,
                         new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost, cipher);

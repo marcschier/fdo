@@ -77,21 +77,26 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(false, true, false, false, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(true, false, false, false, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(false, false, true, false, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(false, true, true, false, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(false, false, false, true, Fdo11AeadCipherSuite.A128Gcm)]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.A256Gcm)]
-    [Arguments(false, false, true, false, Fdo11AeadCipherSuite.A256Gcm)]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm16_128_128)]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm16_128_256)]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm64_128_128)]
-    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm64_128_256)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(false, true, false, false, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(true, false, false, false, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(false, false, true, false, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(false, true, true, false, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(false, false, false, true, Fdo11CipherSuite.A128Gcm)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.A256Gcm)]
+    [Arguments(false, false, true, false, Fdo11CipherSuite.A256Gcm)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCcm16_128_128)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCcm16_128_256)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCcm64_128_128)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCcm64_128_256)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCbc128HmacSha256)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCbc256HmacSha384)]
+    [Arguments(false, true, true, false, Fdo11CipherSuite.AesCbc256HmacSha384)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCtr128HmacSha256)]
+    [Arguments(false, false, false, false, Fdo11CipherSuite.AesCtr256HmacSha384)]
     public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(
         bool replaceChallenge, bool tamperDone2, bool replaceCredential, bool splitInventory,
-        Fdo11AeadCipherSuite cipher)
+        Fdo11CipherSuite cipher)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -192,9 +197,9 @@ public sealed class Fdo11To0CodecTests
     private static async Task CheckProtectedExchangeAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
         FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2, bool replaceCredential,
-        bool splitInventory, Fdo11AeadCipherSuite cipher)
+        bool splitInventory, Fdo11CipherSuite cipher)
     {
-        if (!FdoCoseAead.IsSupported((FdoCoseAeadAlgorithm)cipher))
+        if (!FdoTo2CipherSuites.IsSupported((FdoCoseAeadAlgorithm)cipher))
         {
             return;
         }
@@ -228,6 +233,7 @@ public sealed class Fdo11To0CodecTests
         }
 
         await Assert.That(transport.OfferedCipher).IsEqualTo((int?)cipher);
+        await Assert.That(transport.SetupTag).IsEqualTo(ExpectedSetupTag(cipher));
         await Assert.That(transport.DeviceServiceInfoRequests).IsEqualTo(splitInventory ? 2 : 1);
         await Assert.That(transport.SentDone2).IsTrue();
         await Assert.That(completed).IsEqualTo(!tamperDone2);
@@ -236,7 +242,7 @@ public sealed class Fdo11To0CodecTests
     private static async Task CheckReplacementAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
         FdoDeviceRendezvousResult result, FdoDeviceInitializeCredential credential, bool tamperDone2,
-        Fdo11AeadCipherSuite cipher)
+        Fdo11CipherSuite cipher)
     {
         using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var host = new ReplacementFixture();
@@ -255,6 +261,7 @@ public sealed class Fdo11To0CodecTests
         }
 
         await Assert.That(transport.OfferedCipher).IsEqualTo((int?)cipher);
+        await Assert.That(transport.SetupTag).IsEqualTo(ExpectedSetupTag(cipher));
         await Assert.That(transport.SentDone2).IsTrue();
         await Assert.That(device.Done2Authenticated).IsEqualTo(!tamperDone2);
         await Assert.That(device.ActivatedReplacement).IsNotNull();
@@ -270,6 +277,11 @@ public sealed class Fdo11To0CodecTests
             await CheckResaleAsync(keys, owner2, committed.EncodedVoucher, voucher.Header, completed);
         }
     }
+
+    private static CborTag? ExpectedSetupTag(Fdo11CipherSuite cipher) =>
+        cipher is Fdo11CipherSuite.AesCbc128HmacSha256 or Fdo11CipherSuite.AesCbc256HmacSha384 or
+            Fdo11CipherSuite.AesCtr128HmacSha256 or Fdo11CipherSuite.AesCtr256HmacSha384
+            ? (CborTag)17 : (CborTag)16;
 
     private static async Task CheckResaleAsync(
         AuthenticationFixture keys, ECDsa owner2, ReadOnlyMemory<byte> replacementVoucher,
@@ -379,6 +391,7 @@ public sealed class Fdo11To0CodecTests
         public int DeviceServiceInfoRequests { get; private set; }
         public int? OfferedCipher { get; private set; }
         public FdoKeyExchangeSuite? OfferedExchange { get; private set; }
+        public CborTag? SetupTag { get; private set; }
 
         public async ValueTask<FdoOwnerResponse> SendAsync(
             ushort protocolVersion, FdoTo2MessageType messageType,
@@ -398,6 +411,11 @@ public sealed class Fdo11To0CodecTests
             }
 
             FdoOwnerResponse response = await process(protocolVersion, messageType, encodedBody, cancellationToken);
+            if (response.MessageType == FdoTo2MessageType.SetupDevice11)
+            {
+                SetupTag = new CborReader(response.EncodedBody).ReadTag();
+            }
+
             if (response.MessageType == FdoTo2MessageType.Done2)
             {
                 SentDone2 = true;

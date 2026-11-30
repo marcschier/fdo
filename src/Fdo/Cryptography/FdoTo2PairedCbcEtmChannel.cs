@@ -33,8 +33,9 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
         ReadOnlySpan<byte> sessionKey,
         int maxEncodedBytes = ushort.MaxValue,
         int maxDepth = 32,
-        int maxItems = ushort.MaxValue)
-        : this(role, suite, sessionKey, maxEncodedBytes, maxDepth, maxItems, MaximumIvs)
+        int maxItems = ushort.MaxValue,
+        bool ownerSendsFirst = false)
+        : this(role, suite, sessionKey, maxEncodedBytes, maxDepth, maxItems, MaximumIvs, ownerSendsFirst)
     {
     }
 
@@ -45,12 +46,13 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
         int maxEncodedBytes,
         int maxDepth,
         int maxItems,
-        int maxIvs)
+        int maxIvs,
+        bool ownerSendsFirst = false)
     {
         _expectSend = role switch
         {
-            FdoTo2PairedRole.Device => true,
-            FdoTo2PairedRole.Owner => false,
+            FdoTo2PairedRole.Device => !ownerSendsFirst,
+            FdoTo2PairedRole.Owner => ownerSendsFirst,
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         };
         if (!FdoTo2CipherSuites.IsAesCbc(suite))

@@ -14,7 +14,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Serves one opt-in FDO 1.1 TO2 reuse exchange using ECDSA, ECDH, and AEAD.</summary>
+/// <summary>Serves one protected FDO 1.1 TO2 reuse exchange using ECDSA and ECDH.</summary>
 /// <remarks>
 /// The host explicitly authorizes reuse by creating this session and retains the signing key.
 /// The host supplies a dedicated transport context and stops using it after any failure.
@@ -42,7 +42,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private ReadOnlyMemory<byte> _setupNonce;
     private FdoEcdhKeyExchange? _exchange;
     private FdoCoseAeadAlgorithm _cipher;
-    private Fdo11To2AeadChannel? _channel;
+    private IFdoTo2PairedChannel? _channel;
     private FdoTo2ServiceInfoState? _serviceState;
     private readonly ECDsa? _replacementKey;
     private readonly ReadOnlyMemory<byte> _replacementRoutes;
@@ -156,12 +156,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _cipher = (FdoCoseAeadAlgorithm)hello.CipherSuite;
-        if (!Fdo11To2AeadChannel.IsCipher(_cipher))
+        if (!Fdo11To2Protection.IsCipher(_cipher))
         {
             throw new NotSupportedException("The selected FDO 1.1 cipher is not implemented.");
         }
 
-        if (!FdoCoseAead.IsSupported(_cipher))
+        if (!FdoTo2CipherSuites.IsSupported(_cipher))
         {
             throw new PlatformNotSupportedException("The selected FDO 1.1 cipher is unavailable on this platform.");
         }
@@ -199,7 +199,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         _setupNonce = proof.SetupNonce;
         using FdoEcdhKeyExchange exchange = _exchange!;
         _exchange = null;
-        _channel = Fdo11To2AeadChannel.CreateForEcdh(
+        _channel = Fdo11To2Protection.CreateForEcdh(
             FdoTo2PairedRole.Owner, _cipher, exchange, proof.KeyExchange.Span, _deviceMessageLimit);
 
         ReadOnlyMemory<byte> setup;

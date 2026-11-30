@@ -2,9 +2,21 @@
 
 namespace Fdo.Enrollment;
 
-/// <summary>AEAD cipher suites the Device can select for FDO 1.1 TO2.</summary>
-public enum Fdo11AeadCipherSuite
+/// <summary>Cipher suites the Device can select for FDO 1.1 TO2.</summary>
+public enum Fdo11CipherSuite
 {
+    /// <summary>AES-256-CTR with HMAC-SHA-384.</summary>
+    AesCtr256HmacSha384 = -17760706,
+
+    /// <summary>AES-256-CBC with HMAC-SHA-384.</summary>
+    AesCbc256HmacSha384 = -17760705,
+
+    /// <summary>AES-128-CTR with HMAC-SHA-256.</summary>
+    AesCtr128HmacSha256 = -17760704,
+
+    /// <summary>AES-128-CBC with HMAC-SHA-256.</summary>
+    AesCbc128HmacSha256 = -17760703,
+
     /// <summary>AES-128-GCM.</summary>
     A128Gcm = 1,
 

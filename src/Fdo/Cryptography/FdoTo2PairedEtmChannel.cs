@@ -12,9 +12,9 @@ namespace Fdo.Cryptography;
 /// Protects an explicitly paired, ordered TO2 exchange with an FDO
 /// encrypt-then-MAC suite. Each direction uses its own random 12-byte counter
 /// block prefix, fixed for the session, followed by a 32-bit big-endian block
-/// counter that starts at zero and continues across messages. The Owner learns
-/// the Device prefix from the first Device message and selects a different
-/// prefix; the Device rejects an Owner prefix equal to its own. Each message
+/// counter that starts at zero and continues across messages. The first
+/// receiver learns the sender's prefix and selects a different prefix;
+/// the first sender rejects a peer prefix equal to its own. Each message
 /// reserves the counter blocks it consumes, at least one, so no counter block
 /// is used twice under the shared encryption key. This type does not
 /// authenticate either peer or validate TO2 message semantics.
@@ -46,14 +46,16 @@ internal sealed class FdoTo2PairedEtmChannel : IFdoTo2PairedChannel
     /// <param name="maxEncodedBytes">The maximum size of the encoded value, in bytes.</param>
     /// <param name="maxDepth">The maximum permitted CBOR nesting depth.</param>
     /// <param name="maxItems">The maximum number of CBOR items to process.</param>
+    /// <param name="ownerSendsFirst">Whether protection starts with the Owner response, as in FDO 1.1.</param>
     public FdoTo2PairedEtmChannel(
         FdoTo2PairedRole role,
         FdoCoseAeadAlgorithm suite,
         ReadOnlySpan<byte> sessionKey,
         int maxEncodedBytes = ushort.MaxValue,
         int maxDepth = 32,
-        int maxItems = ushort.MaxValue)
-        : this(role, suite, sessionKey, null, maxEncodedBytes, maxDepth, maxItems)
+        int maxItems = ushort.MaxValue,
+        bool ownerSendsFirst = false)
+        : this(role, suite, sessionKey, null, maxEncodedBytes, maxDepth, maxItems, ownerSendsFirst)
     {
     }
 
@@ -64,12 +66,13 @@ internal sealed class FdoTo2PairedEtmChannel : IFdoTo2PairedChannel
         byte[]? sendPrefix,
         int maxEncodedBytes = ushort.MaxValue,
         int maxDepth = 32,
-        int maxItems = ushort.MaxValue)
+        int maxItems = ushort.MaxValue,
+        bool ownerSendsFirst = false)
     {
         _expectSend = role switch
         {
-            FdoTo2PairedRole.Device => true,
-            FdoTo2PairedRole.Owner => false,
+            FdoTo2PairedRole.Device => !ownerSendsFirst,
+            FdoTo2PairedRole.Owner => ownerSendsFirst,
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         };
         if (!FdoTo2CipherSuites.IsAesCtr(suite))

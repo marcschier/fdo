@@ -16,7 +16,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Runs FDO 1.1 TO2 with credential reuse, ECDSA attestation, ECDH, and AEAD.</summary>
+/// <summary>Runs protected FDO 1.1 TO2 with credential reuse, ECDSA attestation, and ECDH.</summary>
 /// <remarks>
 /// Use only when the host explicitly authorizes reuse. This session advertises only devmod,
 /// does not accept replacement credentials, and does not retry an uncertain exchange.
@@ -46,11 +46,11 @@ public sealed class Fdo11DeviceReuseSession
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata)
-        : this(credential, redirect, attestationKey, metadata, Fdo11AeadCipherSuite.A128Gcm, null)
+        : this(credential, redirect, attestationKey, metadata, Fdo11CipherSuite.A128Gcm, null)
     {
     }
 
-    /// <summary>Creates a single-use 1.1 reuse session with the selected AEAD cipher.</summary>
+    /// <summary>Creates a single-use 1.1 reuse session with the selected cipher.</summary>
     /// <param name="credential">The installed version-101 Device credential.</param>
     /// <param name="redirect">The version-101 TO1 result from the same Device.</param>
     /// <param name="attestationKey">The Device's installed ECDSA key.</param>
@@ -58,14 +58,14 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11AeadCipherSuite cipherSuite)
+        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite)
         : this(credential, redirect, attestationKey, metadata, cipherSuite, null)
     {
     }
 
     internal Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11AeadCipherSuite cipherSuite,
+        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite,
         IFdoDeviceReplacementHandler? replacementHandler)
     {
         ArgumentNullException.ThrowIfNull(credential);
@@ -78,12 +78,12 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         _cipher = (FdoCoseAeadAlgorithm)cipherSuite;
-        if (!Fdo11To2AeadChannel.IsCipher(_cipher))
+        if (!Fdo11To2Protection.IsCipher(_cipher))
         {
             throw new ArgumentOutOfRangeException(nameof(cipherSuite), "The cipher is not supported by FDO 1.1 TO2.");
         }
 
-        if (!FdoCoseAead.IsSupported(_cipher))
+        if (!FdoTo2CipherSuites.IsSupported(_cipher))
         {
             throw new PlatformNotSupportedException("The selected FDO 1.1 cipher is unavailable on this platform.");
         }
@@ -156,7 +156,7 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> prove = Fdo11To2DeviceProofCodec.Sign(
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,
             exchange.ExportParameter(), _attestationKey, _signatureAlgorithm);
-        using Fdo11To2AeadChannel channel = Fdo11To2AeadChannel.CreateForEcdh(
+        using IFdoTo2PairedChannel channel = Fdo11To2Protection.CreateForEcdh(
             FdoTo2PairedRole.Device, _cipher, exchange, candidate.KeyExchange.Span);
         await RunProtectedAsync(transport, channel, candidate, ownerKey, setupNonce,
             prove, ownerLimit, cancellationToken).ConfigureAwait(false);
@@ -187,7 +187,7 @@ public sealed class Fdo11DeviceReuseSession
     }
 
     private async ValueTask RunProtectedAsync(
-        IFdoDeviceTransport transport, Fdo11To2AeadChannel channel,
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel,
         Fdo11To2OwnerProofCodec.Candidate candidate, ReadOnlyMemory<byte> ownerKey,
         ReadOnlyMemory<byte> setupNonce, ReadOnlyMemory<byte> prove, int ownerLimit,
         CancellationToken cancellationToken)
@@ -298,7 +298,7 @@ public sealed class Fdo11DeviceReuseSession
     }
 
     private async ValueTask RunServiceInfoAsync(
-        IFdoDeviceTransport transport, Fdo11To2AeadChannel channel, ReadOnlyMemory<byte> ownerNonce,
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, ReadOnlyMemory<byte> ownerNonce,
         int deviceLimit, int ownerLimit, CancellationToken cancellationToken)
     {
         var inventory = new List<FdoServiceInfoCodec.Entry>(Fdo11DeviceModuleInventory.EncodeMetadata(_metadata, 1))
@@ -342,7 +342,7 @@ public sealed class Fdo11DeviceReuseSession
     }
 
     private static async ValueTask<byte[]> ExchangeProtectedAsync(
-        IFdoDeviceTransport transport, Fdo11To2AeadChannel channel, FdoTo2MessageType requestType,
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, FdoTo2MessageType requestType,
         ReadOnlyMemory<byte> plaintext, FdoTo2MessageType expectedType, int limit, CancellationToken cancellationToken)
     {
         ReadOnlyMemory<byte> response = await ExchangeAsync(transport, requestType, channel.Seal(plaintext),
