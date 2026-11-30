@@ -27,7 +27,6 @@ namespace Fdo.Enrollment;
 public sealed class Fdo11DeviceReuseSession
 {
     private const ushort Version = 101;
-    private const ushort LocalMessageLimit = ushort.MaxValue;
     private const int DefaultServiceInfoSize = 1300;
     private readonly object _sync = new();
     private readonly FdoDeviceInitializeCredential _credential;
@@ -39,6 +38,7 @@ public sealed class Fdo11DeviceReuseSession
     private readonly FdoCoseSignatureAlgorithm _signatureAlgorithm;
     private readonly IFdoDeviceReplacementHandler? _replacementHandler;
     private Fdo11ServiceInfoExchange.MetadataModule? _metadataModule;
+    private ushort _localMessageLimit;
     private bool _started;
 
     /// <summary>Creates a single-use 1.1 session. The Owner must also select credential reuse.</summary>
@@ -216,7 +216,8 @@ public sealed class Fdo11DeviceReuseSession
     }
 
     internal async ValueTask RunAsync(
-        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken)
+        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken,
+        ushort transportLimit = ushort.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(transport);
         if (BypassTlsPins is not null && !ReferenceEquals(BypassTlsPins, enforcedPins))
@@ -232,6 +233,7 @@ public sealed class Fdo11DeviceReuseSession
             }
 
             _started = true;
+            _localMessageLimit = transportLimit;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -240,10 +242,10 @@ public sealed class Fdo11DeviceReuseSession
         byte[] nonce = FdoRandom.GetBytes(16);
         var signature = new Fdo11SignatureInfo((int)_signatureAlgorithm, default);
         ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
-            LocalMessageLimit, guid, nonce, _exchangeSuite, (int)_cipher, signature));
+            _localMessageLimit, guid, nonce, _exchangeSuite, (int)_cipher, signature));
         ReadOnlyMemory<byte> ownerProof = await ExchangeAsync(transport,
             FdoTo2MessageType.HelloDevice11, hello, FdoTo2MessageType.ProveOVHdr11,
-            ushort.MaxValue, channel: null, cancellationToken).ConfigureAwait(false);
+            _localMessageLimit, channel: null, cancellationToken).ConfigureAwait(false);
         Fdo11To2OwnerProofCodec.Candidate candidate;
         try
         {
@@ -259,12 +261,13 @@ public sealed class Fdo11DeviceReuseSession
             exception is CborContentException or CryptographicException or NotSupportedException)
         {
             await ReportClearErrorAsync(
-                transport, FdoTo2MessageType.ProveOVHdr11, exception, ushort.MaxValue, cancellationToken)
+                transport, FdoTo2MessageType.ProveOVHdr11, exception, _localMessageLimit, cancellationToken)
                 .ConfigureAwait(false);
             throw;
         }
 
-        int ownerLimit = candidate.MaxOwnerMessageSize == 0 ? ushort.MaxValue : candidate.MaxOwnerMessageSize;
+        int ownerLimit = candidate.MaxOwnerMessageSize == 0
+            ? _localMessageLimit : Math.Min(candidate.MaxOwnerMessageSize, _localMessageLimit);
         ReadOnlyMemory<byte>[] entries = await ReadEntriesAsync(
             transport, candidate.EntryCount, ownerLimit, cancellationToken).ConfigureAwait(false);
         FdoHashValue manufacturerHash = FdoHashValue.Decode(_credential.EncodedManufacturerKeyHash);
@@ -283,7 +286,7 @@ public sealed class Fdo11DeviceReuseSession
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,
             exchange.ExportParameter(), _attestationKey, _signatureAlgorithm);
         using IFdoTo2PairedChannel channel = Fdo11To2Protection.Create(
-            FdoTo2PairedRole.Device, _cipher, exchange, candidate.KeyExchange.Span);
+            FdoTo2PairedRole.Device, _cipher, exchange, candidate.KeyExchange.Span, _localMessageLimit);
         await RunProtectedAsync(transport, channel, candidate, ownerKey, setupNonce,
             prove, ownerLimit, cancellationToken).ConfigureAwait(false);
     }
@@ -296,7 +299,7 @@ public sealed class Fdo11DeviceReuseSession
         }
     }
 
-    private static async ValueTask<ReadOnlyMemory<byte>[]> ReadEntriesAsync(
+    private async ValueTask<ReadOnlyMemory<byte>[]> ReadEntriesAsync(
         IFdoDeviceTransport transport, int count, int ownerLimit, CancellationToken cancellationToken)
     {
         var entries = new ReadOnlyMemory<byte>[count];
@@ -495,7 +498,7 @@ public sealed class Fdo11DeviceReuseSession
         int deviceLimit, int ownerLimit, CancellationToken cancellationToken)
     {
         var limits = new Fdo11ServiceInfoExchange.Limits(
-            deviceLimit, DefaultServiceInfoSize, ownerLimit, LocalMessageLimit, channel.GetSealedLength);
+            deviceLimit, DefaultServiceInfoSize, ownerLimit, _localMessageLimit, channel.GetSealedLength);
         using var exchange = new Fdo11ServiceInfoExchange.Device(ownerNonce, limits, _metadata, _metadataModule);
         while (!exchange.IsDone)
         {
@@ -504,11 +507,6 @@ public sealed class Fdo11DeviceReuseSession
             ReadOnlyMemory<byte> response = await ExchangeAsync(transport, FdoTo2MessageType.DeviceServiceInfo11,
                 sealedRequest, FdoTo2MessageType.OwnerServiceInfo11, ownerLimit, channel, cancellationToken)
                 .ConfigureAwait(false);
-            if (response.Length > LocalMessageLimit)
-            {
-                throw new CborContentException("The protected Owner ServiceInfo exceeds the Device's message limit.");
-            }
-
             byte[] plaintext = channel.Open(response);
             try
             {
@@ -540,7 +538,7 @@ public sealed class Fdo11DeviceReuseSession
         }
     }
 
-    private static async ValueTask<byte[]> ExchangeProtectedAsync(
+    private async ValueTask<byte[]> ExchangeProtectedAsync(
         IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, FdoTo2MessageType requestType,
         ReadOnlyMemory<byte> plaintext, FdoTo2MessageType expectedType, int limit, CancellationToken cancellationToken)
     {
@@ -563,7 +561,7 @@ public sealed class Fdo11DeviceReuseSession
         }
     }
 
-    private static async ValueTask<ReadOnlyMemory<byte>> ExchangeAsync(
+    private async ValueTask<ReadOnlyMemory<byte>> ExchangeAsync(
         IFdoDeviceTransport transport, FdoTo2MessageType requestType, ReadOnlyMemory<byte> request,
         FdoTo2MessageType expectedType, int limit, IFdoTo2PairedChannel? channel, CancellationToken cancellationToken)
     {
@@ -583,7 +581,7 @@ public sealed class Fdo11DeviceReuseSession
         }
         cancellationToken.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> body = response.EncodedBody;
-        if (response.ProtocolVersion != Version || body.IsEmpty)
+        if (response.ProtocolVersion != Version || body.IsEmpty || body.Length > _localMessageLimit)
         {
             throw new CborContentException(
                 "The response version or body is invalid for this FDO 1.1 turn.");

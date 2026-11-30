@@ -237,14 +237,16 @@ public sealed class FdoCborCodecTests
         var codec = new FdoCborCodec(maxEncodedBytes: 100000);
         var body = new CborWriter(CborConformanceMode.Canonical);
         body.WriteByteString(new byte[65523]);
-        ReadOnlyMemory<byte> frame = codec.EncodeStreamMessage(30, FdoProtocolVersion.V11, null, body.Encode());
+        ReadOnlyMemory<byte> frame = codec.EncodeStreamMessage(60, FdoProtocolVersion.V11, null, body.Encode());
         await Assert.That(frame.Length).IsEqualTo(65535);
-        await Assert.That(codec.DecodeFdo11StreamMessage(frame).Body.Length).IsEqualTo(body.BytesWritten);
+        int bodyLimit = codec.DecodeFdo11StreamMessage(frame).Body.Length;
+        await Assert.That(bodyLimit).IsEqualTo(body.BytesWritten);
+        await Assert.That(bodyLimit).IsEqualTo((int)Fdo11StreamFraming.MaxTokenlessTo2BodySize);
 
         body.Reset();
         body.WriteByteString(new byte[65524]);
         await Assert.That(Rejects(() => codec.EncodeStreamMessage(
-            30, FdoProtocolVersion.V11, null, body.Encode()))).IsTrue();
+            60, FdoProtocolVersion.V11, null, body.Encode()))).IsTrue();
 
         byte[] oversized = codec.EncodeStreamMessage(30, FdoProtocolVersion.V20, null, body.Encode()).ToArray();
         oversized[9] = 101;

@@ -38,6 +38,47 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    public async Task StreamDeviceAdvertisesOnlyBodiesThatFitTheTo2Envelope()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Fdo11DeviceReuseSession device = CreateBypassFixture(keys, pin: null).CreateDevice();
+        ushort? advertised = null;
+        FdoTransportFailure? failure = await RunConnectionAsync(null,
+            async (stream, token) =>
+            {
+                FdoCborCodec.StreamMessage request = await Fdo11StreamFraming.ReadAsync(stream, token)
+                    ?? throw new InvalidOperationException("The Device did not send Hello.");
+                await Assert.That(request.MessageType).IsEqualTo((ushort)FdoTo2MessageType.HelloDevice11);
+                advertised = Fdo11To2HelloCodec.Decode(request.Body).MaxDeviceMessageSize;
+                ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+                    6, (byte)request.MessageType, correlationId: 7);
+                await Fdo11StreamFraming.WriteAsync(stream, 255, null, error, token);
+            },
+            async (stream, token) =>
+            {
+                try
+                {
+                    await Fdo11Stream.RunDeviceReuseAsync(device, stream, token);
+                    return (FdoTransportFailure?)null;
+                }
+                catch (FdoTransportException exception)
+                {
+                    return exception.Failure;
+                }
+            }, timeout.Token);
+
+        await Assert.That(advertised).IsEqualTo((ushort?)Fdo11StreamFraming.MaxTokenlessTo2BodySize);
+        await Assert.That(failure).IsEqualTo((FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(device.Done2Authenticated).IsFalse();
+    }
+
+    [Test]
     public async Task PinnedBypassRequiresHostEvidenceForTheInstalledAuthorityPin()
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
@@ -49,7 +90,7 @@ public sealed class Fdo11To0CodecTests
         using var listener = new LoopbackHttpServer();
         FdoHashValue leafPin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.DeviceCertificate.RawData);
         FdoHashValue authorityPin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.RootCertificate.RawData);
-        var fixture = CreatePinnedBypass(keys, leafPin, authorityPin);
+        var fixture = CreateBypassFixture(keys, leafPin, authorityPin);
         _ = FdoRendezvousInfo.ReadFdo11BypassDirective(fixture.Header.RendezvousInfo, 0,
             out Fdo11RendezvousTlsPins? pins);
         await Assert.That(pins?.RequiresPeerAuthority).IsEqualTo((bool?)true);
@@ -107,7 +148,7 @@ public sealed class Fdo11To0CodecTests
         using var keys = new AuthenticationFixture();
         using var listener = new LoopbackHttpServer();
         FdoHashValue pin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.DeviceCertificate.RawData);
-        Fdo11DeviceReuseSession device = CreatePinnedBypass(keys, pin).CreateDevice();
+        Fdo11DeviceReuseSession device = CreateBypassFixture(keys, pin).CreateDevice();
         int sends = 0;
         var unvalidated = new ReuseTransport((_, _, _, _) =>
         {
@@ -154,9 +195,9 @@ public sealed class Fdo11To0CodecTests
         using var tls = new StreamTlsFixture();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         FdoHashValue wrong = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.RootCertificate.RawData);
-        Fdo11DeviceReuseSession rejected = CreatePinnedBypass(keys, wrong).CreateDevice();
+        Fdo11DeviceReuseSession rejected = CreateBypassFixture(keys, wrong).CreateDevice();
         FdoHashValue leaf = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.ServerCertificate.RawData);
-        var fixture = CreatePinnedBypass(keys, leaf);
+        var fixture = CreateBypassFixture(keys, leaf);
         Fdo11DeviceReuseSession device = fixture.CreateDevice();
         using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
             fixture.Voucher, keys.Voucher.Manufacturer, fixture.Header.ManufacturerKey, keys.RootCertificate.RawData,
@@ -227,15 +268,19 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static (Func<Fdo11DeviceReuseSession> CreateDevice, ReadOnlyMemory<byte> Voucher, Fdo11VoucherHeader Header)
-        CreatePinnedBypass(AuthenticationFixture keys, FdoHashValue pin, FdoHashValue? authorityPin = null)
+        CreateBypassFixture(AuthenticationFixture keys, FdoHashValue? pin, FdoHashValue? authorityPin = null)
     {
         var secret = new FixtureHmac();
         List<FdoRendezvousInfoTests.Instruction> directive =
         [
             new(14, [0xF6]),
             new(2, Convert.FromHexString("447F000001")),
-            new(6, pin.Encode().ToArray()),
         ];
+        if (pin is not null)
+        {
+            directive.Add(new FdoRendezvousInfoTests.Instruction(6, pin.Encode().ToArray()));
+        }
+
         if (authorityPin is not null)
         {
             directive.Add(new FdoRendezvousInfoTests.Instruction(7, authorityPin.Encode().ToArray()));

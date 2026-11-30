@@ -127,7 +127,8 @@ public static class Fdo11Stream
         RequireConnection(stream, Version);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         RequireBypassPins(stream, pins);
-        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken);
+        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken,
+            Fdo11StreamFraming.MaxTokenlessTo2BodySize);
     }
 
     /// <summary>Runs the Device side of TO2 credential replacement.</summary>
@@ -141,7 +142,8 @@ public static class Fdo11Stream
         RequireConnection(stream, Version);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         RequireBypassPins(stream, pins);
-        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken);
+        return device.RunAsync(new ClientTransport(stream), pins, cancellationToken,
+            Fdo11StreamFraming.MaxTokenlessTo2BodySize);
     }
 
     /// <summary>Serves the Owner side of TO2 credential reuse and disposes its role session.</summary>
@@ -158,7 +160,8 @@ public static class Fdo11Stream
             {
                 token.ThrowIfCancellationRequested();
                 return ValueTask.FromResult(To2Response(owner.Process(
-                    Version, (FdoTo2MessageType)request.MessageType, request.Body)));
+                    Version, (FdoTo2MessageType)request.MessageType, request.Body,
+                    Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize)));
             }, allowPlainError: false, cancellationToken);
     }
 
@@ -173,7 +176,9 @@ public static class Fdo11Stream
         RequireConnection(stream, Version);
         return ServeAsync(stream, owner, null,
             async (request, token) => To2Response(await owner.ProcessAsync(
-                Version, (FdoTo2MessageType)request.MessageType, request.Body, token).ConfigureAwait(false)),
+                Version, (FdoTo2MessageType)request.MessageType, request.Body,
+                Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize, token)
+                .ConfigureAwait(false)),
             allowPlainError: false, cancellationToken);
     }
 

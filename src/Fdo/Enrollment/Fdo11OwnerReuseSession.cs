@@ -25,7 +25,6 @@ namespace Fdo.Enrollment;
 public sealed class Fdo11OwnerReuseSession : IDisposable
 {
     private const ushort Version = 101;
-    private const ushort LocalMessageLimit = ushort.MaxValue;
     private const ushort ServiceInfoLimit = 1300;
     private readonly object _sync = new();
     private readonly Fdo11VoucherCodec.Voucher _voucher;
@@ -41,6 +40,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoTo2MessageType? _lastResponseType;
     private int _nextEntry;
     private ushort _deviceMessageLimit = ushort.MaxValue;
+    private ushort _localMessageLimit = ushort.MaxValue;
+    private ushort _transportSendLimit = ushort.MaxValue;
     private byte[] _ownerNonce = [];
     private ReadOnlyMemory<byte> _setupNonce;
     private IFdoPairedKeyExchange? _exchange;
@@ -182,7 +183,13 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     /// <param name="body">The exact request body, excluding the transport envelope.</param>
     /// <exception cref="InvalidOperationException">The session already ended.</exception>
     /// <exception cref="CborContentException">The request version, phase, or response size is invalid.</exception>
-    public FdoOwnerResponse Process(ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body)
+    public FdoOwnerResponse Process(
+        ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body) =>
+        Process(protocolVersion, messageType, body, ushort.MaxValue, ushort.MaxValue);
+
+    internal FdoOwnerResponse Process(
+        ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
+        ushort receiveLimit, ushort sendLimit)
     {
         lock (_sync)
         {
@@ -194,9 +201,25 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             bool completed = false;
             try
             {
+                if (_phase == Phase.Hello)
+                {
+                    _localMessageLimit = receiveLimit;
+                    _transportSendLimit = sendLimit;
+                    _deviceMessageLimit = sendLimit;
+                }
+                else if (receiveLimit != _localMessageLimit || sendLimit != _transportSendLimit)
+                {
+                    throw new InvalidOperationException("The transport limit changed during the FDO 1.1 exchange.");
+                }
+
                 if (protocolVersion != Version)
                 {
                     throw new CborContentException("The request does not match the FDO 1.1 Owner turn.");
+                }
+
+                if (body.Length > _localMessageLimit)
+                {
+                    throw new CborContentException("The Device request exceeds the Owner's message limit.");
                 }
 
                 if (messageType == FdoTo2MessageType.Error)
@@ -219,7 +242,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                     Phase.Proof => ProcessProof(body),
                     _ => ProcessProtectedRequest(messageType, body),
                 };
-                if (response.EncodedBody.Length > _deviceMessageLimit)
+                ushort responseLimit = messageType == FdoTo2MessageType.HelloDevice11
+                    ? _transportSendLimit : _deviceMessageLimit;
+                if (response.EncodedBody.Length > responseLimit)
                 {
                     throw new CborContentException("The Owner response exceeds the Device's message limit.");
                 }
@@ -260,7 +285,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         catch (Exception exception) when (IsProtocolRejection(exception))
         {
             ReadOnlyMemory<byte> error = EncodeError(type, exception);
-            if (error.Length > _deviceMessageLimit)
+            ushort errorLimit = type == FdoTo2MessageType.HelloDevice11 ? _transportSendLimit : _deviceMessageLimit;
+            if (error.Length > errorLimit)
             {
                 throw;
             }
@@ -306,7 +332,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoOwnerResponse ProcessHello(ReadOnlyMemory<byte> body)
     {
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
-        _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;
+        _deviceMessageLimit = hello.MaxDeviceMessageSize == 0
+            ? _transportSendLimit : Math.Min(hello.MaxDeviceMessageSize, _transportSendLimit);
         bool dh = FdoKeyExchangeSuites.IsDh(hello.KeyExchangeSuite);
         bool matches = dh
             ? FdoKeyExchangeSuites.IsAsym(_exchangeSuite) &&
@@ -333,7 +360,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             ? FdoKeyExchangeSuites.CreateFdo11Dh(hello.KeyExchangeSuite)
             : FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
-            hello.SignatureInfo, _exchange.ExportParameter(), LocalMessageLimit, _digestAlgorithm, _signingKey);
+            hello.SignatureInfo, _exchange.ExportParameter(), _localMessageLimit, _digestAlgorithm, _signingKey);
         _phase = _voucher.Entries.Count == 0 ? Phase.Proof : Phase.Entries;
         return Respond(FdoTo2MessageType.ProveOVHdr11, proof);
     }
@@ -363,7 +390,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         using IFdoPairedKeyExchange exchange = _exchange!;
         _exchange = null;
         _channel = Fdo11To2Protection.Create(
-            FdoTo2PairedRole.Owner, _cipher, exchange, proof.KeyExchange.Span, _deviceMessageLimit);
+            FdoTo2PairedRole.Owner, _cipher, exchange, proof.KeyExchange.Span,
+            Math.Max(_localMessageLimit, _deviceMessageLimit));
 
         ReadOnlyMemory<byte> setup;
         if (_replacementKey is { } replacementKey)
@@ -384,14 +412,14 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _phase = Phase.Ready;
-        return Respond(FdoTo2MessageType.SetupDevice11, _channel.Seal(setup));
+        return SealResponse(FdoTo2MessageType.SetupDevice11, setup);
     }
 
     private FdoOwnerResponse ProcessProtectedRequest(FdoTo2MessageType type, ReadOnlyMemory<byte> body)
     {
-        if (body.IsEmpty || body.Length > LocalMessageLimit)
+        if (body.IsEmpty)
         {
-            throw new CborContentException("The protected Device request is empty or exceeds the message limit.");
+            throw new CborContentException("The protected Device request is empty.");
         }
 
         IFdoTo2PairedChannel channel = _channel!;
@@ -445,7 +473,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
         CheckReadyDisposition(ready.ReplacementHmac);
         var limits = new Fdo11ServiceInfoExchange.Limits(ServiceInfoLimit,
-            ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, LocalMessageLimit, _deviceMessageLimit,
+            ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, _localMessageLimit, _deviceMessageLimit,
             channel.GetSealedLength);
         _serviceInfo = new Fdo11ServiceInfoExchange.Owner(_ownerNonce, limits, _requestedMetadataModule);
         _phase = Phase.ServiceInfo;
@@ -516,7 +544,13 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
         try
         {
-            return Respond(type, _channel!.Seal(plaintext));
+            IFdoTo2PairedChannel channel = _channel!;
+            if (channel.GetSealedLength(plaintext.Length) > _deviceMessageLimit)
+            {
+                throw new CborContentException("The protected Owner response exceeds the Device's message limit.");
+            }
+
+            return Respond(type, channel.Seal(plaintext));
         }
         finally
         {

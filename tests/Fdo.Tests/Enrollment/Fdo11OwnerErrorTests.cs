@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -52,6 +53,54 @@ public sealed class Fdo11OwnerErrorTests
     }
 
     [Test]
+    [Arguments(0, false)]
+    [Arguments(64, true)]
+    public async Task OwnerUsesDefaultForVoucherProofAndDeviceLimitForSetup(int advertised, bool rejectSetup)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid);
+        const ushort transportLimit = Fdo11StreamFraming.MaxTokenlessTo2BodySize;
+        const FdoKeyExchangeSuite suite = FdoKeyExchangeSuite.Ecdh256;
+        const FdoCoseSignatureAlgorithm signature = FdoCoseSignatureAlgorithm.ES256;
+        byte[] nonce = RandomNumberGenerator.GetBytes(16);
+        ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
+            (ushort)advertised, guid, nonce, suite, (int)FdoCoseAeadAlgorithm.A128Gcm,
+            new Fdo11SignatureInfo((int)signature, default)));
+
+        FdoOwnerResponse proof = owner.Process(
+            101, FdoTo2MessageType.HelloDevice11, hello, transportLimit, transportLimit);
+
+        await Assert.That(proof.MessageType).IsEqualTo(FdoTo2MessageType.ProveOVHdr11);
+        await Assert.That(proof.EncodedBody.Length > 64).IsTrue();
+        Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
+            proof.EncodedBody, hello.Span, nonce);
+        await Assert.That(candidate.MaxOwnerMessageSize).IsEqualTo(transportLimit);
+        using FdoEcdhKeyExchange exchange = FdoEcdhKeyExchange.Create(suite, FdoEcdhParty.Device);
+        ReadOnlyMemory<byte> deviceProof = Fdo11To2DeviceProofCodec.Sign(
+            guid.Span, candidate.ProveDeviceNonce.Span, RandomNumberGenerator.GetBytes(16),
+            exchange.ExportParameter(), keys.DeviceSigningKey, signature);
+        FdoOwnerResponse? setup = null;
+        bool rejected = false;
+        try
+        {
+            setup = owner.Process(101, FdoTo2MessageType.ProveDevice11, deviceProof, transportLimit, transportLimit);
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsEqualTo(rejectSetup);
+        await Assert.That(setup?.MessageType).IsEqualTo(
+            rejectSetup ? null : (FdoTo2MessageType?)FdoTo2MessageType.SetupDevice11);
+    }
+
+    [Test]
     public async Task AuthenticatedReadyRejectionReturnsAProtectedError()
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
@@ -62,7 +111,8 @@ public sealed class Fdo11OwnerErrorTests
         using var keys = new AuthenticationFixture();
         using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid);
         using var listener = new LoopbackHttpServer();
-        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+        const ushort requestLimit = 4096;
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner, requestLimit);
         using FdoHttpClient client = FdoHttpClient.CreatePaired();
         var session = new FdoHttpClientSession(
             client, listener.Address, FdoProtocolKind.TransferOwnership2, FdoProtocolVersion.V11);
@@ -70,7 +120,7 @@ public sealed class Fdo11OwnerErrorTests
         var serving = listener.ServeSessionAsync(binding, timeout.Token);
         IFdoDeviceTransport transport = session.CreateDeviceTransport();
         using IFdoTo2PairedChannel channel = await OpenChannelAsync(
-            transport, guid, keys.DeviceSigningKey, timeout.Token);
+            transport, guid, keys.DeviceSigningKey, requestLimit, timeout.Token);
 
         FdoOwnerResponse result = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfoReady11,
             channel.Seal(new byte[] { 0x80 }), timeout.Token);
@@ -90,7 +140,8 @@ public sealed class Fdo11OwnerErrorTests
     }
 
     private static async Task<IFdoTo2PairedChannel> OpenChannelAsync(
-        IFdoDeviceTransport transport, ReadOnlyMemory<byte> guid, ECDsa deviceKey, CancellationToken cancellationToken)
+        IFdoDeviceTransport transport, ReadOnlyMemory<byte> guid, ECDsa deviceKey,
+        ushort expectedOwnerMessageSize, CancellationToken cancellationToken)
     {
         byte[] nonce = RandomNumberGenerator.GetBytes(16);
         const FdoKeyExchangeSuite suite = FdoKeyExchangeSuite.Ecdh256;
@@ -102,6 +153,7 @@ public sealed class Fdo11OwnerErrorTests
             101, FdoTo2MessageType.HelloDevice11, hello, cancellationToken);
         Fdo11To2OwnerProofCodec.Candidate proof = Fdo11To2OwnerProofCodec.DecodeCandidate(
             reply.EncodedBody, hello.Span, nonce);
+        await Assert.That(proof.MaxOwnerMessageSize).IsEqualTo(expectedOwnerMessageSize);
         using FdoEcdhKeyExchange exchange = FdoEcdhKeyExchange.Create(suite, FdoEcdhParty.Device);
         byte[] setupNonce = RandomNumberGenerator.GetBytes(16);
         ReadOnlyMemory<byte> deviceProof = Fdo11To2DeviceProofCodec.Sign(

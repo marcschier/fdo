@@ -125,16 +125,21 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
     /// <param name="body">The exact request body, excluding the transport envelope.</param>
     /// <param name="cancellationToken">A token that cancels the exchange or commit.</param>
     /// <exception cref="InvalidOperationException">The replacement voucher was not prepared.</exception>
-    public async ValueTask<FdoOwnerResponse> ProcessAsync(
+    public ValueTask<FdoOwnerResponse> ProcessAsync(
         ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ProcessAsync(protocolVersion, messageType, body, ushort.MaxValue, ushort.MaxValue, cancellationToken);
+
+    internal async ValueTask<FdoOwnerResponse> ProcessAsync(
+        ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
+        ushort receiveLimit, ushort sendLimit, CancellationToken cancellationToken)
     {
         Enter();
         bool completed = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            FdoOwnerResponse response = _session.Process(protocolVersion, messageType, body);
+            FdoOwnerResponse response = _session.Process(protocolVersion, messageType, body, receiveLimit, sendLimit);
             if (response.MessageType == FdoTo2MessageType.Done2)
             {
                 FdoOwnerReplacementCommit replacement = _session.PendingReplacement

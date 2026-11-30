@@ -211,7 +211,8 @@ public sealed class FdoHttpServerSession : IDisposable
             (type, body, _, cancellationToken) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult(FromOwnerResponse(owner.Process(101, (FdoTo2MessageType)type, body)));
+                return ValueTask.FromResult(FromOwnerResponse(owner.Process(
+                    101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue)));
             },
             confirm: null, owner.Dispose, protocolVersion: 101);
     }
@@ -227,7 +228,8 @@ public sealed class FdoHttpServerSession : IDisposable
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) => FromOwnerResponse(await owner.ProcessAsync(
-                101, (FdoTo2MessageType)type, body, cancellationToken).ConfigureAwait(false)),
+                101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, cancellationToken)
+                .ConfigureAwait(false)),
             confirm: null, owner.Dispose, protocolVersion: 101);
     }
 

@@ -140,6 +140,7 @@ public sealed class Fdo11DeviceReplacementSession
         _session.RunWithAuthenticatedBypassPeerAsync(transport, serverCertificate, peerAuthorities, cancellationToken);
 
     internal ValueTask RunAsync(
-        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken) =>
-        _session.RunAsync(transport, enforcedPins, cancellationToken);
+        IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken,
+        ushort transportLimit = ushort.MaxValue) =>
+        _session.RunAsync(transport, enforcedPins, cancellationToken, transportLimit);
 }
