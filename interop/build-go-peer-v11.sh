@@ -18,9 +18,13 @@ curl --fail --silent --show-error --location --max-time 60 \
     "https://codeload.github.com/fido-device-onboard/go-fdo/tar.gz/$revision" -o "$work/peer.tar.gz"
 printf '%s  %s\n' "$archive_sha" "$work/peer.tar.gz" | sha256sum --check
 tar --extract --gzip --file "$work/peer.tar.gz" --directory "$work/source" --strip-components=1
-cd "$work/source/examples"
+cd "$work/source"
 
-export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
+export GOTOOLCHAIN=local CGO_ENABLED=0
+GOWORK=off go work init
+export GOWORK="$work/source/go.work"
+go work use -r .
+cd examples
 go mod download
 go mod verify
 GOPROXY=off go build -mod=readonly -trimpath -o "$output" ./cmd
