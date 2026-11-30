@@ -155,6 +155,27 @@ Device activation or Owner commit. `RequestServiceInfoMetadata` retains
 the optional behavior. Neither API defines a standardized application
 module or establishes that reported metadata is true.
 
+For other host-defined FDO 1.1 modules, call `ConfigureServiceInfoModules`
+on the Device and Owner reuse or replacement sessions before starting.
+Use it instead of the read-only metadata APIs. The Device advertises
+the configured names in `devmod`. The Owner selects matching modules
+in configuration order and waits for each selected handler to finish.
+A missing required module or a negative activation acknowledgment
+prevents Done. On replacement, neither credential activation nor Owner
+commit starts in that case.
+
+Handlers receive ordered, authenticated CBOR values after a transfer
+has been assembled. The library owns the module prefixes, activation
+acknowledgments, message size limits, and continuation in both directions.
+Device handlers receive `active` notifications; they must not emit that
+key. Owner handlers receive application values only. To send a final
+application value, return a nonterminal step and mark the module complete
+on the next response. The callbacks run synchronously. Do not reenter
+the session or hold on to input buffers without copying them. Hosts
+authorize and reconcile any application side effects separately from
+credential replacement. This interface does not implement any application
+module or change FDO 2.0.
+
 ## Paired Owner registration and Device discovery
 
 `FdoOwnerRendezvousSession.RunAsync` registers a voucher and signed TO2 address

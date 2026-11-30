@@ -12,11 +12,13 @@ using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Serialization;
+using Fdo.ServiceInfo;
 using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
+using Entry = Fdo.Serialization.FdoServiceInfoCodec.Entry;
 
 namespace Fdo.Tests.ServiceInfo;
 
@@ -27,6 +29,174 @@ public sealed class Fdo11ServiceInfoRoleTests
     private static readonly FdoDeviceMetadata Devmod = new("linux", "x64", "1", "fixture", ":", "elf");
     private static readonly KeyValuePair<string, string>[] Fields =
         [new("profile", new string('x', 750)), new("region", new string('y', 750))];
+
+    [Test]
+    public async Task ConfiguredModulesBatchBothDirectionsBeforeCompleting()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+            Provision(keys);
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod);
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
+            voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, BypassDirective);
+        Fdo11ServiceInfoValue[] chunks = [Chunk(3), Chunk(4)];
+        var effects = new List<string>();
+        IFdo11DeviceServiceInfoModule[] modules =
+        [
+            new DeviceModule("echo", message =>
+            {
+                effects.Add("device:" + message.Name);
+                return message.Name == "active" ? [] : [message];
+            }),
+            new DeviceModule("last", message =>
+            {
+                effects.Add("last:" + message.Name);
+                return [];
+            }),
+        ];
+        device.ConfigureServiceInfoModules(modules);
+        modules[0] = modules[1];
+        owner.ConfigureServiceInfoModules(
+        [
+            new OwnerModule("missing", false, _ => throw new InvalidOperationException("Not advertised.")),
+            new OwnerModule("echo", true, messages =>
+            {
+                if (messages.Count == 0)
+                {
+                    effects.Add("owner:send");
+                    return new Fdo11ServiceInfoStep(false, chunks);
+                }
+
+                if (messages.Count != 2 || messages[0].Name != "part" || messages[1].Name != "part" ||
+                    !messages[0].EncodedValue.Span.SequenceEqual(chunks[0].EncodedValue.Span) ||
+                    !messages[1].EncodedValue.Span.SequenceEqual(chunks[1].EncodedValue.Span))
+                {
+                    throw new InvalidOperationException("Expected both original parts in one ordered response.");
+                }
+
+                effects.Add("owner:received");
+                return new Fdo11ServiceInfoStep(true, []);
+            }),
+            new OwnerModule("last", true, messages =>
+            {
+                if (messages.Count != 0)
+                {
+                    throw new InvalidOperationException("Activation acknowledgment is not application data.");
+                }
+
+                effects.Add("last:done");
+                return new Fdo11ServiceInfoStep(true, []);
+            }),
+        ]);
+        var transport = new RecordingTransport(
+            (version, type, body, _) => ValueTask.FromResult(owner.Process(version, type, body)),
+            () => owner.ReceivedServiceInfoMetadata is null);
+
+        await device.RunAsync(transport);
+
+        await Assert.That(transport.ServiceInfoRounds).IsEqualTo(6);
+        await Assert.That(effects.SequenceEqual(
+        [
+            "device:active", "owner:send", "device:part", "device:part", "owner:received", "last:active", "last:done",
+        ])).IsTrue();
+        await Assert.That(transport.SentDone2 && device.Done2Authenticated).IsTrue();
+        await Assert.That(chunks[0].EncodedValue.Span.SequenceEqual(Chunk(3).EncodedValue.Span)).IsTrue();
+
+        static Fdo11ServiceInfoValue Chunk(byte first)
+        {
+            var bytes = new byte[900];
+            bytes[0] = first;
+            var writer = new CborWriter(CborConformanceMode.Canonical);
+            writer.WriteByteString(bytes);
+            return new Fdo11ServiceInfoValue("part", writer.Encode());
+        }
+    }
+
+    [Test]
+    public async Task DeviceReportsUnavailableModulesAndRejectsMessagesAfterDeactivation()
+    {
+        var calls = new List<string>();
+        using Fdo11ServiceInfoExchange.Device device = CreateDispatchDevice(message =>
+        {
+            calls.Add(message.Name);
+            return [];
+        });
+        var codec = new FdoTo2ServiceInfoCodec();
+        _ = device.CreateDeviceMessage();
+        device.ReceiveOwner(codec.EncodeOwner(false, false,
+        [
+            new Entry("unknown:active", new byte[] { 0xF5 }),
+            new Entry("unknown:query", new byte[] { 0 }),
+            new Entry("test.metadata:active", new byte[] { 0xF5 }),
+        ]));
+        IReadOnlyList<Entry> response = codec.DecodeFdo11Device(device.CreateDeviceMessage()).ServiceInfo;
+        await Assert.That(response.Select(entry => entry.Key).SequenceEqual(["unknown:active", Module + ":active"]))
+            .IsTrue();
+        await Assert.That(response[0].EncodedValue.Span.SequenceEqual(new byte[] { 0xF4 })).IsTrue();
+        await Assert.That(response[1].EncodedValue.Span.SequenceEqual(new byte[] { 0xF5 })).IsTrue();
+        device.ReceiveOwner(codec.EncodeOwner(false, false,
+            [new Entry("test.metadata:active", new byte[] { 0xF4 })]));
+        await Assert.That(codec.DecodeFdo11Device(device.CreateDeviceMessage()).ServiceInfo.Count).IsEqualTo(0);
+
+        bool rejected = false;
+        try
+        {
+            device.ReceiveOwner(codec.EncodeOwner(false, false,
+                [new Entry("test.metadata:query", new byte[] { 0 })]));
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected && calls.SequenceEqual(["active", "active"])).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RejectsInvalidTransferBeforeDispatchOrUnboundedModuleOutput(bool oversizedOutput)
+    {
+        int calls = 0;
+        using Fdo11ServiceInfoExchange.Device device = CreateDispatchDevice(_ =>
+        {
+            calls++;
+            var value = new Fdo11ServiceInfoValue("part", new byte[] { 0 });
+            return Enumerable.Repeat(value, FdoServiceInfoBatches.MaxAssembledEntries).ToArray();
+        });
+        var codec = new FdoTo2ServiceInfoCodec();
+        _ = device.CreateDeviceMessage();
+        var active = new Entry("test.metadata:active", new byte[] { 0xF5 });
+        var invalid = new Entry("devmod:active", new byte[] { 0xF5 });
+        bool rejected = false;
+        try
+        {
+            device.ReceiveOwner(codec.EncodeOwner(false, false, oversizedOutput ? [active] : [active, invalid]));
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(calls).IsEqualTo(oversizedOutput ? 1 : 0);
+    }
+
+    private static Fdo11ServiceInfoExchange.Device CreateDispatchDevice(
+        Func<Fdo11ServiceInfoValue, IReadOnlyList<Fdo11ServiceInfoValue>> receive)
+    {
+        var limits = new Fdo11ServiceInfoExchange.Limits(1300, 1300, 1300, 1300, length => length + 19L);
+        IFdo11DeviceServiceInfoModule[] modules = [new DeviceModule(Module, receive)];
+        return new Fdo11ServiceInfoExchange.Device(new byte[16], limits, Devmod,
+            modules: Fdo11ServiceInfoDispatch.Snapshot(modules, static module => module.Name));
+    }
 
     [Test]
     public async Task DeviceReportsMalformedOwnerProofBeforeProtectedTraffic()
@@ -196,6 +366,61 @@ public sealed class Fdo11ServiceInfoRoleTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RequiredHostModuleGatesReplacementActivationAndOwnerCommit(bool advertised)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+            Provision(keys);
+        var host = new ReplacementHost(false);
+        var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod, host);
+        using var owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
+            voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host, BypassDirective);
+        var calls = new List<string>();
+        owner.ConfigureServiceInfoModules([new OwnerModule(Module, true, _ =>
+        {
+            calls.Add("completed");
+            return new Fdo11ServiceInfoStep(true, []);
+        })]);
+        if (advertised)
+        {
+            device.ConfigureServiceInfoModules([new DeviceModule(Module, message =>
+            {
+                calls.Add(message.Name);
+                return [];
+            })]);
+        }
+
+        var transport = new RecordingTransport(owner.ProcessAsync, () => owner.CommittedReplacement is null);
+        FdoTransportFailure? failure = null;
+        try
+        {
+            await device.RunAsync(transport);
+        }
+        catch (FdoTransportException exception)
+        {
+            failure = exception.Failure;
+        }
+
+        await Assert.That(failure).IsEqualTo(advertised ? null : (FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(advertised ? calls.SequenceEqual(["active", "completed"]) : calls.Count == 0).IsTrue();
+        await Assert.That(device.StagedReplacement).IsNotNull();
+        await Assert.That(device.ActivationStarted).IsEqualTo(advertised);
+        await Assert.That(owner.CommitStarted).IsEqualTo(advertised);
+        await Assert.That(transport.SentDone2 && device.Done2Authenticated).IsEqualTo(advertised);
+        await Assert.That(device.TryGetCompletedCredential(out _)).IsEqualTo(advertised);
+    }
+
+    [Test]
     [Arguments("stage", 1, 0)]
     [Arguments("activate", 2, 0)]
     [Arguments("commit", 2, 1)]
@@ -330,6 +555,25 @@ public sealed class Fdo11ServiceInfoRoleTests
             FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
             FdoDeviceHmacAlgorithm.HmacSha256, secret);
         return (credential, header, voucher);
+    }
+
+    private sealed class DeviceModule(
+        string name, Func<Fdo11ServiceInfoValue, IReadOnlyList<Fdo11ServiceInfoValue>> receive)
+        : IFdo11DeviceServiceInfoModule
+    {
+        public string Name { get; } = name;
+
+        public IReadOnlyList<Fdo11ServiceInfoValue> Receive(Fdo11ServiceInfoValue message) => receive(message);
+    }
+
+    private sealed class OwnerModule(
+        string name, bool required, Func<IReadOnlyList<Fdo11ServiceInfoValue>, Fdo11ServiceInfoStep> receive)
+        : IFdo11OwnerServiceInfoModule
+    {
+        public string Name { get; } = name;
+        public bool IsRequired { get; } = required;
+
+        public Fdo11ServiceInfoStep Receive(IReadOnlyList<Fdo11ServiceInfoValue> messages) => receive(messages);
     }
 
     private sealed class FixtureHmac(byte[] bytes) : IFdoDeviceInitializeHmacSecret

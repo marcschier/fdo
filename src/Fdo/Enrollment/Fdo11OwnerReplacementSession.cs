@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Serialization;
+using Fdo.ServiceInfo;
 
 namespace Fdo.Enrollment;
 
@@ -114,6 +115,10 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
 
     /// <inheritdoc cref="Fdo11OwnerReuseSession.RequireServiceInfoMetadata"/>
     public void RequireServiceInfoMetadata(string moduleName) => _session.RequireServiceInfoMetadata(moduleName);
+
+    /// <inheritdoc cref="Fdo11OwnerReuseSession.ConfigureServiceInfoModules"/>
+    public void ConfigureServiceInfoModules(IReadOnlyList<IFdo11OwnerServiceInfoModule> modules) =>
+        _session.ConfigureServiceInfoModules(modules);
 
     /// <summary>
     /// Gets the Device-supplied text after authenticating Done and successfully committing replacement.

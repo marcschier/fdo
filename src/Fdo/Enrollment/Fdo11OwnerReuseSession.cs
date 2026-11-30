@@ -50,6 +50,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private Fdo11ServiceInfoExchange.Owner? _serviceInfo;
     private string? _requestedMetadataModule;
     private bool _requiresMetadataModule;
+    private Fdo11ServiceInfoDispatch.Owner? _serviceInfoDispatch;
+    private bool _receivingServiceInfo;
     private IReadOnlyList<KeyValuePair<string, string>>? _receivedMetadata;
     private readonly AsymmetricAlgorithm? _replacementKey;
     private readonly int? _replacementKeyType;
@@ -161,13 +163,34 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         _ = Fdo11ServiceInfoExchange.ValidateModuleName(moduleName);
         lock (_sync)
         {
-            if (_phase != Phase.Hello || _requestedMetadataModule is not null)
+            if (_phase != Phase.Hello || _requestedMetadataModule is not null || _serviceInfoDispatch is not null)
             {
                 throw new InvalidOperationException("Request Device ServiceInfo metadata once before the first turn.");
             }
 
             _requestedMetadataModule = moduleName;
             _requiresMetadataModule = required;
+        }
+    }
+
+    /// <summary>Selects host-owned FDO 1.1 modules in order from the authenticated Device inventory.</summary>
+    /// <remarks>Call once before the first message instead of configuring the read-only metadata module.</remarks>
+    /// <param name="modules">The ordered handlers. Required modules must complete before Done2.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The session already started or a module is already configured.
+    /// </exception>
+    public void ConfigureServiceInfoModules(IReadOnlyList<IFdo11OwnerServiceInfoModule> modules)
+    {
+        var dispatch = new Fdo11ServiceInfoDispatch.Owner(
+            Fdo11ServiceInfoDispatch.Snapshot(modules, static module => module.Name));
+        lock (_sync)
+        {
+            if (_phase != Phase.Hello || _requestedMetadataModule is not null || _serviceInfoDispatch is not null)
+            {
+                throw new InvalidOperationException("Set Owner ServiceInfo modules once before starting.");
+            }
+
+            _serviceInfoDispatch = dispatch;
         }
     }
 
@@ -203,6 +226,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
         lock (_sync)
         {
+            RequireOutsideServiceInfoCallback();
             if (_phase is Phase.Complete or Phase.Closed ||
                 (_phase == Phase.AwaitFinalError && messageType != FdoTo2MessageType.Error))
             {
@@ -504,7 +528,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, _localMessageLimit, _deviceMessageLimit,
             channel.GetSealedLength);
         _serviceInfo = new Fdo11ServiceInfoExchange.Owner(
-            _ownerNonce, limits, _requestedMetadataModule, _requiresMetadataModule);
+            _ownerNonce, limits, _requestedMetadataModule, _requiresMetadataModule, _serviceInfoDispatch);
         _phase = Phase.ServiceInfo;
         return _serviceCodec.EncodeFdo11OwnerReady(ServiceInfoLimit);
     }
@@ -532,13 +556,21 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private ReadOnlyMemory<byte> ProcessServiceInfo(ReadOnlyMemory<byte> plaintext)
     {
         Fdo11ServiceInfoExchange.Owner serviceInfo = _serviceInfo!;
-        ReadOnlyMemory<byte> reply = serviceInfo.ReceiveDevice(plaintext);
-        if (serviceInfo.IsDone)
+        _receivingServiceInfo = true;
+        try
         {
-            _phase = Phase.Done;
-        }
+            ReadOnlyMemory<byte> reply = serviceInfo.ReceiveDevice(plaintext);
+            if (serviceInfo.IsDone)
+            {
+                _phase = Phase.Done;
+            }
 
-        return reply;
+            return reply;
+        }
+        finally
+        {
+            _receivingServiceInfo = false;
+        }
     }
 
     private ReadOnlyMemory<byte> ProcessDone(ReadOnlyMemory<byte> plaintext)
@@ -615,11 +647,20 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         _phase = Phase.Closed;
     }
 
+    private void RequireOutsideServiceInfoCallback()
+    {
+        if (_receivingServiceInfo)
+        {
+            throw new InvalidOperationException("An Owner ServiceInfo callback cannot reenter the session.");
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
         lock (_sync)
         {
+            RequireOutsideServiceInfoCallback();
             if (_phase != Phase.Closed)
             {
                 Close();

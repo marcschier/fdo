@@ -10,19 +10,18 @@ using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
 using Entry = Fdo.Serialization.FdoServiceInfoCodec.Entry;
+using static Fdo.ServiceInfo.Fdo11ServiceInfoDispatch;
 
 namespace Fdo.ServiceInfo;
 
 /// <summary>
 /// Runs the plaintext side of one FDO 1.1 ServiceInfo exchange. The roles must serialize calls,
 /// authenticate and decrypt input, enforce actual protected-body limits, and close on failure.
-/// The application profile supports one explicitly configured, read-only text metadata module.
-/// It does not interpret values as instructions, activate arbitrary handlers, or commit enrollment.
+/// Only explicitly configured modules handle application values. The exchange owns activation,
+/// batching, and the transition to Done; it does not commit enrollment.
 /// </summary>
 internal static class Fdo11ServiceInfoExchange
 {
-    private const string Devmod = "devmod";
-    private const string Active = "active";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     /// <summary>Ready plaintext limits and general protected-body limits, by sender.</summary>
@@ -57,11 +56,13 @@ internal static class Fdo11ServiceInfoExchange
         private readonly Wire _wire;
         private readonly string? _module;
         private readonly IReadOnlyList<Entry> _metadata;
+        private readonly Fdo11ServiceInfoDispatch.Device? _dispatch;
         private readonly Queue<IReadOnlyList<Entry>> _outbound;
         private ModuleState _moduleState;
 
         public Device(
-            ReadOnlyMemory<byte> ownerNonce, Limits limits, FdoDeviceMetadata metadata, MetadataModule? module = null)
+            ReadOnlyMemory<byte> ownerNonce, Limits limits, FdoDeviceMetadata metadata, MetadataModule? module = null,
+            IReadOnlyList<KeyValuePair<string, IFdo11DeviceServiceInfoModule>>? modules = null)
         {
             ArgumentNullException.ThrowIfNull(metadata);
             string[] inventoryValues =
@@ -75,16 +76,26 @@ internal static class Fdo11ServiceInfoExchange
             _wire = new Wire(ownerNonce, limits);
             _module = module?.Name;
             _metadata = module?.Entries ?? [];
+            var names = new List<string> { Devmod };
             if (_module is not null)
             {
                 _ = _wire.Split([Activation(_module, true), .. _metadata], device: true);
+                names.Add(_module);
             }
 
-            string[] modules = _module is null ? [Devmod] : [Devmod, _module];
-            var inventory = new List<Entry>(Fdo11DeviceModuleInventory.EncodeMetadata(metadata, modules.Length));
-            for (int i = 0; i < modules.Length; i++)
+            if (modules is not null)
             {
-                inventory.Add(Fdo11DeviceModuleInventory.EncodeModuleRange(modules, i, 1));
+                _dispatch = new Fdo11ServiceInfoDispatch.Device(modules);
+                foreach (KeyValuePair<string, IFdo11DeviceServiceInfoModule> entry in modules)
+                {
+                    names.Add(entry.Key);
+                }
+            }
+
+            var inventory = new List<Entry>(Fdo11DeviceModuleInventory.EncodeMetadata(metadata, names.Count));
+            for (int i = 0; i < names.Count; i++)
+            {
+                inventory.Add(Fdo11DeviceModuleInventory.EncodeModuleRange(names, i, 1));
             }
 
             _outbound = new Queue<IReadOnlyList<Entry>>(_wire.Split(inventory, device: true));
@@ -95,10 +106,18 @@ internal static class Fdo11ServiceInfoExchange
         /// <summary>Returns the next Device plaintext, including empty polls or keepalives.</summary>
         public ReadOnlyMemory<byte> CreateDeviceMessage() => _wire.Run(() =>
         {
-            ReadOnlyMemory<byte> plaintext = _wire.DeviceCodec.EncodeFdo11Device(
-                _outbound.Count > 1, _outbound.TryDequeue(out IReadOnlyList<Entry>? entries) ? entries : []);
-            ClearEntries(_wire.State.RecordDevice(plaintext).ServiceInfo);
-            return plaintext;
+            bool more = _outbound.Count > 1;
+            IReadOnlyList<Entry> entries = _outbound.TryDequeue(out IReadOnlyList<Entry>? batch) ? batch : [];
+            try
+            {
+                ReadOnlyMemory<byte> plaintext = _wire.DeviceCodec.EncodeFdo11Device(more, entries);
+                ClearEntries(_wire.State.RecordDevice(plaintext).ServiceInfo);
+                return plaintext;
+            }
+            finally
+            {
+                ClearEntries(entries);
+            }
         });
 
         /// <summary>Processes the authenticated Owner plaintext; no application work occurs mid-transfer.</summary>
@@ -107,7 +126,7 @@ internal static class Fdo11ServiceInfoExchange
         {
             FdoTo2ServiceInfoCodec.OwnerServiceInfo message = _wire.State.RecordOwner(plaintext);
             _wire.Append(message.ServiceInfo);
-            if (_module is null && message.ServiceInfo.Count != 0)
+            if (_module is null && _dispatch is null && message.ServiceInfo.Count != 0)
             {
                 throw new NotSupportedException("This FDO 1.1 Device session accepts no Owner modules.");
             }
@@ -121,10 +140,8 @@ internal static class Fdo11ServiceInfoExchange
                         throw new CborContentException("The terminal Owner ServiceInfo must be empty in this profile.");
                     }
 
-                    foreach (IReadOnlyList<Entry> batch in _wire.Split(Respond(entries), device: true))
-                    {
-                        _outbound.Enqueue(batch);
-                    }
+                    IReadOnlyList<Entry> reply = _dispatch is null ? Respond(entries) : _dispatch.Receive(entries);
+                    Enqueue(_outbound, _wire, reply, device: true);
 
                     return true;
                 });
@@ -138,7 +155,7 @@ internal static class Fdo11ServiceInfoExchange
 
         public void Dispose()
         {
-            _outbound.Clear();
+            ClearQueue(_outbound);
             _wire.Close();
         }
 
@@ -179,7 +196,10 @@ internal static class Fdo11ServiceInfoExchange
                 {
                     _moduleState = ModuleState.Active;
                     response.Add(Activation(module, true));
-                    response.AddRange(_metadata);
+                    foreach (Entry field in _metadata)
+                    {
+                        response.Add(new Entry(field.Key, field.EncodedValue.ToArray()));
+                    }
                 }
             }
 
@@ -192,13 +212,17 @@ internal static class Fdo11ServiceInfoExchange
         private readonly Wire _wire;
         private readonly string? _module;
         private readonly bool _required;
+        private readonly Fdo11ServiceInfoDispatch.Owner? _dispatch;
+        private readonly Queue<IReadOnlyList<Entry>> _outbound = new();
 
         public Owner(
-            ReadOnlyMemory<byte> ownerNonce, Limits limits, string? metadataModule = null, bool required = false)
+            ReadOnlyMemory<byte> ownerNonce, Limits limits, string? metadataModule = null, bool required = false,
+            Fdo11ServiceInfoDispatch.Owner? dispatch = null)
         {
             _wire = new Wire(ownerNonce, limits);
             _module = metadataModule is null ? null : ValidateModuleName(metadataModule);
             _required = required;
+            _dispatch = dispatch;
         }
 
         /// <summary>The initial devmod module list, or null until the complete inventory arrives.</summary>
@@ -220,11 +244,16 @@ internal static class Fdo11ServiceInfoExchange
                 return Reply(IsDone, []);
             }
 
+            if (_outbound.Count != 0)
+            {
+                return SendQueued();
+            }
+
             return _wire.Consume(entries =>
             {
                 if (AdvertisedModules is null)
                 {
-                    if (_module is not null)
+                    if (_module is not null || _dispatch is not null)
                     {
                         foreach (Entry entry in entries)
                         {
@@ -237,7 +266,11 @@ internal static class Fdo11ServiceInfoExchange
 
                     IReadOnlyList<string> modules = Fdo11DeviceModuleInventory.Read(entries, maxModules: 256);
                     ReadOnlyMemory<byte> reply;
-                    if (_module is not null && Contains(modules, _module))
+                    if (_dispatch is not null)
+                    {
+                        reply = SendDispatchReply(_dispatch.Start(modules));
+                    }
+                    else if (_module is not null && Contains(modules, _module))
                     {
                         reply = Reply(false, [Activation(_module, true)]);
                     }
@@ -249,6 +282,11 @@ internal static class Fdo11ServiceInfoExchange
 
                     AdvertisedModules = modules;
                     return reply;
+                }
+
+                if (_dispatch is not null)
+                {
+                    return SendDispatchReply(_dispatch.Receive(entries));
                 }
 
                 IReadOnlyList<KeyValuePair<string, string>>? metadata = ReadMetadata(entries, _module!);
@@ -265,7 +303,35 @@ internal static class Fdo11ServiceInfoExchange
 
         public void RecordDone(ReadOnlyMemory<byte> plaintext) => _wire.RecordDone(plaintext);
 
-        public void Dispose() => _wire.Close();
+        public void Dispose()
+        {
+            ClearQueue(_outbound);
+            _wire.Close();
+        }
+
+        private ReadOnlyMemory<byte> SendDispatchReply((bool Done, IReadOnlyList<Entry> Entries) response)
+        {
+            if (response.Done)
+            {
+                return Reply(true, []);
+            }
+
+            Enqueue(_outbound, _wire, response.Entries, device: false);
+            return SendQueued();
+        }
+
+        private ReadOnlyMemory<byte> SendQueued()
+        {
+            IReadOnlyList<Entry> batch = _outbound.Dequeue();
+            try
+            {
+                return Reply(false, batch, more: _outbound.Count != 0);
+            }
+            finally
+            {
+                ClearEntries(batch);
+            }
+        }
 
         private void RequireAvailable()
         {
@@ -275,10 +341,10 @@ internal static class Fdo11ServiceInfoExchange
             }
         }
 
-        private ReadOnlyMemory<byte> Reply(bool done, IReadOnlyList<Entry> entries)
+        private ReadOnlyMemory<byte> Reply(bool done, IReadOnlyList<Entry> entries, bool more = false)
         {
             _ = _wire.Split(entries, device: false);
-            ReadOnlyMemory<byte> plaintext = _wire.OwnerCodec.EncodeOwner(false, done, entries);
+            ReadOnlyMemory<byte> plaintext = _wire.OwnerCodec.EncodeOwner(more, done, entries);
             ClearEntries(_wire.State.RecordOwner(plaintext).ServiceInfo);
             IsDone = done;
             return plaintext;
@@ -355,22 +421,6 @@ internal static class Fdo11ServiceInfoExchange
         return Array.AsReadOnly(metadata);
     }
 
-    private static Entry Activation(string module, bool active) =>
-        new(module + ":" + Active, new byte[] { active ? (byte)0xF5 : (byte)0xF4 });
-
-    private static bool ReadBoolean(ReadOnlyMemory<byte> encoded) =>
-        encoded.Length == 1 && encoded.Span[0] is 0xF4 or 0xF5
-            ? encoded.Span[0] == 0xF5
-            : throw new CborContentException("A module activation value must be a CBOR boolean.");
-
-    private static (string Module, string Message) SplitKey(string key)
-    {
-        int colon = key.IndexOf(':', StringComparison.Ordinal);
-        return colon > 0 && colon < key.Length - 1
-            ? (key[..colon], key[(colon + 1)..])
-            : throw new CborContentException("A ServiceInfo key must contain a module and message name.");
-    }
-
     internal static string ValidateModuleName(string name)
     {
         ValidateName(name);
@@ -416,11 +466,32 @@ internal static class Fdo11ServiceInfoExchange
         return false;
     }
 
-    private static void ClearEntries(IReadOnlyList<Entry> entries)
+    private static void Enqueue(Queue<IReadOnlyList<Entry>> queue, Wire wire, IReadOnlyList<Entry> entries, bool device)
     {
-        foreach (Entry entry in entries)
+        bool queued = false;
+        try
         {
-            FdoSecretBuffer.ClearOwned(entry.EncodedValue);
+            foreach (IReadOnlyList<Entry> batch in wire.Split(entries, device))
+            {
+                queue.Enqueue(batch);
+            }
+
+            queued = true;
+        }
+        finally
+        {
+            if (!queued)
+            {
+                ClearEntries(entries);
+            }
+        }
+    }
+
+    private static void ClearQueue(Queue<IReadOnlyList<Entry>> queue)
+    {
+        while (queue.TryDequeue(out IReadOnlyList<Entry>? entries))
+        {
+            ClearEntries(entries);
         }
     }
 

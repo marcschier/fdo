@@ -13,6 +13,7 @@ using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
+using Fdo.ServiceInfo;
 
 namespace Fdo.Enrollment;
 
@@ -108,6 +109,10 @@ public sealed class Fdo11DeviceReplacementSession
     /// <inheritdoc cref="Fdo11DeviceReuseSession.AdvertiseServiceInfoMetadata"/>
     public void AdvertiseServiceInfoMetadata(string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields) =>
         _session.AdvertiseServiceInfoMetadata(moduleName, fields);
+
+    /// <inheritdoc cref="Fdo11DeviceReuseSession.ConfigureServiceInfoModules"/>
+    public void ConfigureServiceInfoModules(IReadOnlyList<IFdo11DeviceServiceInfoModule> modules) =>
+        _session.ConfigureServiceInfoModules(modules);
 
     /// <summary>
     /// Gets the activated credential for a later transfer after matching Done2.

@@ -39,6 +39,7 @@ public sealed class Fdo11DeviceReuseSession
     private readonly FdoCoseSignatureAlgorithm _signatureAlgorithm;
     private readonly IFdoDeviceReplacementHandler? _replacementHandler;
     private Fdo11ServiceInfoExchange.MetadataModule? _metadataModule;
+    private KeyValuePair<string, IFdo11DeviceServiceInfoModule>[]? _serviceInfoModules;
     private Fdo11OwnerCertificateTrust? _ownerCertificateTrust;
     private ushort _localMessageLimit;
     private bool _started;
@@ -189,12 +190,33 @@ public sealed class Fdo11DeviceReuseSession
         var module = new Fdo11ServiceInfoExchange.MetadataModule(moduleName, fields);
         lock (_sync)
         {
-            if (_started || _metadataModule is not null)
+            if (_started || _metadataModule is not null || _serviceInfoModules is not null)
             {
                 throw new InvalidOperationException("Set Device ServiceInfo metadata once before starting.");
             }
 
             _metadataModule = module;
+        }
+    }
+
+    /// <summary>Advertises the supplied host-owned FDO 1.1 Device modules.</summary>
+    /// <remarks>Call once before running, instead of configuring the read-only metadata module.</remarks>
+    /// <param name="modules">Handlers in inventory order, with distinct names excluding devmod.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The session already started or a module is already configured.
+    /// </exception>
+    public void ConfigureServiceInfoModules(IReadOnlyList<IFdo11DeviceServiceInfoModule> modules)
+    {
+        KeyValuePair<string, IFdo11DeviceServiceInfoModule>[] snapshot =
+            Fdo11ServiceInfoDispatch.Snapshot(modules, static module => module.Name);
+        lock (_sync)
+        {
+            if (_started || _metadataModule is not null || _serviceInfoModules is not null)
+            {
+                throw new InvalidOperationException("Set Device ServiceInfo modules once before starting.");
+            }
+
+            _serviceInfoModules = snapshot;
         }
     }
 
@@ -532,7 +554,8 @@ public sealed class Fdo11DeviceReuseSession
     {
         var limits = new Fdo11ServiceInfoExchange.Limits(
             deviceLimit, DefaultServiceInfoSize, ownerLimit, _localMessageLimit, channel.GetSealedLength);
-        using var exchange = new Fdo11ServiceInfoExchange.Device(ownerNonce, limits, _metadata, _metadataModule);
+        using var exchange = new Fdo11ServiceInfoExchange.Device(
+            ownerNonce, limits, _metadata, _metadataModule, _serviceInfoModules);
         while (!exchange.IsDone)
         {
             cancellationToken.ThrowIfCancellationRequested();
