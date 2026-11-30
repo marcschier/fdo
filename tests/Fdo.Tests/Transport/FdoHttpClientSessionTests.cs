@@ -591,9 +591,14 @@ public sealed class FdoHttpClientSessionTests
     [Test]
     public async Task Version101RejectsANonemptyErrorAcknowledgmentAndTerminates()
     {
+        HttpVersionPolicy? policy = null;
         var handler = new ScriptedHandler()
             .Respond(_ => ScriptedHandler.Message(FdoMessageTypes.TO0HelloAck, ResponseBody, "token-1"))
-            .Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ResponseBody) });
+            .Respond(request =>
+            {
+                policy = request.VersionPolicy;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ResponseBody) };
+            });
         using var client = new FdoHttpClient(handler);
         var session = new FdoHttpClientSession(
             client, BaseAddress, FdoProtocolKind.TransferOwnership0, FdoProtocolVersion.V11);
@@ -604,6 +609,7 @@ public sealed class FdoHttpClientSessionTests
         FdoTransportException exception = await CatchAsync<FdoTransportException>(() => session.SendErrorAsync(error));
 
         await Assert.That(exception.Failure).IsEqualTo(FdoTransportFailure.InvalidResponse);
+        await Assert.That(policy).IsEqualTo((HttpVersionPolicy?)HttpVersionPolicy.RequestVersionExact);
         await Assert.That(session.IsTerminated).IsTrue();
     }
 

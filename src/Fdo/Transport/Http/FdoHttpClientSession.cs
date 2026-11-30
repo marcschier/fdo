@@ -374,7 +374,8 @@ internal sealed class FdoHttpClientSession
         try
         {
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
-            using HttpRequestMessage request = CreateRequest(requestUri, errorMessage);
+            using HttpRequestMessage request = CreateRequest(
+                requestUri, errorMessage, paired: Version == FdoProtocolVersion.V11);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             if (!response.IsSuccessStatusCode)
