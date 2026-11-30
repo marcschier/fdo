@@ -21,7 +21,7 @@ remove those rows.
 | [§§3.1–3.3][encoding] | CBOR primitives, COSE, EAT, public key formats, hash/HMAC, nonce, GUID, address and IV types | All | Audit each 1.1 encoding and array or map constraint. Preserve authenticated bytes; use authoritative byte vectors where available. |
 | [§§1.5.2, 3.5; Appendix B][attestation] | ECDSA P-256/P-384, X.509/X5CHAIN and certificate trust | Device, Manufacturer, Owner, Rendezvous | Qualify both curves and encodings. Test the credential chain and reject incorrect signer, nonce, or certificate binding. |
 | [§§1.5.2, 3.5.1; Appendix D][epid] | EPID10 and EPID11 attestation | Device, Owner, Rendezvous | Provider not selected. Exercise real signing and verification, the variant-specific eA/eB and signature encodings, and group or revocation policy. Use known-good and rejection vectors for each variant. |
-| [§§1.5.3, 3.3.4, 3.4.2–3.4.3][voucher] | Create, persist, transfer and extend 1.1 vouchers; SHA-256/384, HMAC-SHA-256/384, RSA2048RESTR and RSAPKCS, both ECDSA curves, and other standardized encodings/options where applicable | Manufacturer, supply-chain host, Owner | Version-101 transfer supports SPKI, leaf-first ECDSA X5CHAIN, and public COSE_Key for uncompressed P-256/P-384 EC2 and RSA2048RESTR/RSAPKCS. Version 200 does not opt into COSE_Key. Device and Rendezvous hosts can validate the current voucher Owner's X5CHAIN against an independent private root; past-Owner certificate policy is separate. [Independent RSA voucher evidence][peer-reverse-rsa-to0] is limited to RSA2048RESTR SPKI in TO0. Compressed points and RSAPSS remain open. An `id-RSASSA-PSS` key is signing-only under RFC 4055 and must not be used for RSA-OAEP. |
+| [§§1.5.3, 3.3.4, 3.4.2–3.4.3][voucher] | Create, persist, transfer and extend 1.1 vouchers; SHA-256/384, HMAC-SHA-256/384, RSA2048RESTR and RSAPKCS, both ECDSA curves, and other standardized encodings/options where applicable | Manufacturer, supply-chain host, Owner | Version-101 transfer supports SPKI, including [signing-only RSA-PSS][pss-ci], leaf-first ECDSA X5CHAIN, and public COSE_Key for uncompressed P-256/P-384 EC2 and RSA2048RESTR/RSAPKCS. Version 200 does not opt into COSE_Key or RSA-PSS. Device and Rendezvous hosts can validate the current voucher Owner's X5CHAIN against an independent private root; past-Owner certificate policy is separate. [Independent RSA voucher evidence][peer-reverse-rsa-to0] is limited to RSA2048RESTR SPKI in TO0. Compressed points and independent RSA-PSS remain open. |
 | [§§3.4.4–3.4.6][voucher] | Voucher recovery/reset and party-specific validation | Device, Manufacturer, Owner, Rendezvous | Device TO2 checks installed anchors and the voucher HMAC; Owner and Rendezvous check certificate trust and the ordered entries before accepting the voucher. Go fixtures exercise voucher validation on the Device and direct TO0. `RestoreFdo11ReturnedVoucher` checks a signed return and restores the first earlier prefix without changing the Device. Factory reset and credential custody belong to the host. Verified cross-process recovery remains open. |
 | [§§3.3.13–3.3.14, 3.7][rendezvous] | Role-scoped RendezvousInfo, addresses, transport choice, delays, bypass, TLS certificate hash directives and external information | Device, Owner | Role-scoped discovery supports HTTP(S), TCP and TLS, plus explicit delays. HTTPS lookup and direct TO2 bypass check the Device's SHA-256 leaf pin in addition to normal TLS trust. The stream bypass checks the actual peer leaf of the host-authenticated TLS stream. Built-in runners reject authority pins when they cannot identify the server-supplied certificates used in the validated chain. Hosts with that evidence can use `RunWithAuthenticatedBypassPeerAsync` on a transport bound to the same TLS connection. Bypass exposes `RVExtRV` for host-defined mechanisms and allows direct TO2 with a zero-entry voucher only for the authenticated initial Owner. |
 | [§5.1.1][messages] | Error 255 encoding, error codes, termination and handling before/after session protection | All | DI, TO0 and TO1 bindings validate received Errors against the preceding message. HTTP hosts can retain completed bindings briefly for one correlated Error. An opt-in TO2 HTTP binding accepts only a protected Error naming Done2. Stream hosts can set a bounded post-final read and never acknowledge an Error. The Manufacturer rejects malformed DI bodies before invoking the host callback for that turn. Rendezvous returns `RESOURCE_NOT_FOUND` for missing or expired TO1 registrations and rejects malformed Hello, invalid OwnerSign or invalid TO1 proof. The TO2 Owner can reject Hello or a voucher-entry request with a clear Error and an authenticated protected request with a sealed Error. The Device sends a protected Error when it rejects authenticated SetupDevice, OwnerServiceInfoReady, OwnerServiceInfo, or Done2. It sends nothing when authentication fails. A final Error does not undo a write. Other automatic Error turns remain open. |
@@ -127,6 +127,19 @@ RSA keys limited to signatures cannot be used for OAEP. The [12 Go
 jobs][cose-operations-peer] exercise existing independent paths; they
 do not independently qualify these metadata fields.
 
+The [Linux RSA-PSS run][pss-ci] at `25ce118` exercised 2048- and
+3072-bit signing-only SPKI in a paired voucher transfer, TO0 registration,
+and protected TO2 reuse and replacement over DHKEXid14/15. The tests
+reject incompatible SPKI hash, MGF1 or salt constraints, PKCS#1 v1.5
+signatures under PSS, and use of PSS for OAEP. The pinned 1.1 edition
+defines the RSA-PSS key type and references RFC 4055; the library uses
+the [registered PS256 and PS384 identifiers][pss-cose] for signatures,
+not the PKCS#1 v1.5 identifiers listed in the edition's signature table.
+The [unchanged Go peer][pss-peer] supports PSS signatures but leaves
+`id-RSASSA-PSS` SPKI parsing to Go's `x509.ParsePKIXPublicKey`, which
+does not recognize that key OID. Its passing jobs are regression
+evidence, not independent RSA-PSS wire interoperability.
+
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
 processes and interrupts replacement after staging, activation, Owner
@@ -228,6 +241,9 @@ servicing, other platforms, or production bindings.
 [deactivate-ci]: https://github.com/marcschier/fdo/actions/runs/46478909059
 [cose-operations-ci]: https://github.com/marcschier/fdo/actions/runs/46480014412
 [cose-operations-peer]: https://github.com/marcschier/fdo/actions/runs/46480006652
+[pss-ci]: https://github.com/marcschier/fdo/actions/runs/46483816406/job/142077913876
+[pss-peer]: https://github.com/marcschier/fdo/actions/runs/46483809215
+[pss-cose]: https://www.rfc-editor.org/rfc/rfc8230.html#section-2
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034

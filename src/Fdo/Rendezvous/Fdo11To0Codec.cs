@@ -236,6 +236,7 @@ internal static class Fdo11To0Codec
             throw new CryptographicException("The signed FDO 1.1 redirect does not bind the exact TO0 data.");
         }
 
+        ValidateAddresses(addresses);
         return addresses;
     }
 
@@ -243,7 +244,8 @@ internal static class Fdo11To0Codec
         ReadOnlyMemory<byte> redirect, FdoPublicKeyCodec.DecodedKey ownerKey)
     {
         ReadOnlyMemory<byte> payload = VerifyRedirectSignature(redirect, ownerKey);
-        _ = ReadRedirectPayload(payload);
+        var (addresses, _) = ReadRedirectPayload(payload);
+        ValidateAddresses(addresses);
     }
 
     internal static IReadOnlyList<FdoRendezvousAddress> ReadUntrustedAddresses(ReadOnlyMemory<byte> redirect)
@@ -255,7 +257,8 @@ internal static class Fdo11To0Codec
         reader.SkipValue();
         reader.SkipValue();
         var candidates = new List<FdoRendezvousAddress>();
-        _ = ReadRedirectPayload(ReadBytes(reader), candidates);
+        var (addresses, _) = ReadRedirectPayload(ReadBytes(reader));
+        ValidateAddresses(addresses, candidates);
         if (candidates.Count == 0)
         {
             throw new NotSupportedException("The FDO 1.1 redirect contains no supported Owner address.");
@@ -264,8 +267,7 @@ internal static class Fdo11To0Codec
         return candidates.AsReadOnly();
     }
 
-    private static (ReadOnlyMemory<byte> Addresses, FdoHashValue Hash) ReadRedirectPayload(
-        ReadOnlyMemory<byte> payload, List<FdoRendezvousAddress>? candidates = null)
+    private static (ReadOnlyMemory<byte> Addresses, FdoHashValue Hash) ReadRedirectPayload(ReadOnlyMemory<byte> payload)
     {
         var reader = new CborReader(Cbor.ValidateAndCopy(payload), CborConformanceMode.Canonical);
         RequireArray(reader, 2);
@@ -277,7 +279,6 @@ internal static class Fdo11To0Codec
             throw new CborContentException("The redirect's TO0 data hash must be an unkeyed digest.");
         }
 
-        ValidateAddresses(addresses, candidates);
         return (addresses, hash);
     }
 
@@ -299,7 +300,8 @@ internal static class Fdo11To0Codec
                 ReadOnlyMemory<byte> bytes = ReadBytes(reader);
                 if (bytes.Length is not (4 or 16))
                 {
-                    throw new CborContentException("A redirect IP address must contain 4 or 16 bytes.");
+                    throw new Fdo11To0FieldException(
+                        FdoErrorCodes.InvalidIpAddress, "A redirect IP address must contain 4 or 16 bytes.");
                 }
 
                 ip = bytes;

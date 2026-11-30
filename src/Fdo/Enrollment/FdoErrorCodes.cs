@@ -14,6 +14,8 @@ internal static class FdoErrorCodes
 {
     public const ushort InvalidOwnershipVoucher = 2;
     public const ushort InvalidOwnerSignBody = 3;
+    public const ushort InvalidIpAddress = 4;
+    public const ushort InvalidGuid = 5;
     public const ushort ResourceNotFound = 6;
     public const ushort MessageBodyError = 100;
     public const ushort InvalidMessageError = 101;
@@ -36,6 +38,13 @@ internal static class FdoErrorCodes
         RandomNumberGenerator.Fill(value);
         return BinaryPrimitives.ReadUInt64LittleEndian(value);
     }
+}
+
+/// <summary>Identifies a well-formed wire field with a specific TO0 Error code.</summary>
+[SuppressMessage("Roslynator", "RCS1194", Justification = "This exception always identifies the wire field's code.")]
+internal sealed class Fdo11To0FieldException(ushort errorCode, string message) : CborContentException(message)
+{
+    public ushort ErrorCode { get; } = errorCode;
 }
 
 /// <summary>The Device refused the Owner's credential-reuse disposition.</summary>

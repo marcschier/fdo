@@ -3,6 +3,7 @@
 using System;
 using System.Formats.Cbor;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Transport;
 
 namespace Fdo.Serialization;
@@ -70,7 +71,8 @@ internal sealed record Fdo11VoucherHeader(
         ReadOnlyMemory<byte> guid = reader.ReadDefiniteLengthByteString();
         if (guid.Length != 16)
         {
-            throw new CborContentException("The Ownership Voucher GUID must contain 16 bytes.");
+            throw new Fdo11To0FieldException(
+                FdoErrorCodes.InvalidGuid, "The Ownership Voucher GUID must contain 16 bytes.");
         }
 
         ReadOnlyMemory<byte> rendezvousInfo = reader.ReadEncodedValue();

@@ -431,6 +431,10 @@ public sealed class FdoRendezvousServerSession : IDisposable
         {
             submission = Fdo11To0Codec.ReadOwnerSign(body, _maxVoucherEntries);
         }
+        catch (Fdo11To0FieldException exception)
+        {
+            return RejectFdo11(previous, exception.ErrorCode);
+        }
         catch (CborContentException)
         {
             return RejectFdo11(previous, FdoErrorCodes.MessageBodyError);
@@ -484,6 +488,10 @@ public sealed class FdoRendezvousServerSession : IDisposable
         try
         {
             Fdo11To0Codec.VerifyRedirectPayload(submission, voucher.HashAlgorithm, payload);
+        }
+        catch (Fdo11To0FieldException exception)
+        {
+            return RejectFdo11(previous, exception.ErrorCode);
         }
         catch (Exception exception) when (
             exception is CborContentException or CryptographicException or NotSupportedException)

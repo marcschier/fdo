@@ -899,6 +899,88 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
+    [Arguments(true, false, 5)]
+    [Arguments(false, false, 4)]
+    [Arguments(false, true, 101)]
+    public async Task OwnerSignClassifiesInvalidGuidAndOnlyAuthenticatedBoundIpFields(
+        bool invalidGuid, bool wrongBinding, int expectedCode)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "to0-error", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, keys.Voucher.Secret, header.Contents.Span);
+        ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher voucher =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        using var server = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+        FdoRendezvousResponse hello = await server.ProcessAsync(
+            101, FdoRendezvousMessageType.OwnerHello, Fdo11To0Codec.EncodeHello());
+        ReadOnlyMemory<byte> nonce = Fdo11To0Codec.ReadHelloAck(hello.EncodedBody);
+        ReadOnlyMemory<byte> encodedVoucher = invalidGuid
+            ? ShortenVoucherGuid(voucher.EncodedVoucher, header.Contents) : voucher.EncodedVoucher;
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteEncodedValue(encodedVoucher.Span);
+        writer.WriteUInt32(120);
+        writer.WriteByteString(nonce.Span);
+        writer.WriteEndArray();
+        byte[] data = writer.Encode();
+        byte[] addresses = Convert.FromHexString("81844101F6185001");
+        ReadOnlyMemory<byte> redirect = new FdoCoseSign1Codec().Sign(
+            FdoSignatureOperation.TO0OwnerSign, FdoCoseSignatureAlgorithm.ES256, keys.Voucher.FinalOwner,
+            EncodeRedirectPayload(addresses, wrongBinding ? new byte[] { 0x80 } : data), FdoProtocolVersion.V11);
+        writer.Reset();
+        writer.WriteStartArray(2);
+        writer.WriteByteString(data);
+        writer.WriteEncodedValue(redirect.Span);
+        writer.WriteEndArray();
+
+        FdoRendezvousResponse reply = await server.ProcessAsync(
+            101, FdoRendezvousMessageType.OwnerSign, writer.Encode());
+
+        await Assert.That(reply.MessageType).IsEqualTo(FdoRendezvousMessageType.Error);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(reply.EncodedBody);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)expectedCode);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoRendezvousMessageType.OwnerSign);
+        await Assert.That(fixture.Store.Writes).IsEqualTo(0);
+    }
+
+    private static byte[] ShortenVoucherGuid(ReadOnlyMemory<byte> voucher, ReadOnlyMemory<byte> header)
+    {
+        var fields = new CborReader(header, CborConformanceMode.Canonical);
+        _ = fields.ReadStartArray();
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(6);
+        writer.WriteEncodedValue(fields.ReadEncodedValue().Span);
+        writer.WriteByteString(fields.ReadDefiniteLengthByteString().Span[..15]);
+        for (int i = 0; i < 4; i++)
+        {
+            writer.WriteEncodedValue(fields.ReadEncodedValue().Span);
+        }
+
+        writer.WriteEndArray();
+        byte[] shortenedHeader = writer.Encode();
+        writer.Reset();
+        var envelope = new CborReader(voucher, CborConformanceMode.Canonical);
+        _ = envelope.ReadStartArray();
+        writer.WriteStartArray(5);
+        writer.WriteEncodedValue(envelope.ReadEncodedValue().Span);
+        envelope.SkipValue();
+        writer.WriteByteString(shortenedHeader);
+        for (int i = 0; i < 3; i++)
+        {
+            writer.WriteEncodedValue(envelope.ReadEncodedValue().Span);
+        }
+
+        writer.WriteEndArray();
+        return writer.Encode();
+    }
+
+    [Test]
     [Arguments(2048, true, false, false)]
     [Arguments(2048, false, false, false)]
     [Arguments(3072, false, false, false)]
