@@ -25,7 +25,7 @@ internal static class Fdo11DeviceModuleInventory
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteUInt32((uint)moduleCount);
-        var entries = new List<Entry>
+        List<Entry> entries =
         [
             new Entry("devmod:active", new byte[] { 0xF5 }),
             TextEntry("devmod:os", metadata.Os),
