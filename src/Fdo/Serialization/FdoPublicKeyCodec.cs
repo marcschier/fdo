@@ -168,6 +168,7 @@ public sealed class FdoPublicKeyCodec
 
     /// <summary>Encodes a P-256 or P-384 public key as an FDO 1.1 COSE EC2 key with both coordinates.</summary>
     /// <param name="key">The independently configured ECDSA key.</param>
+    /// <exception cref="CryptographicException">The EC public key does not supply both coordinates.</exception>
     public ReadOnlyMemory<byte> EncodeFdo11CoseKey(ECDsa key)
     {
         ArgumentNullException.ThrowIfNull(key);
