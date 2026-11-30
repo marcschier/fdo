@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.Transport;
@@ -36,32 +37,22 @@ public sealed class Fdo11To0CodecTests
             Convert.FromHexString("818182054A696C6F63616C686F7374"));
         var cbor = new FdoCborCodec();
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, cbor);
-        ReadOnlyMemory<byte> hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]).Encode();
-        var link = new byte[header.Contents.Length + hmac.Length];
-        header.Contents.Span.CopyTo(link);
-        hmac.Span.CopyTo(link.AsSpan(header.Contents.Length));
-        var headerInfo = new byte[22];
-        header.DeviceGuid.Span.CopyTo(headerInfo);
-        "device"u8.CopyTo(headerInfo.AsSpan(16));
-        var writer = new CborWriter();
-        writer.WriteStartArray(4);
-        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, link).Encode().Span);
-        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, headerInfo).Encode().Span);
-        writer.WriteNull();
-        writer.WriteEncodedValue(new FdoPublicKeyCodec().Encode(keys.Voucher.FinalOwner).Span);
-        writer.WriteEndArray();
-        ReadOnlyMemory<byte> entry = new FdoCoseSign1Codec().Sign(
-            FdoSignatureOperation.OVEntry, FdoCoseSignatureAlgorithm.ES256,
-            keys.Voucher.Manufacturer, writer.Encode(), FdoProtocolVersion.V11);
+        var hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]);
+        ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(
+            proposal.EncodedVoucherHeaderTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher transferred = FdoOwnershipVoucherTransfer.ExtendFdo11(
+            initialVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        await Assert.That(Rejects(() => FdoOwnershipVoucherTransfer.Extend(
+            initialVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner))).IsTrue();
         using var server = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
         var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
         {
             ProtocolVersion = 101,
             UseProvisionalPairedProfile = false,
-            EncodedVoucherHeaderTag = proposal.EncodedVoucherHeaderTag,
-            EncodedVoucherHeaderHmac = hmac,
-            EncodedVoucherEntries = [entry],
-            EncodedDeviceCertificateChain = proposal.EncodedDeviceCertificateChain,
+            EncodedVoucherHeaderTag = transferred.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = transferred.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = transferred.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = transferred.EncodedDeviceCertificateChain,
             TrustedManufacturerKey = header.ManufacturerKey,
             DeviceTrustAnchor = keys.RootCertificate.RawData,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
@@ -98,8 +89,37 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(fixture.Store.Writes).IsEqualTo(replaceChallenge ? 0 : 1);
         if (!replaceChallenge)
         {
-            ReadOnlyMemory<byte> storedGuid = fixture.Store.LastWritten!.DeviceGuid;
+            FdoRendezvousRegistration stored = fixture.Store.LastWritten!;
+            ReadOnlyMemory<byte> storedGuid = stored.DeviceGuid;
             await Assert.That(storedGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsTrue();
+
+            using var lookup = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+            FdoRendezvousResponse ack = await lookup.ProcessAsync(101, FdoRendezvousMessageType.DeviceHello,
+                Fdo11To1Codec.EncodeHello(storedGuid.Span, new Fdo11SignatureInfo(-7, default)));
+            lookup.ConfirmResponseSent();
+            Fdo11To1Codec.HelloAck challenge = Fdo11To1Codec.ReadHelloAck(ack.EncodedBody);
+            ReadOnlyMemory<byte> proof = Fdo11To1Codec.EncodeEcdsaProof(
+                storedGuid.Span, challenge.Nonce.Span, keys.DeviceSigningKey, FdoCoseSignatureAlgorithm.ES256);
+            FdoRendezvousResponse redirect = await lookup.ProcessAsync(
+                101, FdoRendezvousMessageType.ProveToRendezvous, proof);
+            lookup.ConfirmResponseSent();
+            await Assert.That(redirect.ProtocolVersion).IsEqualTo((ushort)101);
+            await Assert.That(redirect.MessageType).IsEqualTo(FdoRendezvousMessageType.Redirect);
+            await Assert.That(redirect.EncodedBody.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
+
+            using var secondLookup = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+            var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+            {
+                ProtocolVersion = 101,
+                DeviceGuid = storedGuid,
+                AttestationKey = keys.DeviceSigningKey,
+                UseProvisionalPairedProfile = false,
+            });
+            FdoDeviceRendezvousResult result = await device.RunAsync(fixture.CreateTransport(secondLookup));
+            await Assert.That(result.ProtocolVersion).IsEqualTo((ushort)101);
+            await Assert.That(result.CandidateAddress.DnsName).IsEqualTo(fixture.Address.DnsName);
+            await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
+            await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
         }
     }
 

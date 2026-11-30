@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
 using Fdo.Cryptography;
@@ -220,21 +221,60 @@ internal static class Fdo11To0Codec
     private static ReadOnlyMemory<byte> VerifyRedirectPayload(
         OwnerSign message, FdoHashAlgorithm digestAlgorithm, ReadOnlyMemory<byte> payload)
     {
+        (ReadOnlyMemory<byte> addresses, FdoHashValue hash) = ReadRedirectPayload(payload);
+        if (!hash.MatchesDigest(digestAlgorithm, message.EncodedData.Span))
+        {
+            throw new CryptographicException("The signed FDO 1.1 redirect does not bind the exact TO0 data.");
+        }
+
+        return addresses;
+    }
+
+    internal static void VerifyStoredRedirect(
+        ReadOnlyMemory<byte> redirect, FdoPublicKeyCodec.DecodedKey ownerKey)
+    {
+        ReadOnlyMemory<byte> payload = ownerKey.VerifySignature(
+            Signatures, FdoSignatureOperation.TO0OwnerSign, redirect, FdoProtocolVersion.V11);
+        _ = ReadRedirectPayload(payload);
+    }
+
+    internal static IReadOnlyList<FdoRendezvousAddress> ReadUntrustedHttpAddresses(ReadOnlyMemory<byte> redirect)
+    {
+        var reader = new CborReader(Cbor.ValidateAndCopy(redirect), CborConformanceMode.Canonical);
+        RequireRedirectEnvelope(redirect);
+        reader.ReadTag();
+        reader.ReadStartArray();
+        reader.SkipValue();
+        reader.SkipValue();
+        var candidates = new List<FdoRendezvousAddress>();
+        _ = ReadRedirectPayload(ReadBytes(reader), candidates);
+        if (candidates.Count == 0)
+        {
+            throw new NotSupportedException("The FDO 1.1 redirect contains no HTTP or HTTPS address.");
+        }
+
+        return candidates.AsReadOnly();
+    }
+
+    private static (ReadOnlyMemory<byte> Addresses, FdoHashValue Hash) ReadRedirectPayload(
+        ReadOnlyMemory<byte> payload, List<FdoRendezvousAddress>? candidates = null)
+    {
         var reader = new CborReader(Cbor.ValidateAndCopy(payload), CborConformanceMode.Canonical);
         RequireArray(reader, 2);
         ReadOnlyMemory<byte> addresses = reader.ReadEncodedValue();
         FdoHashValue hash = FdoHashValue.Decode(reader.ReadEncodedValue());
         reader.ReadEndArray();
-        if (hash.IsHmac || !hash.MatchesDigest(digestAlgorithm, message.EncodedData.Span))
+        if (hash.IsHmac)
         {
-            throw new CryptographicException("The signed FDO 1.1 redirect does not bind the exact TO0 data.");
+            throw new CborContentException("The redirect's TO0 data hash must be an unkeyed digest.");
         }
 
-        ValidateAddresses(addresses);
-        return addresses;
+        ValidateAddresses(addresses, candidates);
+        return (addresses, hash);
     }
 
-    private static void ValidateAddresses(ReadOnlyMemory<byte> encoded)
+    private static void ValidateAddresses(
+        ReadOnlyMemory<byte> encoded, List<FdoRendezvousAddress>? candidates = null)
     {
         var reader = new CborReader(encoded, CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int count || count == 0)
@@ -245,24 +285,27 @@ internal static class Fdo11To0Codec
         for (int i = 0; i < count; i++)
         {
             RequireArray(reader, 4);
-            bool hasIp = reader.PeekState() != CborReaderState.Null;
-            if (hasIp)
+            ReadOnlyMemory<byte>? ip = null;
+            if (reader.PeekState() != CborReaderState.Null)
             {
-                if (ReadBytes(reader).Length is not (4 or 16))
+                ReadOnlyMemory<byte> bytes = ReadBytes(reader);
+                if (bytes.Length is not (4 or 16))
                 {
                     throw new CborContentException("A redirect IP address must contain 4 or 16 bytes.");
                 }
+
+                ip = bytes;
             }
             else
             {
                 reader.ReadNull();
             }
 
-            bool hasDns = reader.PeekState() != CborReaderState.Null;
-            if (hasDns)
+            string? dns = null;
+            if (reader.PeekState() != CborReaderState.Null)
             {
                 if (reader.PeekState() != CborReaderState.TextString ||
-                    Uri.CheckHostName(reader.ReadTextString()) != UriHostNameType.Dns)
+                    Uri.CheckHostName(dns = reader.ReadTextString()) != UriHostNameType.Dns)
                 {
                     throw new CborContentException("A redirect DNS name must be a DNS host name.");
                 }
@@ -272,23 +315,38 @@ internal static class Fdo11To0Codec
                 reader.ReadNull();
             }
 
-            if (!hasIp && !hasDns)
+            if (ip is null && dns is null)
             {
                 throw new CborContentException("A redirect address must carry an IP address or a DNS name.");
             }
 
+            ushort? port = null;
             if (reader.PeekState() == CborReaderState.Null)
             {
                 reader.ReadNull();
             }
-            else if (ReadUnsigned(reader) is 0 or > ushort.MaxValue)
+            else
             {
-                throw new CborContentException("A redirect port must be null or a nonzero uint16.");
+                ulong rawPort = ReadUnsigned(reader);
+                if (rawPort is 0 or > ushort.MaxValue)
+                {
+                    throw new CborContentException("A redirect port must be null or a nonzero uint16.");
+                }
+
+                port = (ushort)rawPort;
             }
 
-            if (ReadUnsigned(reader) is < 1 or > 6)
+            ulong protocol = ReadUnsigned(reader);
+            if (protocol is < 1 or > 6)
             {
                 throw new CborContentException("The FDO 1.1 redirect transport protocol is not defined.");
+            }
+
+            if (candidates is not null && protocol is 3 or 5)
+            {
+                candidates.Add(new FdoRendezvousAddress(
+                    ip, dns, port ?? (protocol == 3 ? (ushort)80 : (ushort)443),
+                    (FdoRendezvousTransportProtocol)protocol));
             }
 
             reader.ReadEndArray();

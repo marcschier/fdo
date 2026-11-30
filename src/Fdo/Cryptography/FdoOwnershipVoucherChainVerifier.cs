@@ -4,7 +4,6 @@ using System;
 using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Serialization;
@@ -80,9 +79,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
             _guid = parsed.DeviceGuid;
             _manufacturerKey = parsed.ManufacturerKey;
             _deviceCertificateChainHash = parsed.CertificateChainHash;
-            _headerInfo = new byte[checked(_guid.Length + Encoding.UTF8.GetByteCount(parsed.DeviceInfo))];
-            _guid.Span.CopyTo(_headerInfo);
-            Encoding.UTF8.GetBytes(parsed.DeviceInfo, _headerInfo.AsSpan(_guid.Length));
+            _headerInfo = FdoOwnershipVoucherHeader.CreateHeaderInfo(_guid.Span, parsed.DeviceInfo);
         }
         else if (_version == FdoProtocolVersion.V20)
         {
@@ -105,10 +102,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
             throw new CborContentException("An ownership voucher header requires an HMAC.");
         }
 
-        byte[] previousHashInput = new byte[checked(_header.Length + encodedHmac.Length)];
-        _header.Span.CopyTo(previousHashInput);
-        encodedHmac.Span.CopyTo(previousHashInput.AsSpan(_header.Length));
-        _previousHashInput = previousHashInput;
+        _previousHashInput = FdoOwnershipVoucherHeader.CreateInitialEntryHashInput(_header.Span, encodedHmac.Span);
         FdoPublicKeyCodec.DecodedKey manufacturer = _keys.Decode(_manufacturerKey);
         _manufacturerKey = manufacturer.Encoded;
         _keyType = manufacturer.KeyType;

@@ -163,7 +163,8 @@ public static class FdoHttp
         ArgumentNullException.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoRendezvousTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes).CreateRendezvousTransport();
+            client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes,
+            device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
         return await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 

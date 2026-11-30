@@ -7,6 +7,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Fdo.Cryptography;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Ownership;
 
@@ -39,6 +40,18 @@ public static class FdoOwnershipVoucherTransfer
         ECDsa currentOwnerSigningKey,
         ECDsa approvedNewOwnerPublicKey) =>
         ExtendCore(encodedZeroEntryVoucher, currentOwnerSigningKey, approvedNewOwnerPublicKey);
+
+    /// <summary>Extends a certificate-backed FDO 1.1 voucher to an approved ECDSA Owner key.</summary>
+    /// <remarks>The host must authorize the voucher and the new key. This method does not persist the result.</remarks>
+    /// <param name="encodedVoucher">The original version-101 voucher, with or without prior entries.</param>
+    /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerPublicKey">The approved public key of the new Owner.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11(
+        ReadOnlyMemory<byte> encodedVoucher,
+        ECDsa currentOwnerSigningKey,
+        ECDsa approvedNewOwnerPublicKey) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, approvedNewOwnerPublicKey,
+            protocolVersion: FdoProtocolVersion.V11);
 
     /// <summary>Extends a voucher to the approved ECDSA key of a leaf-first DER certificate chain.</summary>
     /// <param name="encodedVoucher">The exact bytes of the ownership voucher.</param>
@@ -77,7 +90,8 @@ public static class FdoOwnershipVoucherTransfer
         ReadOnlyMemory<byte> encodedZeroEntryVoucher,
         AsymmetricAlgorithm currentOwnerSigningKey,
         AsymmetricAlgorithm? approvedNewOwnerPublicKey,
-        ReadOnlyMemory<byte>? encodedNewOwnerPublicKey = null)
+        ReadOnlyMemory<byte>? encodedNewOwnerPublicKey = null,
+        FdoProtocolVersion? protocolVersion = null)
     {
         ArgumentNullException.ThrowIfNull(currentOwnerSigningKey);
         if (encodedNewOwnerPublicKey is null)
@@ -94,9 +108,11 @@ public static class FdoOwnershipVoucherTransfer
 
         ReadOnlyMemory<byte> version = reader.ReadEncodedValue();
         var versionReader = new CborReader(version, CborConformanceMode.Canonical);
-        if (versionReader.PeekState() != CborReaderState.UnsignedInteger || versionReader.ReadUInt64() != 200)
+        FdoProtocolVersion expectedVersion = protocolVersion ?? FdoProtocolVersion.V20;
+        if (versionReader.PeekState() != CborReaderState.UnsignedInteger ||
+            versionReader.ReadUInt64() != expectedVersion.Value)
         {
-            throw new CborContentException("The Ownership Voucher must use FDO 2.0.");
+            throw new CborContentException("The Ownership Voucher does not match the selected protocol version.");
         }
 
         ReadOnlyMemory<byte> headerTag = reader.ReadEncodedValue();
@@ -126,7 +142,24 @@ public static class FdoOwnershipVoucherTransfer
         reader.ReadEndArray();
         reader.ReadEndArray();
 
-        FdoOwnershipVoucherHeader header = FdoOwnershipVoucherHeader.Decode(headerTag, cbor);
+        ReadOnlyMemory<byte> headerContents;
+        ReadOnlyMemory<byte> manufacturerKey;
+        byte[] headerInfo;
+        if (expectedVersion == FdoProtocolVersion.V11)
+        {
+            Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(headerTag, cbor);
+            headerContents = header.Contents;
+            manufacturerKey = header.ManufacturerKey;
+            headerInfo = FdoOwnershipVoucherHeader.CreateHeaderInfo(header.DeviceGuid.Span, header.DeviceInfo);
+        }
+        else
+        {
+            FdoOwnershipVoucherHeader header = FdoOwnershipVoucherHeader.Decode(headerTag, cbor);
+            headerContents = header.Contents;
+            manufacturerKey = header.ManufacturerKey;
+            headerInfo = header.CreateHeaderInfo();
+        }
+
         FdoHashValue hmac = FdoHashValue.Decode(encodedHmac);
         FdoHashAlgorithm digest = hmac.Algorithm switch
         {
@@ -135,7 +168,7 @@ public static class FdoOwnershipVoucherTransfer
             _ => throw new CborContentException("An Ownership Voucher header requires an HMAC."),
         };
         var keys = new FdoPublicKeyCodec();
-        using FdoPublicKeyCodec.DecodedKey originalOwner = keys.Decode(header.ManufacturerKey);
+        using FdoPublicKeyCodec.DecodedKey originalOwner = keys.Decode(manufacturerKey);
         using FdoPublicKeyCodec.DecodedKey signingKey =
             keys.Decode(keys.EncodeOwnerKey(currentOwnerSigningKey, originalOwner.KeyType));
         using FdoPublicKeyCodec.DecodedKey newOwner =
@@ -145,7 +178,8 @@ public static class FdoOwnershipVoucherTransfer
             throw new CryptographicException("The new Owner key type and algorithm must match the voucher's current Owner.");
         }
 
-        using (var original = new FdoOwnershipVoucherChainVerifier(headerTag, encodedHmac, entryCount))
+        using (var original = new FdoOwnershipVoucherChainVerifier(
+                   headerTag, encodedHmac, entryCount, version: expectedVersion))
         {
             original.CheckDeviceCertificateChain(certificateChain);
             for (int i = 0; i < entryCount; i++)
@@ -156,10 +190,11 @@ public static class FdoOwnershipVoucherTransfer
             digest = original.CompleteInternalConsistency(signingKey.Encoded) ?? digest;
         }
 
-        FdoHashValue previousHash = FdoHashValue.ComputeDigest(
-            digest, entryCount == 0
-                ? header.CreateInitialEntryHashInput(encodedHmac.Span) : entries[^1].Span);
-        FdoHashValue headerInfoHash = FdoHashValue.ComputeDigest(digest, header.CreateHeaderInfo());
+        ReadOnlyMemory<byte> previous = entryCount == 0
+            ? FdoOwnershipVoucherHeader.CreateInitialEntryHashInput(headerContents.Span, encodedHmac.Span)
+            : entries[^1];
+        FdoHashValue previousHash = FdoHashValue.ComputeDigest(digest, previous.Span);
+        FdoHashValue headerInfoHash = FdoHashValue.ComputeDigest(digest, headerInfo);
         var payloadWriter = new CborWriter(CborConformanceMode.Canonical);
         payloadWriter.WriteStartArray(4);
         payloadWriter.WriteEncodedValue(previousHash.Encode().Span);
@@ -171,9 +206,10 @@ public static class FdoOwnershipVoucherTransfer
         var signatures = new FdoCoseSign1Codec();
         ReadOnlyMemory<byte> entry = signatures.Sign(
             FdoSignatureOperation.OVEntry, originalOwner.Algorithm,
-            currentOwnerSigningKey, payloadWriter.Encode());
+            currentOwnerSigningKey, payloadWriter.Encode(), expectedVersion);
         entries.Add(entry);
-        using (var extended = new FdoOwnershipVoucherChainVerifier(headerTag, encodedHmac, entries.Count))
+        using (var extended = new FdoOwnershipVoucherChainVerifier(
+                   headerTag, encodedHmac, entries.Count, version: expectedVersion))
         {
             for (int i = 0; i < entries.Count; i++)
             {

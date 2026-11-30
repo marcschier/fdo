@@ -277,8 +277,8 @@ public enum FdoRendezvousProtocol
 public sealed class FdoRendezvousServerOptions
 {
     /// <summary>
-    /// Selects the wire version. Defaults to 200. Version 101 currently supports
-    /// Owner registration only and requires a store isolated from version 200.
+    /// Selects the wire version. Defaults to 200. Version 101 supports direct
+    /// certificate-backed exchanges and requires a store isolated from version 200.
     /// </summary>
     public ushort ProtocolVersion { get; init; } = 200;
 

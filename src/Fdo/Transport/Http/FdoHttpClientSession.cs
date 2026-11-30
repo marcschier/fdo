@@ -266,7 +266,8 @@ internal sealed class FdoHttpClientSession
         if (paired && (body.Length > ushort.MaxValue ||
             (Version != FdoProtocolVersion.V20 &&
              !(Version == FdoProtocolVersion.V11 &&
-               Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0))))
+               Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0 or
+                   FdoProtocolKind.TransferOwnership1))))
         {
             throw new ArgumentException(
                 "The selected paired version is not supported or the body exceeds uint16.", nameof(body));

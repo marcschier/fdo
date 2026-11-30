@@ -66,6 +66,11 @@ public sealed class FdoDeviceSession : IDisposable
         ArgumentNullException.ThrowIfNull(options.Metadata.Separator);
         ArgumentNullException.ThrowIfNull(options.Metadata.BinaryFormats);
         ArgumentNullException.ThrowIfNull(options.EnrollmentHandler);
+        if (options.RendezvousResult is { ProtocolVersion: not 200 })
+        {
+            throw new NotSupportedException("The selected TO2 role requires an FDO 2.0 rendezvous result.");
+        }
+
         if (options.AllowRendezvousBypass == (options.RendezvousResult is not null) ||
             (!options.AllowCredentialReuse && options.ReplacementHandler is null) ||
             !options.UseProvisionalPairedProfile)

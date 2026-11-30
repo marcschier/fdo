@@ -164,6 +164,9 @@ internal static class Fdo11VoucherCodec
         _ = ReadChain(chain, hasHash);
     }
 
+    internal static ReadOnlyMemory<byte>[] ReadDeviceCertificates(ReadOnlyMemory<byte> encodedChain) =>
+        ReadChain(Cbor.ValidateAndCopy(encodedChain), hasHash: true);
+
     private static ReadOnlyMemory<byte>[] ReadChain(ReadOnlyMemory<byte> chain, bool hasHash)
     {
         var reader = new CborReader(chain, CborConformanceMode.Canonical);
