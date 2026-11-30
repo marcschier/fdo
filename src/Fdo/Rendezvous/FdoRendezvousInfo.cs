@@ -76,6 +76,24 @@ public sealed class FdoRendezvousDirectiveSet
     public IReadOnlyList<FdoRendezvousDirective> Directives { get; }
 }
 
+/// <summary>One host-defined external rendezvous mechanism from an FDO 1.1 bypass directive.</summary>
+public sealed class Fdo11ExternalRendezvous
+{
+    private readonly byte[] _directive;
+
+    internal Fdo11ExternalRendezvous(string mechanism, ReadOnlyMemory<byte> directive)
+    {
+        Mechanism = mechanism;
+        _directive = directive.ToArray();
+    }
+
+    /// <summary>The untrusted mechanism name. A host must explicitly support it before using the parameters.</summary>
+    public string Mechanism { get; }
+
+    /// <summary>The exact embedded CBOR array, including the mechanism name and its parameters.</summary>
+    public ReadOnlyMemory<byte> EncodedDirective => (byte[])_directive.Clone();
+}
+
 /// <summary>Parses the paired HTTP/HTTPS subset of FDO RendezvousInfo.</summary>
 /// <remarks>
 /// The returned endpoints are untrusted. Parsing performs no DNS lookup,
@@ -173,7 +191,16 @@ public static class FdoRendezvousInfo
         FdoRendezvousProtocol protocol) =>
         new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true, fdo11: true));
 
-    internal static void RequireFdo11DeviceBypass(ReadOnlyMemory<byte> encoded, int directiveIndex)
+    /// <summary>Reads the external mechanism of an FDO 1.1 Device bypass directive, if used.</summary>
+    /// <remarks>Parsing does not authorize or resolve an external mechanism or destination.</remarks>
+    /// <param name="encoded">The encoded FDO 1.1 RendezvousInfo array.</param>
+    /// <param name="directiveIndex">The zero-based index of the selected Device bypass directive.</param>
+    /// <returns>The mechanism and its exact values, or null for a directly addressed directive.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The directive index is outside the encoded array.</exception>
+    /// <exception cref="ArgumentException">The selected directive does not authorize Device bypass.</exception>
+    /// <exception cref="CborContentException">The directive is malformed or has conflicting addresses.</exception>
+    /// <exception cref="NotSupportedException">The directive contains unsupported settings.</exception>
+    public static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(ReadOnlyMemory<byte> encoded, int directiveIndex)
     {
         var cbor = new FdoCborCodec();
         var reader = new CborReader(cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
@@ -191,6 +218,8 @@ public static class FdoRendezvousInfo
         int count = ReadArray(reader, MaxInstructionsPerDirective);
         var seen = new HashSet<byte>();
         bool bypass = false;
+        bool direct = false;
+        Fdo11ExternalRendezvous? external = null;
         for (int i = 0; i < count; i++)
         {
             (byte variable, ReadOnlyMemory<byte> value) = ReadInstruction(reader, cbor, fdo11: true);
@@ -221,6 +250,20 @@ public static class FdoRendezvousInfo
             }
 
             bypass |= variable == 14;
+            switch (variable)
+            {
+                case 2:
+                    _ = ReadIpAddress(new CborReader(value, CborConformanceMode.Strict));
+                    direct = true;
+                    break;
+                case 5:
+                    _ = ReadDnsName(new CborReader(value, CborConformanceMode.Strict));
+                    direct = true;
+                    break;
+                case 15:
+                    external = ReadExternalDirective(value);
+                    break;
+            }
         }
 
         if (!bypass)
@@ -228,6 +271,31 @@ public static class FdoRendezvousInfo
             throw new ArgumentException(
                 "The selected directive does not authorize rendezvous bypass.", nameof(directiveIndex));
         }
+
+        if (direct == (external is not null))
+        {
+            throw new CborContentException("A bypass directive must specify either a direct address or a mechanism.");
+        }
+
+        return external;
+    }
+
+    private static Fdo11ExternalRendezvous ReadExternalDirective(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(encoded, CborConformanceMode.Strict);
+        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not > 0 ||
+            reader.PeekState() != CborReaderState.TextString)
+        {
+            throw new CborContentException("An external rendezvous array must start with a mechanism name.");
+        }
+
+        string mechanism = reader.ReadTextString();
+        if (mechanism.Length == 0)
+        {
+            throw new CborContentException("The external rendezvous mechanism name must not be empty.");
+        }
+
+        return new Fdo11ExternalRendezvous(mechanism, encoded);
     }
 
     private static ReadOnlyCollection<FdoRendezvousDirective> ParseCore(

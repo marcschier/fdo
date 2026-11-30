@@ -86,13 +86,31 @@ public sealed class FdoRendezvousInfoTests
     }
 
     [Test]
+    public async Task Fdo11PreservesExternalBypassParametersButRejectsConflictingAddresses()
+    {
+        byte[] mechanism = Convert.FromHexString("826766697874757265820102");
+        var marker = new Instruction(14, []);
+        var external = new Instruction(15, mechanism);
+
+        Fdo11ExternalRendezvous? result =
+            FdoRendezvousInfo.ReadFdo11BypassDirective(WriteInfo(true, [marker, external]), 0);
+
+        await Assert.That(result?.Mechanism).IsEqualTo("fixture");
+        await Assert.That(result!.EncodedDirective.Span.SequenceEqual(mechanism)).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ReadFdo11BypassDirective(
+            WriteInfo(true, [marker, Dns("device.example"), external]), 0))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ReadFdo11BypassDirective(
+            WriteInfo(true, [marker, Unsigned(15, 1)]), 0))).IsTrue();
+    }
+
+    [Test]
     public async Task Fdo11DoesNotAuthorizeBypassWhenCertificateHashesWouldBeIgnored()
     {
         byte[] encoded = WriteInfo(true,
             [new Instruction(14, []), Dns("device.example"), Value(6, writer => writer.WriteNull())]);
 
         await Assert.That(Throws<NotSupportedException>(() =>
-            FdoRendezvousInfo.RequireFdo11DeviceBypass(encoded, 0))).IsTrue();
+            FdoRendezvousInfo.ReadFdo11BypassDirective(encoded, 0))).IsTrue();
     }
 
     [Test]

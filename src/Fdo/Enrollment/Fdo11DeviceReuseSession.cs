@@ -116,7 +116,7 @@ public sealed class Fdo11DeviceReuseSession
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(credential.EncodedVoucherHeaderTag, new FdoCborCodec());
         if (bypassDirectiveIndex is int index)
         {
-            FdoRendezvousInfo.RequireFdo11DeviceBypass(header.RendezvousInfo, index);
+            _ = FdoRendezvousInfo.ReadFdo11BypassDirective(header.RendezvousInfo, index);
         }
 
         using FdoPublicKeyCodec.DecodedKey manufacturer = keys.Decode(header.ManufacturerKey);
