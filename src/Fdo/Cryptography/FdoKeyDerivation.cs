@@ -21,6 +21,7 @@ internal static class FdoKeyDerivation
     /// <param name="cipherSuite">The numeric cipher suite selected by the Device.</param>
     /// <param name="sharedSecret">The secret produced by the key exchange.</param>
     /// <param name="contextRand">The random bytes included in the key derivation context.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The cipher suite is not defined.</exception>
     public static byte[] DeriveFdo11(int cipherSuite, ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> contextRand)
     {
         (HashAlgorithmName hash, int length) = cipherSuite switch

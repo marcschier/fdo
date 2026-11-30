@@ -6,6 +6,8 @@ using System.Formats.Cbor;
 namespace Fdo.Serialization;
 
 /// <summary>Frames the SigInfo shared by FDO 1.1 TO1 and TO2.</summary>
+/// <param name="Type">The signature type identifier.</param>
+/// <param name="Data">The signature parameters as encoded by the selected scheme.</param>
 internal readonly record struct Fdo11SignatureInfo(int Type, ReadOnlyMemory<byte> Data)
 {
     public static Fdo11SignatureInfo Read(CborReader reader)

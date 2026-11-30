@@ -132,6 +132,7 @@ internal static class Fdo11VoucherCodec
     /// This does not validate the certificates or their trust.
     /// </summary>
     /// <param name="voucher">A structurally valid voucher with an authenticated header.</param>
+    /// <exception cref="InvalidOperationException">The header does not carry a certificate-chain digest.</exception>
     public static void VerifyCertificateChainHash(Voucher voucher)
     {
         FdoHashValue? expected = voucher.Header.CertificateChainHash;
@@ -162,7 +163,7 @@ internal static class Fdo11VoucherCodec
         _ = ReadChain(chain, hasHash);
     }
 
-    private static IReadOnlyList<ReadOnlyMemory<byte>> ReadChain(ReadOnlyMemory<byte> chain, bool hasHash)
+    private static ReadOnlyMemory<byte>[] ReadChain(ReadOnlyMemory<byte> chain, bool hasHash)
     {
         var reader = new CborReader(chain, CborConformanceMode.Canonical);
         if (reader.PeekState() == CborReaderState.Null)

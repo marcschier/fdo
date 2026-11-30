@@ -62,6 +62,7 @@ internal static class FdoCoseSigningInput
     /// <param name="protectedHeader">The encoded COSE protected headers.</param>
     /// <param name="payload">The payload of the FDO message.</param>
     /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The selected protocol version is not supported.</exception>
     public static byte[] CreateToBeSigned(
         FdoSignatureOperation operation,
         ReadOnlySpan<byte> protectedHeader,

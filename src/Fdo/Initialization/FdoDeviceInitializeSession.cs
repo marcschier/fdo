@@ -251,7 +251,6 @@ public sealed class FdoDeviceInitializeSession
     private readonly ReadOnlyMemory<byte> _appStart;
     private readonly int _deviceKeyType;
     private readonly ushort _maxMessageSize;
-    private readonly ushort _protocolVersion;
     private int _started;
 
     /// <summary>Creates a single-use Device Initialize session.</summary>
@@ -275,8 +274,8 @@ public sealed class FdoDeviceInitializeSession
         _deviceKeyType = FdoInitializationFields.GetKeyType(options.AttestationKey);
         _handler = options.Handler;
         _maxMessageSize = options.MaxMessageSize;
-        _protocolVersion = options.ProtocolVersion;
-        _appStart = _protocolVersion == 101
+        WireVersion = options.ProtocolVersion;
+        _appStart = WireVersion == 101
             ? _codec.EncodeFdo11AppStart(options.EncodedDeviceMfgInfo)
             : _codec.EncodeAppStart(new FdoDeviceInitializeCodec.AppStart(
                 new byte[] { (byte)FdoKnownCapabilities.Fdo20 }, Array.Empty<string>(), options.EncodedDeviceMfgInfo));
@@ -287,7 +286,7 @@ public sealed class FdoDeviceInitializeSession
     /// <summary>The local identifier for this Device run.</summary>
     public Guid RunId { get; }
 
-    internal ushort WireVersion => _protocolVersion;
+    internal ushort WireVersion { get; }
 
     /// <summary>Whether the authorization and reservation callback started.</summary>
     public bool ReservationStarted { get; private set; }
@@ -349,7 +348,7 @@ public sealed class FdoDeviceInitializeSession
         cancellationToken.ThrowIfCancellationRequested();
 
         FdoDeviceInitializeResponse response = await transport.SendAsync(
-            _protocolVersion, FdoDeviceInitializeMessageType.AppStart, _appStart, cancellationToken).ConfigureAwait(false);
+            WireVersion, FdoDeviceInitializeMessageType.AppStart, _appStart, cancellationToken).ConfigureAwait(false);
         ReadOnlyMemory<byte> body = RequireResponse(response, FdoDeviceInitializeMessageType.SetCredentials);
         InitializeHeader header = ReadHeader(body);
         int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
@@ -362,7 +361,7 @@ public sealed class FdoDeviceInitializeSession
         FdoHashValue manufacturerHash = FdoHashValue.ComputeDigest(
             FdoInitializationFields.DigestAlgorithm(expected), header.ManufacturerKey.Span);
         var credential = new FdoDeviceInitializeCredential(
-            RunId, _protocolVersion, header.DeviceInfo, header.Guid, header.RendezvousInfo,
+            RunId, WireVersion, header.DeviceInfo, header.Guid, header.RendezvousInfo,
             header.EncodedTag, manufacturerHash, algorithm, secret);
         cancellationToken.ThrowIfCancellationRequested();
         StagingStarted = true;
@@ -378,7 +377,7 @@ public sealed class FdoDeviceInitializeSession
         cancellationToken.ThrowIfCancellationRequested();
         SetHmacSendStarted = true;
         response = await transport.SendAsync(
-            _protocolVersion, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
+            WireVersion, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
         body = RequireResponse(response, FdoDeviceInitializeMessageType.Done);
         _codec.DecodeDone(body);
         DoneReceived = true;
@@ -391,7 +390,7 @@ public sealed class FdoDeviceInitializeSession
 
     private InitializeHeader ReadHeader(ReadOnlyMemory<byte> body)
     {
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             Fdo11VoucherHeader header11 = _codec.DecodeFdo11SetCredentials(body);
             if (header11.CertificateChainHash is null)
@@ -421,7 +420,7 @@ public sealed class FdoDeviceInitializeSession
         FdoDeviceInitializeMessageType expected)
     {
         ArgumentNullException.ThrowIfNull(response);
-        if (response.ProtocolVersion != _protocolVersion || response.MessageType != expected)
+        if (response.ProtocolVersion != WireVersion || response.MessageType != expected)
         {
             throw new CborContentException("The Device Initialize response version or message type is unexpected.");
         }

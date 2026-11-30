@@ -133,7 +133,7 @@ internal sealed class FdoErrorMessageCodec
 
         switch (reader.ReadTag())
         {
-            case (CborTag)0:
+            case CborTag.DateTimeString:
                 if (reader.PeekState() != CborReaderState.TextString)
                 {
                     throw new CborContentException("A tagged FDO 1.1 UTC timestamp must contain a text string.");
@@ -142,7 +142,7 @@ internal sealed class FdoErrorMessageCodec
                 reader.Reset(encoded);
                 _ = reader.ReadDateTimeOffset();
                 break;
-            case (CborTag)1:
+            case CborTag.UnixTimeSeconds:
                 _ = ReadUnsigned(reader, ulong.MaxValue, "timestamp");
                 break;
             default:

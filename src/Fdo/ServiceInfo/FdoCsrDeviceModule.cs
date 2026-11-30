@@ -125,7 +125,7 @@ internal sealed class FdoCsrDeviceModule : IFdoDeviceServiceInfoModule, IDisposa
                 cancellationToken.ThrowIfCancellationRequested();
                 IReadOnlyList<Entry> response = Process(messageName, encodedValue);
                 completed = true;
-                return new ValueTask<IReadOnlyList<Entry>>(response);
+                return ValueTask.FromResult(response);
             }
             finally
             {

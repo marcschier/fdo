@@ -15,7 +15,7 @@ public sealed class Fdo11StreamFramingTests
     [Test]
     public async Task FragmentedReadsReturnConsecutiveFramesAndThenCleanEof()
     {
-        using var stream = new FragmentedMemoryStream();
+        await using var stream = new FragmentedMemoryStream();
         byte[] firstToken = Convert.FromHexString("4200FF");
         byte[] firstBody = Convert.FromHexString("80");
         var bodyWriter = new CborWriter();
@@ -43,7 +43,7 @@ public sealed class Fdo11StreamFramingTests
     [Arguments("8508181E1865A0")]
     public async Task MidFrameEofIsNotCleanEof(string hex)
     {
-        using var stream = new MemoryStream(Convert.FromHexString(hex));
+        await using var stream = new MemoryStream(Convert.FromHexString(hex));
         await Assert.That(await ReadThrowsAsync<EndOfStreamException>(stream)).IsTrue();
     }
 
@@ -55,7 +55,7 @@ public sealed class Fdo11StreamFramingTests
     [Arguments("85060000")]
     public async Task MalformedLengthPrefixIsRejectedWithoutReadingTheBody(string hex)
     {
-        using var stream = new MemoryStream(Convert.FromHexString(hex + "181E1865A080"));
+        await using var stream = new MemoryStream(Convert.FromHexString(hex + "181E1865A080"));
         await Assert.That(await ReadThrowsAsync<CborContentException>(stream)).IsTrue();
         await Assert.That(stream.Position).IsEqualTo(4L);
     }
@@ -65,7 +65,7 @@ public sealed class Fdo11StreamFramingTests
     {
         ReadOnlyMemory<byte> bytes = new FdoCborCodec().EncodeStreamMessage(
             30, FdoProtocolVersion.V20, null, Convert.FromHexString("80"));
-        using var stream = new MemoryStream(bytes.ToArray());
+        await using var stream = new MemoryStream(bytes.ToArray());
         await Assert.That(await ReadThrowsAsync<CborContentException>(stream)).IsTrue();
     }
 

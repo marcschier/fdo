@@ -246,7 +246,6 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     private readonly FdoDeviceInitializeCodec _codec = new();
     private readonly IFdoManufacturerInitializeHandler _handler;
     private readonly ushort _maxMessageSize;
-    private readonly ushort _protocolVersion;
     private ReadOnlyMemory<byte> _deviceGuid;
     private ReadOnlyMemory<byte> _headerTag;
     private ReadOnlyMemory<byte> _chain;
@@ -275,14 +274,14 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
 
         _handler = options.Handler;
         _maxMessageSize = options.MaxMessageSize;
-        _protocolVersion = options.ProtocolVersion;
+        WireVersion = options.ProtocolVersion;
         RunId = Guid.NewGuid();
     }
 
     /// <summary>The local identifier for this manufacturing run.</summary>
     public Guid RunId { get; }
 
-    internal ushort WireVersion => _protocolVersion;
+    internal ushort WireVersion { get; }
 
     /// <summary>Whether the authorization and reservation callback started.</summary>
     public bool PreparationStarted { get; private set; }
@@ -338,7 +337,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
             FdoDeviceInitializeMessageType expected = _phase == Phase.AppStart
                 ? FdoDeviceInitializeMessageType.AppStart
                 : FdoDeviceInitializeMessageType.SetHmac;
-            if (protocolVersion != _protocolVersion || messageType != expected)
+            if (protocolVersion != WireVersion || messageType != expected)
             {
                 throw new CborContentException("The Device Initialize request version or message type is unexpected.");
             }
@@ -426,15 +425,15 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        FdoDeviceInitializeCodec.AppStart message = _protocolVersion == 101
+        FdoDeviceInitializeCodec.AppStart message = WireVersion == 101
             ? new FdoDeviceInitializeCodec.AppStart(default, Array.Empty<string>(), _codec.DecodeFdo11AppStart(body))
             : _codec.DecodeAppStart(body);
-        if (_protocolVersion == 200)
+        if (WireVersion == 200)
         {
             FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
         }
 
-        var request = new FdoManufacturerInitializeRequest(RunId, _protocolVersion, message);
+        var request = new FdoManufacturerInitializeRequest(RunId, WireVersion, message);
         PreparationStarted = true;
         FdoManufacturerInitializeProposal proposal = await _handler.AuthorizeAndPrepareAsync(
             request, cancellationToken).ConfigureAwait(false)
@@ -445,7 +444,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         _headerTag = proposal.EncodedVoucherHeaderTag;
         _chain = proposal.EncodedDeviceCertificateChain;
         ReadOnlyMemory<byte> encoded;
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             var header = Fdo11VoucherHeader.Decode(_headerTag, new FdoCborCodec());
             _deviceGuid = header.DeviceGuid;
@@ -475,7 +474,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         }
 
         _phase = Phase.SetHmac;
-        return new FdoDeviceInitializeResponse(_protocolVersion, FdoDeviceInitializeMessageType.SetCredentials, encoded);
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.SetCredentials, encoded);
     }
 
     private async ValueTask<FdoDeviceInitializeResponse> ProcessSetHmacAsync(
@@ -488,7 +487,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
             throw new CryptographicException("The Device supplied an unexpected voucher HMAC algorithm.");
         }
 
-        ReadOnlyMemory<byte> encoded = _protocolVersion == 101
+        ReadOnlyMemory<byte> encoded = WireVersion == 101
             ? Fdo11VoucherCodec.EncodeNew(_headerTag, hmac, _chain)
             : FdoInitializationFields.CreateVoucher(_headerTag, hmac, _chain);
         var voucher = new FdoManufacturerInitializeVoucher(
@@ -498,7 +497,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         PersistedVoucher = voucher;
         cancellationToken.ThrowIfCancellationRequested();
         _phase = Phase.Complete;
-        return new FdoDeviceInitializeResponse(_protocolVersion, FdoDeviceInitializeMessageType.Done, _codec.EncodeDone());
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.Done, _codec.EncodeDone());
     }
 
     private void RequireUsable()

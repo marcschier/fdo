@@ -36,7 +36,6 @@ public sealed class FdoRendezvousServerSession : IDisposable
     private readonly uint _maxWaitSeconds;
     private readonly int _maxVoucherEntries;
     private readonly ushort _maxMessageSize;
-    private readonly ushort _protocolVersion;
     private readonly bool _allowMultipleRedirects;
     private FdoRendezvousRegistrationRecord[]? _lookupRecords;
     private int _nextBlobIndex;
@@ -64,8 +63,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "Rendezvous supports versions 101 and 200.");
         }
 
-        _protocolVersion = options.ProtocolVersion;
-        if (_protocolVersion == 200 && !options.UseProvisionalPairedProfile)
+        WireVersion = options.ProtocolVersion;
+        if (WireVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
         }
@@ -75,7 +74,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
             throw new ArgumentOutOfRangeException(nameof(protocol));
         }
 
-        if (_protocolVersion == 101 &&
+        if (WireVersion == 101 &&
             (protocol != FdoRendezvousProtocol.OwnerRegistration ||
              options.AllowMultipleDelegatedRedirects || options.DelegateOfflineRevocation is not null))
         {
@@ -123,7 +122,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
     /// <summary>The rendezvous protocol accepted by this session.</summary>
     public FdoRendezvousProtocol Protocol { get; }
-    internal ushort WireVersion => _protocolVersion;
+    internal ushort WireVersion { get; }
 
     /// <summary>Whether the registration store callback started.</summary>
     public bool RegistrationWriteStarted { get; private set; }
@@ -188,7 +187,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (protocolVersion != _protocolVersion || messageType != ExpectedRequest())
+            if (protocolVersion != WireVersion || messageType != ExpectedRequest())
             {
                 throw new CborContentException("The rendezvous request version or message type is unexpected.");
             }
@@ -278,7 +277,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             Fdo11To0Codec.ReadHello(body);
             cancellationToken.ThrowIfCancellationRequested();
@@ -324,7 +323,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         IPAddress? observedSource,
         CancellationToken cancellationToken)
     {
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             return await ProcessFdo11OwnerSignAsync(body, cancellationToken).ConfigureAwait(false);
         }
@@ -443,8 +442,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
         uint accepted = (uint)Math.Min(lifetime, remaining);
         _phase = Phase.Complete;
         return new FdoRendezvousResponse(
-            _protocolVersion, FdoRendezvousMessageType.AcceptOwner,
-            _protocolVersion == 101 ? Fdo11To0Codec.EncodeAcceptOwner(accepted) : _codec.EncodeAcceptOwner(accepted));
+            WireVersion, FdoRendezvousMessageType.AcceptOwner,
+            WireVersion == 101 ? Fdo11To0Codec.EncodeAcceptOwner(accepted) : _codec.EncodeAcceptOwner(accepted));
     }
 
     private async ValueTask<FdoRendezvousResponse> ProcessDeviceProofAsync(

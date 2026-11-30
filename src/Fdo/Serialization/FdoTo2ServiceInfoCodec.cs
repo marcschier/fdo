@@ -30,6 +30,7 @@ internal sealed class FdoTo2ServiceInfoCodec
 
     /// <summary>Reads the 1.1 replacement HMAC and Owner ServiceInfo receive limit.</summary>
     /// <param name="encoded">The authenticated and decrypted Ready body.</param>
+    /// <exception cref="CborContentException">The replacement HMAC does not use a keyed algorithm.</exception>
     public Fdo11DeviceReady DecodeFdo11DeviceReady(ReadOnlyMemory<byte> encoded)
     {
         var reader = CreateReader(encoded);
@@ -56,6 +57,7 @@ internal sealed class FdoTo2ServiceInfoCodec
     /// <summary>Writes the 1.1 Device Ready body without a 2.0 setup nonce.</summary>
     /// <param name="replacementHmac">A replacement voucher HMAC, or null for credential reuse.</param>
     /// <param name="maxOwnerServiceInfoSize">The receive limit, or null for the protocol default.</param>
+    /// <exception cref="ArgumentException">The replacement HMAC does not use a keyed algorithm.</exception>
     public ReadOnlyMemory<byte> EncodeFdo11DeviceReady(
         FdoHashValue? replacementHmac, ushort? maxOwnerServiceInfoSize)
     {

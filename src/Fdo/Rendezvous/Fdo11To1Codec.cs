@@ -17,8 +17,9 @@ internal static class Fdo11To1Codec
     private static readonly FdoCborCodec Cbor = new();
     private static readonly FdoCoseSign1Codec Signatures = new();
 
-    // Both messages contain a 16-byte identifier followed by SigInfo. The
-    // calling role decides whether the identifier is a GUID or a challenge.
+    /// <summary>Writes the Device GUID and signature information for HelloRV.</summary>
+    /// <param name="deviceGuid">The 16-byte Device GUID.</param>
+    /// <param name="offer">The Device signature information.</param>
     public static ReadOnlyMemory<byte> EncodeHello(ReadOnlySpan<byte> deviceGuid, Fdo11SignatureInfo offer) =>
         Encode(deviceGuid, offer);
 
@@ -80,6 +81,8 @@ internal static class Fdo11To1Codec
     /// <param name="nonce">The challenge issued for this session.</param>
     /// <param name="key">The attestation public key bound to the registration.</param>
     /// <param name="algorithm">The ECDSA algorithm selected for this proof.</param>
+    /// <exception cref="CborContentException">The proof does not contain the required claims.</exception>
+    /// <exception cref="CryptographicException">The proof nonce or UEID does not match the session.</exception>
     public static void VerifyEcdsaProof(
         ReadOnlyMemory<byte> encoded, ReadOnlySpan<byte> guid, ReadOnlySpan<byte> nonce,
         ECDsa key, FdoCoseSignatureAlgorithm algorithm)

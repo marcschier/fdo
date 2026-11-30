@@ -88,6 +88,7 @@ internal static class Fdo11To0Codec
     /// <param name="waitSeconds">The requested registration duration.</param>
     /// <param name="nonce">The nonce received in TO0.HelloAck.</param>
     /// <param name="maxVoucherEntries">The host's voucher-chain limit.</param>
+    /// <exception cref="ArgumentException">The nonce is not 16 bytes.</exception>
     public static ReadOnlyMemory<byte> EncodeOwnerSignData(
         ReadOnlyMemory<byte> encodedVoucher, uint waitSeconds, ReadOnlySpan<byte> nonce, int maxVoucherEntries)
     {
@@ -114,6 +115,7 @@ internal static class Fdo11To0Codec
     /// <param name="encodedData">The bytes the Owner used to make the redirect's TO0 data hash.</param>
     /// <param name="encodedRedirect">The complete tagged COSE_Sign1 redirect.</param>
     /// <param name="maxVoucherEntries">The host's voucher-chain limit.</param>
+    /// <exception cref="CborContentException">The complete message exceeds the encoded byte limit.</exception>
     public static ReadOnlyMemory<byte> EncodeOwnerSign(
         ReadOnlyMemory<byte> encodedData, ReadOnlyMemory<byte> encodedRedirect, int maxVoucherEntries)
     {
@@ -160,6 +162,7 @@ internal static class Fdo11To0Codec
     /// <param name="ownerKey">The private key for the final Owner in the voucher.</param>
     /// <param name="signatureAlgorithm">The COSE algorithm selected for that key.</param>
     /// <param name="digestAlgorithm">The digest algorithm selected for this voucher.</param>
+    /// <exception cref="CborContentException">The redirect payload exceeds the encoded byte limit.</exception>
     public static ReadOnlyMemory<byte> SignRedirect(
         ReadOnlyMemory<byte> encodedAddresses,
         ReadOnlyMemory<byte> encodedData,

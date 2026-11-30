@@ -1018,14 +1018,17 @@ public sealed class FdoDeviceInitializeSessionTests
 
             ManufacturerReserved = true;
             ProposalCount++;
-            FdoManufacturerInitializeProposal proposal = _protocolVersion == 101
-                ? FdoManufacturerInitializeProposal.CreateFdo11(
-                    "test-device", ManufacturerKey, Certificates, Convert.FromHexString("818182054A696C6F63616C686F7374"))
-                : RsaManufacturerKey is RSA rsa
-                    ? FdoManufacturerInitializeProposal.CreateRsa(
-                        "test-device", rsa, Certificates, RestrictedRsa, ProposalRendezvous)
-                    : FdoManufacturerInitializeProposal.Create(
-                        "test-device", ManufacturerKey, Certificates, ProposalRendezvous);
+            if (_protocolVersion == 101)
+            {
+                return ValueTask.FromResult(FdoManufacturerInitializeProposal.CreateFdo11(
+                    "test-device", ManufacturerKey, Certificates, Convert.FromHexString("818182054A696C6F63616C686F7374")));
+            }
+
+            FdoManufacturerInitializeProposal proposal = RsaManufacturerKey is RSA rsa
+                ? FdoManufacturerInitializeProposal.CreateRsa(
+                    "test-device", rsa, Certificates, RestrictedRsa, ProposalRendezvous)
+                : FdoManufacturerInitializeProposal.Create(
+                    "test-device", ManufacturerKey, Certificates, ProposalRendezvous);
             return ValueTask.FromResult(proposal);
         }
 

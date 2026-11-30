@@ -86,14 +86,13 @@ public sealed class FdoOwnerRendezvousSession
     private readonly FdoRendezvousAddress[]? _additionalAddresses;
     private readonly uint _waitSeconds;
     private readonly ushort _maxMessageSize;
-    private readonly ushort _protocolVersion;
     private readonly ReadOnlyMemory<byte> _delegateChain;
     private readonly TimeProvider? _delegateTime;
     private readonly FdoDelegateOfflineRevocationPolicy? _delegateOfflineRevocation;
     private int _started;
 
     internal bool IsStarted => Volatile.Read(ref _started) != 0;
-    internal ushort WireVersion => _protocolVersion;
+    internal ushort WireVersion { get; }
 
     /// <summary>Snapshots and verifies the voucher and configured trust material.</summary>
     /// <param name="options">The configuration for this operation.</param>
@@ -108,8 +107,8 @@ public sealed class FdoOwnerRendezvousSession
             throw new ArgumentOutOfRangeException(nameof(options), "TO0 supports versions 101 and 200.");
         }
 
-        _protocolVersion = options.ProtocolVersion;
-        if (_protocolVersion == 200 && !options.UseProvisionalPairedProfile)
+        WireVersion = options.ProtocolVersion;
+        if (WireVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
         }
@@ -128,7 +127,7 @@ public sealed class FdoOwnerRendezvousSession
             throw new ArgumentException("Delegated TO0 requires both certificates and a host clock.", nameof(options));
         }
 
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             if (options.DelegateCertificates is not null || options.AdditionalOwnerAddresses is { Count: > 0 })
             {
@@ -218,7 +217,7 @@ public sealed class FdoOwnerRendezvousSession
             throw new InvalidOperationException("The Owner rendezvous session has already been started.");
         }
 
-        if (_protocolVersion == 101)
+        if (WireVersion == 101)
         {
             return await RunFdo11Async(transport, cancellationToken).ConfigureAwait(false);
         }

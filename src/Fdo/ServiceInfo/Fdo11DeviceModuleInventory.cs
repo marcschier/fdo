@@ -17,12 +17,10 @@ internal static class Fdo11DeviceModuleInventory
     /// </summary>
     /// <param name="metadata">The host's Device inventory metadata.</param>
     /// <param name="moduleCount">The total number of module names that will follow.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The module count is negative.</exception>
     public static IReadOnlyList<Entry> EncodeMetadata(FdoDeviceMetadata metadata, int moduleCount)
     {
-        if (moduleCount < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(moduleCount));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegative(moduleCount);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteUInt32((uint)moduleCount);
@@ -43,6 +41,7 @@ internal static class Fdo11DeviceModuleInventory
     /// <param name="modules">The complete ordered module inventory.</param>
     /// <param name="offset">The zero-based index of the first name in this range.</param>
     /// <param name="count">The number of names to include.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The offset or count is outside the inventory.</exception>
     public static Entry EncodeModuleRange(IReadOnlyList<string> modules, int offset, int count)
     {
         if (offset < 0 || offset > modules.Count)
@@ -70,10 +69,7 @@ internal static class Fdo11DeviceModuleInventory
 
     public static IReadOnlyList<string> Read(IReadOnlyList<Entry> entries, int maxModules)
     {
-        if (maxModules < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxModules));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegative(maxModules);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var modules = new Dictionary<int, string>();

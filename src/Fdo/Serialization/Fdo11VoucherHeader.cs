@@ -8,6 +8,13 @@ using Fdo.Transport;
 namespace Fdo.Serialization;
 
 /// <summary>Reads an FDO 1.1 voucher header without authenticating its contents.</summary>
+/// <param name="EncodedTag">The original header and its byte-string wrapper.</param>
+/// <param name="Contents">The original header without its wrapper.</param>
+/// <param name="DeviceGuid">The Device GUID in wire order.</param>
+/// <param name="RendezvousInfo">The encoded RendezvousInfo.</param>
+/// <param name="DeviceInfo">The manufacturer's device information.</param>
+/// <param name="ManufacturerKey">The encoded initial Owner key.</param>
+/// <param name="CertificateChainHash">The certificate-chain digest, or null for a voucher without a chain.</param>
 internal sealed record Fdo11VoucherHeader(
     ReadOnlyMemory<byte> EncodedTag,
     ReadOnlyMemory<byte> Contents,
