@@ -14,7 +14,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Serves one opt-in FDO 1.1 TO2 reuse exchange using ECDSA, ECDH, and AES-128-GCM.</summary>
+/// <summary>Serves one opt-in FDO 1.1 TO2 reuse exchange using ECDSA, ECDH, and AEAD.</summary>
 /// <remarks>
 /// The host explicitly authorizes reuse by creating this session and retains the signing key.
 /// The host supplies a dedicated transport context and stops using it after any failure.
@@ -25,7 +25,6 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 {
     private const ushort Version = 101;
     private const ushort ServiceInfoLimit = 1300;
-    private const FdoCoseAeadAlgorithm Cipher = FdoCoseAeadAlgorithm.A128Gcm;
     private readonly object _sync = new();
     private readonly Fdo11VoucherCodec.Voucher _voucher;
     private readonly ECDsa _signingKey;
@@ -41,6 +40,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private byte[] _ownerNonce = [];
     private ReadOnlyMemory<byte> _setupNonce;
     private FdoEcdhKeyExchange? _exchange;
+    private FdoCoseAeadAlgorithm _cipher;
     private Fdo11To2AeadChannel? _channel;
     private FdoTo2ServiceInfoState? _serviceState;
     private readonly ECDsa? _replacementKey;
@@ -149,10 +149,20 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
         FdoKeyExchangeSuite expected = _deviceAlgorithm == FdoCoseSignatureAlgorithm.ES256
             ? FdoKeyExchangeSuite.Ecdh256 : FdoKeyExchangeSuite.Ecdh384;
-        if (hello.CipherSuite != (int)Cipher || hello.KeyExchangeSuite != expected ||
-            hello.SignatureInfo.Type != (int)_deviceAlgorithm)
+        if (hello.KeyExchangeSuite != expected || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
-            throw new NotSupportedException("The reuse Owner requires matching ECDH and AES-128-GCM.");
+            throw new NotSupportedException("The FDO 1.1 Owner requires matching ECDH and ECDSA attestation.");
+        }
+
+        _cipher = (FdoCoseAeadAlgorithm)hello.CipherSuite;
+        if (!Fdo11To2AeadChannel.IsCipher(_cipher))
+        {
+            throw new NotSupportedException("The selected FDO 1.1 cipher is not implemented.");
+        }
+
+        if (!FdoCoseAead.IsSupported(_cipher))
+        {
+            throw new PlatformNotSupportedException("The selected FDO 1.1 cipher is unavailable on this platform.");
         }
 
         _ownerNonce = FdoRandom.GetBytes(16);
@@ -186,20 +196,10 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
             body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm);
         _setupNonce = proof.SetupNonce;
-        byte[] secret = _exchange!.DeriveSharedSecret(proof.KeyExchange.Span);
-        Span<byte> key = stackalloc byte[16];
-        try
-        {
-            FdoKeyDerivation.Derive(secret, ReadOnlySpan<byte>.Empty, HashAlgorithmName.SHA256, key);
-            _channel = new Fdo11To2AeadChannel(FdoTo2PairedRole.Owner, Cipher, key, _deviceMessageLimit);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(secret);
-            _exchange.Dispose();
-            _exchange = null;
-        }
+        using FdoEcdhKeyExchange exchange = _exchange!;
+        _exchange = null;
+        _channel = Fdo11To2AeadChannel.CreateForEcdh(
+            FdoTo2PairedRole.Owner, _cipher, exchange, proof.KeyExchange.Span, _deviceMessageLimit);
 
         ReadOnlyMemory<byte> setup;
         if (_replacementKey is { } replacementKey)

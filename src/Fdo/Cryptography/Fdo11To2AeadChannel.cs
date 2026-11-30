@@ -49,6 +49,33 @@ internal sealed class Fdo11To2AeadChannel : IFdoTo2PairedChannel
         _key = key.ToArray();
     }
 
+    internal static bool IsCipher(FdoCoseAeadAlgorithm suite) =>
+        suite is FdoCoseAeadAlgorithm.A128Gcm or FdoCoseAeadAlgorithm.A256Gcm or
+            FdoCoseAeadAlgorithm.AesCcm16_128_128 or FdoCoseAeadAlgorithm.AesCcm16_128_256 or
+            FdoCoseAeadAlgorithm.AesCcm64_128_128 or FdoCoseAeadAlgorithm.AesCcm64_128_256;
+
+    internal static Fdo11To2AeadChannel CreateForEcdh(
+        FdoTo2PairedRole role, FdoCoseAeadAlgorithm cipher, FdoEcdhKeyExchange exchange,
+        ReadOnlySpan<byte> peerParameter, int maxEncodedBytes = ushort.MaxValue)
+    {
+        byte[] secret = exchange.DeriveSharedSecret(peerParameter);
+        byte[]? key = null;
+        try
+        {
+            key = FdoKeyDerivation.DeriveFdo11((int)cipher, secret, ReadOnlySpan<byte>.Empty);
+            return new Fdo11To2AeadChannel(role, cipher, key, maxEncodedBytes);
+        }
+        finally
+        {
+            if (key is not null)
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+
+            CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+
     /// <inheritdoc/>
     public long GetSealedLength(int plaintextLength) =>
         FdoCoseEncrypt0Codec.GetEncodedLength(_algorithm, plaintextLength);

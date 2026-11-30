@@ -28,14 +28,21 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false, false, false, false)]
-    [Arguments(false, true, false, false)]
-    [Arguments(true, false, false, false)]
-    [Arguments(false, false, true, false)]
-    [Arguments(false, true, true, false)]
-    [Arguments(false, false, false, true)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(false, true, false, false, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(true, false, false, false, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(false, false, true, false, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(false, true, true, false, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(false, false, false, true, Fdo11AeadCipherSuite.A128Gcm)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.A256Gcm)]
+    [Arguments(false, false, true, false, Fdo11AeadCipherSuite.A256Gcm)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm16_128_128)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm16_128_256)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm64_128_128)]
+    [Arguments(false, false, false, false, Fdo11AeadCipherSuite.AesCcm64_128_256)]
     public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(
-        bool replaceChallenge, bool tamperDone2, bool replaceCredential, bool splitInventory)
+        bool replaceChallenge, bool tamperDone2, bool replaceCredential, bool splitInventory,
+        Fdo11AeadCipherSuite cipher)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -129,16 +136,16 @@ public sealed class Fdo11To0CodecTests
             await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
             await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
             await CheckProtectedExchangeAsync(keys, transferred, header, result, secret, tamperDone2,
-                replaceCredential, splitInventory);
+                replaceCredential, splitInventory, cipher);
         }
     }
 
     private static async Task CheckProtectedExchangeAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
         FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2, bool replaceCredential,
-        bool splitInventory)
+        bool splitInventory, Fdo11AeadCipherSuite cipher)
     {
-        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        if (!FdoCoseAead.IsSupported((FdoCoseAeadAlgorithm)cipher))
         {
             return;
         }
@@ -149,13 +156,13 @@ public sealed class Fdo11To0CodecTests
             FdoDeviceHmacAlgorithm.HmacSha256, secret);
         if (replaceCredential)
         {
-            await CheckReplacementAsync(keys, transferred, header, result, credential, tamperDone2);
+            await CheckReplacementAsync(keys, transferred, header, result, credential, tamperDone2, cipher);
             return;
         }
 
         string deviceName = splitInventory ? new string('d', 1200) : "fixture";
         var device = new Fdo11DeviceReuseSession(credential, result, keys.DeviceSigningKey,
-            new FdoDeviceMetadata("linux", "x64", "1", deviceName, ":", "elf"));
+            new FdoDeviceMetadata("linux", "x64", "1", deviceName, ":", "elf"), cipher);
         using var owner = new Fdo11OwnerReuseSession(
             transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
@@ -171,6 +178,7 @@ public sealed class Fdo11To0CodecTests
         {
         }
 
+        await Assert.That(transport.OfferedCipher).IsEqualTo((int?)cipher);
         await Assert.That(transport.DeviceServiceInfoRequests).IsEqualTo(splitInventory ? 2 : 1);
         await Assert.That(transport.SentDone2).IsTrue();
         await Assert.That(completed).IsEqualTo(!tamperDone2);
@@ -178,7 +186,8 @@ public sealed class Fdo11To0CodecTests
 
     private static async Task CheckReplacementAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
-        FdoDeviceRendezvousResult result, FdoDeviceInitializeCredential credential, bool tamperDone2)
+        FdoDeviceRendezvousResult result, FdoDeviceInitializeCredential credential, bool tamperDone2,
+        Fdo11AeadCipherSuite cipher)
     {
         using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var host = new ReplacementFixture();
@@ -186,7 +195,7 @@ public sealed class Fdo11To0CodecTests
             transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host);
         var device = new Fdo11DeviceReplacementSession(credential, result, keys.DeviceSigningKey,
-            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"), host);
+            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"), host, cipher);
         var transport = new ReuseTransport(owner.ProcessAsync, tamperDone2);
         try
         {
@@ -196,6 +205,7 @@ public sealed class Fdo11To0CodecTests
         {
         }
 
+        await Assert.That(transport.OfferedCipher).IsEqualTo((int?)cipher);
         await Assert.That(transport.SentDone2).IsTrue();
         await Assert.That(device.Done2Authenticated).IsEqualTo(!tamperDone2);
         await Assert.That(device.ActivatedReplacement).IsNotNull();
@@ -314,12 +324,18 @@ public sealed class Fdo11To0CodecTests
     {
         public bool SentDone2 { get; private set; }
         public int DeviceServiceInfoRequests { get; private set; }
+        public int? OfferedCipher { get; private set; }
 
         public async ValueTask<FdoOwnerResponse> SendAsync(
             ushort protocolVersion, FdoTo2MessageType messageType,
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (messageType == FdoTo2MessageType.HelloDevice11)
+            {
+                OfferedCipher = Fdo11To2HelloCodec.Decode(encodedBody).CipherSuite;
+            }
+
             if (messageType == FdoTo2MessageType.DeviceServiceInfo11)
             {
                 DeviceServiceInfoRequests++;

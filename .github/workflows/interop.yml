@@ -41,6 +41,10 @@ jobs:
             id: fdo11-replace
             builder: build-go-peer-v11.sh
             mode: --fdo11-replace
+          - name: FDO 1.1 upstream peer (TO2 replacement, AES-256-GCM)
+            id: fdo11-replace-gcm256
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-gcm256
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

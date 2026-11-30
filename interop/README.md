@@ -29,7 +29,8 @@ following it. It did not exercise a Go Owner registering with .NET Rendezvous.
 The **Go peer interoperability** workflow runs each mode as a separate job.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential
-reuse. The probe checks Device activation and authenticated `Done2` using
+reuse and with AES-128-GCM. Pass `--fdo11-replace-gcm256` for the same
+exchange with AES-256-GCM. The probe checks Device activation and authenticated `Done2` using
 an in-memory fixture host. The [replacement run][go-replacement-run] passed
 against the unmodified Go Owner; it does not qualify durable recovery or resale.
 

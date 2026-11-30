@@ -16,7 +16,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Runs FDO 1.1 TO2 with credential reuse, ECDSA attestation, ECDH, and AES-GCM.</summary>
+/// <summary>Runs FDO 1.1 TO2 with credential reuse, ECDSA attestation, ECDH, and AEAD.</summary>
 /// <remarks>
 /// Use only when the host explicitly authorizes reuse. This session advertises only devmod,
 /// does not accept replacement credentials, and does not retry an uncertain exchange.
@@ -26,13 +26,13 @@ namespace Fdo.Enrollment;
 public sealed class Fdo11DeviceReuseSession
 {
     private const ushort Version = 101;
-    private const FdoCoseAeadAlgorithm Cipher = FdoCoseAeadAlgorithm.A128Gcm;
     private const int DefaultServiceInfoSize = 1300;
     private readonly FdoDeviceInitializeCredential _credential;
     private readonly FdoDeviceRendezvousResult _redirect;
     private readonly ECDsa _attestationKey;
     private readonly FdoDeviceMetadata _metadata;
     private readonly FdoKeyExchangeSuite _exchangeSuite;
+    private readonly FdoCoseAeadAlgorithm _cipher;
     private readonly FdoCoseSignatureAlgorithm _signatureAlgorithm;
     private readonly IFdoDeviceReplacementHandler? _replacementHandler;
     private int _started;
@@ -46,13 +46,27 @@ public sealed class Fdo11DeviceReuseSession
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata)
-        : this(credential, redirect, attestationKey, metadata, null)
+        : this(credential, redirect, attestationKey, metadata, Fdo11AeadCipherSuite.A128Gcm, null)
+    {
+    }
+
+    /// <summary>Creates a single-use 1.1 reuse session with the selected AEAD cipher.</summary>
+    /// <param name="credential">The installed version-101 Device credential.</param>
+    /// <param name="redirect">The version-101 TO1 result from the same Device.</param>
+    /// <param name="attestationKey">The Device's installed ECDSA key.</param>
+    /// <param name="metadata">The host-provided devmod metadata.</param>
+    /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    public Fdo11DeviceReuseSession(
+        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11AeadCipherSuite cipherSuite)
+        : this(credential, redirect, attestationKey, metadata, cipherSuite, null)
     {
     }
 
     internal Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler? replacementHandler)
+        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11AeadCipherSuite cipherSuite,
+        IFdoDeviceReplacementHandler? replacementHandler)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(redirect);
@@ -61,6 +75,17 @@ public sealed class Fdo11DeviceReuseSession
         if (credential.ProtocolVersion != Version || redirect.ProtocolVersion != Version)
         {
             throw new ArgumentException("This session requires a version-101 credential and redirect.");
+        }
+
+        _cipher = (FdoCoseAeadAlgorithm)cipherSuite;
+        if (!Fdo11To2AeadChannel.IsCipher(_cipher))
+        {
+            throw new ArgumentOutOfRangeException(nameof(cipherSuite), "The cipher is not supported by FDO 1.1 TO2.");
+        }
+
+        if (!FdoCoseAead.IsSupported(_cipher))
+        {
+            throw new PlatformNotSupportedException("The selected FDO 1.1 cipher is unavailable on this platform.");
         }
 
         redirect.RequireGuid(credential.DeviceGuid.Span);
@@ -101,7 +126,7 @@ public sealed class Fdo11DeviceReuseSession
         byte[] nonce = FdoRandom.GetBytes(16);
         var signature = new Fdo11SignatureInfo((int)_signatureAlgorithm, default);
         ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
-            ushort.MaxValue, guid, nonce, _exchangeSuite, (int)Cipher, signature));
+            ushort.MaxValue, guid, nonce, _exchangeSuite, (int)_cipher, signature));
         ReadOnlyMemory<byte> ownerProof = await ExchangeAsync(transport,
             FdoTo2MessageType.HelloDevice11, hello, FdoTo2MessageType.ProveOVHdr11,
             ushort.MaxValue, cancellationToken).ConfigureAwait(false);
@@ -129,7 +154,8 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> prove = Fdo11To2DeviceProofCodec.Sign(
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,
             exchange.ExportParameter(), _attestationKey, _signatureAlgorithm);
-        using Fdo11To2AeadChannel channel = CreateChannel(exchange, candidate.KeyExchange);
+        using Fdo11To2AeadChannel channel = Fdo11To2AeadChannel.CreateForEcdh(
+            FdoTo2PairedRole.Device, _cipher, exchange, candidate.KeyExchange.Span);
         await RunProtectedAsync(transport, channel, candidate, ownerKey, setupNonce,
             prove, ownerLimit, cancellationToken).ConfigureAwait(false);
     }
@@ -156,22 +182,6 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         return entries;
-    }
-
-    private static Fdo11To2AeadChannel CreateChannel(FdoEcdhKeyExchange exchange, ReadOnlyMemory<byte> peerParameter)
-    {
-        byte[] secret = exchange.DeriveSharedSecret(peerParameter.Span);
-        Span<byte> key = stackalloc byte[16];
-        try
-        {
-            FdoKeyDerivation.Derive(secret, ReadOnlySpan<byte>.Empty, HashAlgorithmName.SHA256, key);
-            return new Fdo11To2AeadChannel(FdoTo2PairedRole.Device, Cipher, key);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(secret);
-        }
     }
 
     private async ValueTask RunProtectedAsync(

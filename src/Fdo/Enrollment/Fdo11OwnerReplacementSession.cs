@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Serves certificate-backed FDO 1.1 replacement using ECDH and AES-128-GCM.</summary>
+/// <summary>Serves certificate-backed FDO 1.1 replacement using ECDH and AEAD.</summary>
 /// <remarks>
 /// The host authorizes replacement and retains both signing keys. It binds the transport
 /// to this session and reconciles failed commits and uncertain delivery before another run.

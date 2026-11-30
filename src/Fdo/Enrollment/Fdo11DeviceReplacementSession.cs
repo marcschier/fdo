@@ -13,7 +13,7 @@ using Fdo.Serialization;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Runs certificate-backed FDO 1.1 replacement using ECDH and AES-128-GCM.</summary>
+/// <summary>Runs certificate-backed FDO 1.1 replacement using ECDH and AEAD.</summary>
 /// <remarks>
 /// The host explicitly selects replacement and supplies durable credential callbacks.
 /// The Device activates the staged credential at Done, before receiving Done2. If the
@@ -34,9 +34,25 @@ public sealed class Fdo11DeviceReplacementSession
     public Fdo11DeviceReplacementSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler replacementHandler)
+        : this(credential, redirect, attestationKey, metadata, replacementHandler, Fdo11AeadCipherSuite.A128Gcm)
+    {
+    }
+
+    /// <summary>Creates a single-use Device replacement session with the selected AEAD cipher.</summary>
+    /// <param name="credential">The installed version-101 Device credential.</param>
+    /// <param name="redirect">The version-101 TO1 result from the same Device.</param>
+    /// <param name="attestationKey">The Device's installed ECDSA key.</param>
+    /// <param name="metadata">The host-provided devmod metadata.</param>
+    /// <param name="replacementHandler">The host's authorization and durable storage callbacks.</param>
+    /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    public Fdo11DeviceReplacementSession(
+        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler replacementHandler,
+        Fdo11AeadCipherSuite cipherSuite)
     {
         ArgumentNullException.ThrowIfNull(replacementHandler);
-        _session = new Fdo11DeviceReuseSession(credential, redirect, attestationKey, metadata, replacementHandler);
+        _session = new Fdo11DeviceReuseSession(
+            credential, redirect, attestationKey, metadata, cipherSuite, replacementHandler);
     }
 
     /// <summary>The local identifier for this Device run.</summary>

@@ -28,7 +28,8 @@ internal static class Program
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
-        bool fdo11Replace = args.Length == 2 && args[1] == "--fdo11-replace";
+        bool fdo11ReplaceGcm256 = args.Length == 2 && args[1] == "--fdo11-replace-gcm256";
+        bool fdo11Replace = args.Length == 2 && (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256);
         bool fdo11 = fdo11DiOnly || fdo11Register || fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
@@ -36,7 +37,7 @@ internal static class Program
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace]");
+                "[--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256]");
             return 2;
         }
 
@@ -126,9 +127,12 @@ internal static class Program
                 else if (fdo11Replace)
                 {
                     phase = "TO2";
+                    Fdo11AeadCipherSuite cipher = fdo11ReplaceGcm256
+                        ? Fdo11AeadCipherSuite.A256Gcm
+                        : Fdo11AeadCipherSuite.A128Gcm;
                     using var replacementHost = new ReplacementHost();
                     var replacement = new Fdo11DeviceReplacementSession(credential, result, attestationKey,
-                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost);
+                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost, cipher);
                     await FdoHttp.RunFdo11DeviceReplacementAsync(replacement, address, timeout.Token)
                         .ConfigureAwait(false);
                     if (!replacement.Done2Authenticated || replacement.ActivatedReplacement is null)
@@ -136,7 +140,8 @@ internal static class Program
                         throw new InvalidOperationException("The replacement run did not activate and authenticate.");
                     }
 
-                    Console.WriteLine("version=101 phase=TO2 outcome=complete disposition=replacement");
+                    Console.WriteLine(
+                        $"version=101 phase=TO2 outcome=complete disposition=replacement cipher={cipher}");
                 }
 
                 return 0;
