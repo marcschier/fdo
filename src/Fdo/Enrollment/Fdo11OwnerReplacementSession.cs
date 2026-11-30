@@ -6,10 +6,11 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Serialization;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Serves protected, certificate-backed FDO 1.1 replacement using ECDH.</summary>
+/// <summary>Serves protected, certificate-backed FDO 1.1 replacement.</summary>
 /// <remarks>
 /// The host authorizes replacement and retains both signing keys. It binds the transport
 /// to this session and reconciles failed commits and uncertain delivery before another run.
@@ -34,12 +35,39 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
         ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
         ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
         ECDsa owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo, IFdoOwnerReplacementHandler handler)
+        : this(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode,
+            owner2SigningKey, replacementRendezvousInfo, handler, false)
+    {
+    }
+
+    /// <summary>Creates a single-use certificate-backed Owner replacement session.</summary>
+    /// <param name="voucher">The extended version-101 voucher.</param>
+    /// <param name="signingKey">The ECDSA or RSA private key of the current voucher Owner.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    /// <param name="owner2SigningKey">The ECDSA or RSA private key of the replacement Owner.</param>
+    /// <param name="replacementRendezvousInfo">The approved replacement rendezvous instructions.</param>
+    /// <param name="handler">The host's durable voucher commit callback.</param>
+    /// <param name="restrictedReplacementRsa">Whether the replacement key uses RSA2048RESTR.</param>
+    /// <exception cref="ArgumentException">The restricted replacement encoding requires an RSA key.</exception>
+    public Fdo11OwnerReplacementSession(
+        ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
+        AsymmetricAlgorithm owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo,
+        IFdoOwnerReplacementHandler handler, bool restrictedReplacementRsa = false)
     {
         ArgumentNullException.ThrowIfNull(owner2SigningKey);
         ArgumentNullException.ThrowIfNull(handler);
+        if (restrictedReplacementRsa && owner2SigningKey is not RSA)
+        {
+            throw new ArgumentException("RSA2048RESTR requires an RSA replacement key.", nameof(owner2SigningKey));
+        }
+
         _handler = handler;
         _session = new Fdo11OwnerReuseSession(voucher, signingKey, trustedManufacturerKey,
-            deviceTrustAnchor, revocationMode, owner2SigningKey, replacementRendezvousInfo);
+            deviceTrustAnchor, revocationMode, owner2SigningKey, replacementRendezvousInfo,
+            restrictedReplacementRsa ? FdoPublicKeyCodec.Rsa2048Restricted : null);
     }
 
     /// <summary>The local identifier for this Owner run.</summary>

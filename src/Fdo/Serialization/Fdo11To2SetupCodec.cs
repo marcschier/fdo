@@ -19,12 +19,12 @@ internal static class Fdo11To2SetupCodec
 
     public static ReadOnlyMemory<byte> Sign(
         ReadOnlyMemory<byte> rendezvousInfo, ReadOnlySpan<byte> guid,
-        ReadOnlySpan<byte> setupNonce, AsymmetricAlgorithm owner2Key)
+        ReadOnlySpan<byte> setupNonce, AsymmetricAlgorithm owner2Key, int? ownerKeyType = null)
     {
         RequireIdentifiers(guid, setupNonce);
         ReadOnlyMemory<byte> routes = Cbor.ValidateAndCopy(rendezvousInfo);
         Fdo11VoucherHeader.ValidateRendezvousInfo(routes);
-        ReadOnlyMemory<byte> encodedKey = Keys.EncodeOwnerKey(owner2Key);
+        ReadOnlyMemory<byte> encodedKey = Keys.EncodeOwnerKey(owner2Key, ownerKeyType);
         using FdoPublicKeyCodec.DecodedKey key = Keys.Decode(encodedKey);
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(4);

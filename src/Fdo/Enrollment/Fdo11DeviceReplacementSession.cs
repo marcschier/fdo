@@ -13,7 +13,7 @@ using Fdo.Serialization;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Runs protected, certificate-backed FDO 1.1 replacement using ECDH.</summary>
+/// <summary>Runs protected, certificate-backed FDO 1.1 replacement.</summary>
 /// <remarks>
 /// The host explicitly selects replacement and supplies durable credential callbacks.
 /// The Device activates the staged credential at Done, before receiving Done2. If the

@@ -14,7 +14,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Serves one protected FDO 1.1 TO2 reuse exchange using ECDSA and ECDH.</summary>
+/// <summary>Serves one protected FDO 1.1 TO2 reuse exchange with ECDSA Device attestation.</summary>
 /// <remarks>
 /// The host explicitly authorizes reuse by creating this session and retains the signing key.
 /// The host supplies a dedicated transport context and stops using it after any failure.
@@ -27,7 +27,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private const ushort ServiceInfoLimit = 1300;
     private readonly object _sync = new();
     private readonly Fdo11VoucherCodec.Voucher _voucher;
-    private readonly ECDsa _signingKey;
+    private readonly AsymmetricAlgorithm _signingKey;
+    private readonly int _ownerKeyType;
     private readonly ECDsa _deviceKey;
     private readonly FdoCoseSignatureAlgorithm _deviceAlgorithm;
     private readonly FdoKeyExchangeSuite _exchangeSuite;
@@ -40,11 +41,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private ushort _deviceMessageLimit = ushort.MaxValue;
     private byte[] _ownerNonce = [];
     private ReadOnlyMemory<byte> _setupNonce;
-    private FdoEcdhKeyExchange? _exchange;
+    private IFdoPairedKeyExchange? _exchange;
     private FdoCoseAeadAlgorithm _cipher;
     private IFdoTo2PairedChannel? _channel;
     private FdoTo2ServiceInfoState? _serviceState;
-    private readonly ECDsa? _replacementKey;
+    private readonly AsymmetricAlgorithm? _replacementKey;
+    private readonly int? _replacementKeyType;
     private readonly ReadOnlyMemory<byte> _replacementRoutes;
     private Fdo11VoucherHeader? _replacementHeader;
     private FdoHashValue? _replacementHmac;
@@ -62,10 +64,23 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     {
     }
 
+    /// <summary>Authorizes the supplied RSA-owned voucher and snapshots the Device certificate key.</summary>
+    /// <param name="voucher">The extended certificate-backed FDO 1.1 voucher.</param>
+    /// <param name="signingKey">The private RSA key of the voucher Owner.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    public Fdo11OwnerReuseSession(
+        ReadOnlyMemory<byte> voucher, RSA signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode)
+        : this(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode, null, default)
+    {
+    }
+
     internal Fdo11OwnerReuseSession(
-        ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> voucher, AsymmetricAlgorithm signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
         ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
-        ECDsa? replacementKey, ReadOnlyMemory<byte> replacementRoutes)
+        AsymmetricAlgorithm? replacementKey, ReadOnlyMemory<byte> replacementRoutes, int? replacementKeyType = null)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
         if (replacementKey is not null)
@@ -75,6 +90,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _replacementKey = replacementKey;
+        _replacementKeyType = replacementKeyType;
         _voucher = Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
             trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode);
@@ -84,7 +100,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             fields, trustPolicy, signingKey, FdoProtocolVersion.V11);
         _digestAlgorithm = checkedVoucher.HashAlgorithm;
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(checkedVoucher.OwnerKey);
-        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11EcdhForOwner(owner.Algorithm);
+        _ownerKeyType = owner.KeyType;
+        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(owner.Algorithm);
         var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
         using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(certificates[0]);
         FdoDerEncoding.RequireSigningKeyUsage(certificate);
@@ -152,7 +169,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
         if (hello.KeyExchangeSuite != _exchangeSuite || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
-            throw new NotSupportedException("The FDO 1.1 Owner requires matching ECDH and ECDSA attestation.");
+            throw new NotSupportedException("The FDO 1.1 key exchange or Device attestation type is incompatible.");
         }
 
         _cipher = (FdoCoseAeadAlgorithm)hello.CipherSuite;
@@ -167,7 +184,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _ownerNonce = FdoRandom.GetBytes(16);
-        _exchange = FdoEcdhKeyExchange.Create(_exchangeSuite, FdoEcdhParty.Owner);
+        _exchange = FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
             hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;
@@ -197,9 +214,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
             body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm);
         _setupNonce = proof.SetupNonce;
-        using FdoEcdhKeyExchange exchange = _exchange!;
+        using IFdoPairedKeyExchange exchange = _exchange!;
         _exchange = null;
-        _channel = Fdo11To2Protection.CreateForEcdh(
+        _channel = Fdo11To2Protection.Create(
             FdoTo2PairedRole.Owner, _cipher, exchange, proof.KeyExchange.Span, _deviceMessageLimit);
 
         ReadOnlyMemory<byte> setup;
@@ -207,14 +224,17 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         {
             byte[] guid = FdoRandom.GetBytes(16);
             var selection = new Fdo11To2SetupCodec.Setup(
-                _replacementRoutes, guid, new FdoPublicKeyCodec().Encode(replacementKey), Reuse: false);
+                _replacementRoutes, guid, new FdoPublicKeyCodec().EncodeOwnerKey(replacementKey, _replacementKeyType),
+                Reuse: false);
             _replacementHeader = Fdo11VoucherHeader.CreateReplacement(_voucher.Header, selection);
-            setup = Fdo11To2SetupCodec.Sign(_replacementRoutes, guid, _setupNonce.Span, replacementKey);
+            setup = Fdo11To2SetupCodec.Sign(
+                _replacementRoutes, guid, _setupNonce.Span, replacementKey, _replacementKeyType);
         }
         else
         {
             setup = Fdo11To2SetupCodec.Sign(
-                _voucher.Header.RendezvousInfo, _voucher.Header.DeviceGuid.Span, _setupNonce.Span, _signingKey);
+                _voucher.Header.RendezvousInfo, _voucher.Header.DeviceGuid.Span, _setupNonce.Span, _signingKey,
+                _ownerKeyType);
         }
 
         _phase = Phase.Ready;

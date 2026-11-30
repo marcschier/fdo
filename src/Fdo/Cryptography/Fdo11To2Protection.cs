@@ -15,15 +15,15 @@ internal static class Fdo11To2Protection
             FdoCoseAeadAlgorithm.AesCcm16_128_128 or FdoCoseAeadAlgorithm.AesCcm16_128_256 or
             FdoCoseAeadAlgorithm.AesCcm64_128_128 or FdoCoseAeadAlgorithm.AesCcm64_128_256;
 
-    public static IFdoTo2PairedChannel CreateForEcdh(
-        FdoTo2PairedRole role, FdoCoseAeadAlgorithm cipher, FdoEcdhKeyExchange exchange,
+    public static IFdoTo2PairedChannel Create(
+        FdoTo2PairedRole role, FdoCoseAeadAlgorithm cipher, IFdoPairedKeyExchange exchange,
         ReadOnlySpan<byte> peerParameter, int maxEncodedBytes = ushort.MaxValue)
     {
-        byte[] secret = exchange.DeriveSharedSecret(peerParameter);
+        byte[] secret = exchange.DeriveSharedSecret(peerParameter, out byte[] context);
         byte[]? key = null;
         try
         {
-            key = FdoKeyDerivation.DeriveFdo11((int)cipher, secret, ReadOnlySpan<byte>.Empty);
+            key = FdoKeyDerivation.DeriveFdo11((int)cipher, secret, context);
             if (FdoTo2CipherSuites.IsAesCbc(cipher))
             {
                 return new FdoTo2PairedCbcEtmChannel(role, cipher, key, maxEncodedBytes, ownerSendsFirst: true);
@@ -41,6 +41,7 @@ internal static class Fdo11To2Protection
             }
 
             CryptographicOperations.ZeroMemory(secret);
+            CryptographicOperations.ZeroMemory(context);
         }
     }
 }

@@ -16,7 +16,7 @@ using Fdo.Transport;
 
 namespace Fdo.Enrollment;
 
-/// <summary>Runs protected FDO 1.1 TO2 with credential reuse, ECDSA attestation, and ECDH.</summary>
+/// <summary>Runs protected FDO 1.1 TO2 with credential reuse and ECDSA Device attestation.</summary>
 /// <remarks>
 /// Use only when the host explicitly authorizes reuse. This session advertises only devmod,
 /// does not accept replacement credentials, and does not retry an uncertain exchange.
@@ -95,7 +95,7 @@ public sealed class Fdo11DeviceReuseSession
         using FdoPublicKeyCodec.DecodedKey manufacturer = keys.Decode(header.ManufacturerKey);
         _signatureAlgorithm = key.Algorithm;
         // All Owner keys in a 1.1 voucher have the manufacturer's key type.
-        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11EcdhForOwner(manufacturer.Algorithm);
+        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(manufacturer.Algorithm);
         _credential = credential;
         _redirect = redirect;
         _attestationKey = attestationKey;
@@ -151,12 +151,12 @@ public sealed class Fdo11DeviceReuseSession
             candidate, entries, guid, manufacturerHash, hmacAlgorithm,
             _credential.VoucherHmacSecret.ComputeAsync, redirect, cancellationToken).ConfigureAwait(false);
 
-        using FdoEcdhKeyExchange exchange = FdoEcdhKeyExchange.Create(_exchangeSuite, FdoEcdhParty.Device);
+        using IFdoPairedKeyExchange exchange = FdoPairedProtocol.CreateDeviceExchange(_exchangeSuite, ownerKey);
         byte[] setupNonce = FdoRandom.GetBytes(16);
         ReadOnlyMemory<byte> prove = Fdo11To2DeviceProofCodec.Sign(
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,
             exchange.ExportParameter(), _attestationKey, _signatureAlgorithm);
-        using IFdoTo2PairedChannel channel = Fdo11To2Protection.CreateForEcdh(
+        using IFdoTo2PairedChannel channel = Fdo11To2Protection.Create(
             FdoTo2PairedRole.Device, _cipher, exchange, candidate.KeyExchange.Span);
         await RunProtectedAsync(transport, channel, candidate, ownerKey, setupNonce,
             prove, ownerLimit, cancellationToken).ConfigureAwait(false);

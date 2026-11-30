@@ -35,7 +35,7 @@ public sealed class Fdo11To0CodecTests
     [Arguments(2048, true)]
     [Arguments(2048, false)]
     [Arguments(3072, false)]
-    public async Task RsaVoucherOwnerRegistersAnEcdsaDevice(int keyBits, bool restricted)
+    public async Task RsaVoucherOwnerRegistersAndOnboardsAnEcdsaDevice(int keyBits, bool restricted)
     {
         using var keys = new AuthenticationFixture();
         using RSA manufacturerKey = RSA.Create(keyBits);
@@ -44,7 +44,8 @@ public sealed class Fdo11To0CodecTests
             "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData],
             Convert.FromHexString("818182054A696C6F63616C686F7374"), restricted);
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
-        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], header.Contents.Span);
+        var secret = new FixtureHmac();
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
         FdoTransferredOwnershipVoucher voucher =
@@ -74,6 +75,49 @@ public sealed class Fdo11To0CodecTests
         FdoRendezvousRegistration registered = fixture.Store.LastWritten!;
         ReadOnlyMemory<byte> expected = new FdoPublicKeyCodec().EncodeRsa(ownerKey, restricted);
         await Assert.That(registered.EncodedOwnerKey.Span.SequenceEqual(expected.Span)).IsTrue();
+        if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            await CheckRsaTo2Async(keys, ownerKey, header, voucher, registered, secret, restricted);
+        }
+    }
+
+    private static async Task CheckRsaTo2Async(
+        AuthenticationFixture keys, RSA ownerKey, Fdo11VoucherHeader header, FdoTransferredOwnershipVoucher voucher,
+        FdoRendezvousRegistration registered, FixtureHmac secret, bool restricted)
+    {
+        var credential = new FdoDeviceInitializeCredential(
+            Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
+            FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        FdoDeviceRendezvousResult redirect =
+            FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, registered.SignedRedirect);
+        var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
+        FdoKeyExchangeSuite expected = ownerKey.KeySize == 2048
+            ? FdoKeyExchangeSuite.Asymkex2048 : FdoKeyExchangeSuite.Asymkex3072;
+        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey, header.ManufacturerKey,
+            keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        var transport = new ReuseTransport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)), false);
+        var device = new Fdo11DeviceReuseSession(credential, redirect, keys.DeviceSigningKey, metadata);
+        await device.RunAsync(transport);
+        await Assert.That(transport.OfferedExchange).IsEqualTo((FdoKeyExchangeSuite?)expected);
+        await Assert.That(transport.SentDone2).IsTrue();
+
+        using RSA owner2 = RSA.Create(ownerKey.KeySize);
+        var host = new ReplacementFixture();
+        using var replacementOwner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, ownerKey,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck,
+            owner2, header.RendezvousInfo, host, restricted);
+        FdoDeviceRendezvousResult nextRedirect =
+            FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, registered.SignedRedirect);
+        var replacement = new Fdo11DeviceReplacementSession(
+            credential, nextRedirect, keys.DeviceSigningKey, metadata, host);
+        await replacement.RunAsync(new ReuseTransport(replacementOwner.ProcessAsync, false));
+        await Assert.That(replacement.TryGetCompletedCredential(out _)).IsTrue();
+        Fdo11VoucherCodec.Voucher committed =
+            Fdo11VoucherCodec.Decode(replacementOwner.CommittedReplacement!.EncodedVoucher, 0, 0);
+        ReadOnlyMemory<byte> expectedOwner2 = new FdoPublicKeyCodec().EncodeRsa(owner2, restricted);
+        await Assert.That(committed.Header.ManufacturerKey.Span.SequenceEqual(expectedOwner2.Span)).IsTrue();
     }
 
     [Test]
