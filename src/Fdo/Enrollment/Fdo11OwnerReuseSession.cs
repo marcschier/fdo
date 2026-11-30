@@ -167,7 +167,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoOwnerResponse ProcessHello(ReadOnlyMemory<byte> body)
     {
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
-        if (hello.KeyExchangeSuite != _exchangeSuite || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
+        bool dh = FdoKeyExchangeSuites.IsDh(hello.KeyExchangeSuite);
+        bool matches = dh
+            ? FdoKeyExchangeSuites.IsAsym(_exchangeSuite) &&
+                hello.KeyExchangeSuite == FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite)
+            : hello.KeyExchangeSuite == _exchangeSuite;
+        if (!matches || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
             throw new NotSupportedException("The FDO 1.1 key exchange or Device attestation type is incompatible.");
         }
@@ -184,7 +189,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _ownerNonce = FdoRandom.GetBytes(16);
-        _exchange = FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
+        _exchange = dh
+            ? FdoKeyExchangeSuites.CreateFdo11Dh(hello.KeyExchangeSuite)
+            : FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
             hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;

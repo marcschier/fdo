@@ -13,8 +13,9 @@ internal enum FdoDhGroup
 }
 
 /// <summary>
-/// An internal, single-use Linux DH exchange. Public values and the raw
-/// shared secret use fixed-width unsigned big-endian encoding for paired peers.
+/// An internal, single-use Linux DH exchange. The raw shared secret is
+/// fixed-width. Version 1.1 uses unsigned big-endian public values without padding.
+/// The paired 2.0 path uses fixed-width public values.
 /// The caller must authenticate the peer parameter before using the result.
 /// </summary>
 internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
@@ -24,18 +25,20 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
     private readonly object _sync = new();
     private readonly FdoDhGroup _group;
     private readonly byte[] _parameter;
+    private readonly bool _fdo11;
     private SafeOpenSslKey? _key;
     private bool _attempted;
     private bool _disposed;
 
-    private FdoDhKeyExchange(FdoDhGroup group, SafeOpenSslKey key, byte[] parameter)
+    private FdoDhKeyExchange(FdoDhGroup group, SafeOpenSslKey key, byte[] parameter, bool fdo11)
     {
         _group = group;
         _key = key;
         _parameter = parameter;
+        _fdo11 = fdo11;
     }
 
-    public static FdoDhKeyExchange Create(FdoDhGroup group)
+    public static FdoDhKeyExchange Create(FdoDhGroup group, bool fdo11 = false)
     {
         (int width, int exponentBits) = group switch
         {
@@ -45,10 +48,10 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
         };
         if (!OperatingSystem.IsLinux())
         {
-            throw new PlatformNotSupportedException("Paired finite-field DH currently requires OpenSSL 3 on Linux.");
+            throw new PlatformNotSupportedException("Finite-field DH currently requires OpenSSL 3 on Linux.");
         }
 
-        return CreateLinux(group, width, exponentBits);
+        return CreateLinux(group, width, exponentBits, fdo11);
     }
 
     public byte[] ExportParameter()
@@ -56,7 +59,18 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
         lock (_sync)
         {
             ThrowIfUnavailable();
-            return (byte[])_parameter.Clone();
+            if (!_fdo11)
+            {
+                return (byte[])_parameter.Clone();
+            }
+
+            int offset = 0;
+            while (offset < _parameter.Length - 1 && _parameter[offset] == 0)
+            {
+                offset++;
+            }
+
+            return _parameter.AsSpan(offset).ToArray();
         }
     }
 
@@ -76,11 +90,25 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
             _attempted = true;
             try
             {
+                if (_fdo11 && !peerParameter.IsEmpty && peerParameter.Length < _parameter.Length)
+                {
+                    Span<byte> padded = stackalloc byte[384];
+                    Span<byte> value = padded[.._parameter.Length];
+                    value.Clear();
+                    peerParameter.CopyTo(value[(_parameter.Length - peerParameter.Length)..]);
+                    return DeriveChecked(value);
+                }
+
                 if (peerParameter.Length != _parameter.Length)
                 {
                     throw new CryptographicException("The peer DH parameter has an invalid length.");
                 }
 
+                return DeriveChecked(peerParameter);
+            }
+
+            private byte[] DeriveChecked(ReadOnlySpan<byte> peerParameter)
+            {
                 if (peerParameter.SequenceEqual(_parameter))
                 {
                     throw new CryptographicException("The peer DH public value matches the local ephemeral value.");
@@ -115,7 +143,7 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
         }
     }
 
-    private static unsafe FdoDhKeyExchange CreateLinux(FdoDhGroup group, int width, int exponentBits)
+    private static unsafe FdoDhKeyExchange CreateLinux(FdoDhGroup group, int width, int exponentBits, bool fdo11)
     {
         nint modulus = 0;
         nint order = 0;
@@ -161,7 +189,7 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
                 }
             }
 
-            var exchange = new FdoDhKeyExchange(group, key, parameter);
+            var exchange = new FdoDhKeyExchange(group, key, parameter, fdo11);
             key = null;
             return exchange;
         }

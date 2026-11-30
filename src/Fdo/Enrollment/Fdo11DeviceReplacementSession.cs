@@ -45,14 +45,15 @@ public sealed class Fdo11DeviceReplacementSession
     /// <param name="metadata">The host-provided devmod metadata.</param>
     /// <param name="replacementHandler">The host's authorization and durable storage callbacks.</param>
     /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
     public Fdo11DeviceReplacementSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler replacementHandler,
-        Fdo11CipherSuite cipherSuite)
+        Fdo11CipherSuite cipherSuite, bool useFiniteFieldDh = false)
     {
         ArgumentNullException.ThrowIfNull(replacementHandler);
         _session = new Fdo11DeviceReuseSession(
-            credential, redirect, attestationKey, metadata, cipherSuite, replacementHandler);
+            credential, redirect, attestationKey, metadata, cipherSuite, replacementHandler, useFiniteFieldDh);
     }
 
     /// <summary>The local identifier for this Device run.</summary>

@@ -103,6 +103,11 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(transport.OfferedExchange).IsEqualTo((FdoKeyExchangeSuite?)expected);
         await Assert.That(transport.SentDone2).IsTrue();
 
+        if (OperatingSystem.IsLinux())
+        {
+            await CheckDhReuseAsync(keys, ownerKey, header, voucher, registered, credential, metadata);
+        }
+
         using RSA owner2 = RSA.Create(ownerKey.KeySize);
         var host = new ReplacementFixture();
         using var replacementOwner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, ownerKey,
@@ -118,6 +123,27 @@ public sealed class Fdo11To0CodecTests
             Fdo11VoucherCodec.Decode(replacementOwner.CommittedReplacement!.EncodedVoucher, 0, 0);
         ReadOnlyMemory<byte> expectedOwner2 = new FdoPublicKeyCodec().EncodeRsa(owner2, restricted);
         await Assert.That(committed.Header.ManufacturerKey.Span.SequenceEqual(expectedOwner2.Span)).IsTrue();
+    }
+
+    private static async Task CheckDhReuseAsync(
+        AuthenticationFixture keys, RSA ownerKey, Fdo11VoucherHeader header, FdoTransferredOwnershipVoucher voucher,
+        FdoRendezvousRegistration registered, FdoDeviceInitializeCredential credential, FdoDeviceMetadata metadata)
+    {
+        FdoKeyExchangeSuite expected = ownerKey.KeySize == 2048
+            ? FdoKeyExchangeSuite.DhkexId14 : FdoKeyExchangeSuite.DhkexId15;
+        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey, header.ManufacturerKey,
+            keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        FdoDeviceRendezvousResult redirect =
+            FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, registered.SignedRedirect);
+        var device = new Fdo11DeviceReuseSession(credential, redirect, keys.DeviceSigningKey, metadata,
+            Fdo11CipherSuite.A128Gcm, useFiniteFieldDh: true);
+        var transport = new ReuseTransport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)), false);
+
+        await device.RunAsync(transport);
+
+        await Assert.That(transport.OfferedExchange).IsEqualTo((FdoKeyExchangeSuite?)expected);
+        await Assert.That(transport.SentDone2).IsTrue();
     }
 
     [Test]

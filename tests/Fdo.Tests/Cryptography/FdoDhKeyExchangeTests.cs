@@ -53,9 +53,11 @@ public sealed class FdoDhKeyExchangeTests
     }
 
     [Test]
-    [Arguments(0, 256)]
-    [Arguments(1, 384)]
-    public async Task GeneratorPeerProducesTheLocalPublicValueWithLeadingZeroInput(int groupValue, int width)
+    [Arguments(0, 256, false)]
+    [Arguments(1, 384, false)]
+    [Arguments(0, 256, true)]
+    [Arguments(1, 384, true)]
+    public async Task GeneratorPeerProducesTheLocalPublicValueAtEitherWireWidth(int groupValue, int width, bool fdo11)
     {
         var group = (FdoDhGroup)groupValue;
         if (!OperatingSystem.IsLinux())
@@ -64,15 +66,19 @@ public sealed class FdoDhKeyExchangeTests
             return;
         }
 
-        using var local = FdoDhKeyExchange.Create(group);
+        using var local = FdoDhKeyExchange.Create(group, fdo11);
         byte[] expected = local.ExportParameter();
-        byte[] generator = new byte[width];
+        byte[] generator = new byte[fdo11 ? 1 : width];
         generator[^1] = 2;
         byte[] actual = local.DeriveSharedSecret(generator);
         try
         {
             await Assert.That(actual.Length).IsEqualTo(width);
-            await Assert.That(actual.AsSpan().SequenceEqual(expected)).IsTrue();
+            await Assert.That(actual.AsSpan((width - expected.Length)).SequenceEqual(expected)).IsTrue();
+            if (fdo11)
+            {
+                await Assert.That(expected[0]).IsNotEqualTo((byte)0);
+            }
         }
         finally
         {

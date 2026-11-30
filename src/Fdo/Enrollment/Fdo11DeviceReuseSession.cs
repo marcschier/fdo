@@ -46,7 +46,7 @@ public sealed class Fdo11DeviceReuseSession
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata)
-        : this(credential, redirect, attestationKey, metadata, Fdo11CipherSuite.A128Gcm, null)
+        : this(credential, redirect, attestationKey, metadata, Fdo11CipherSuite.A128Gcm, null, false)
     {
     }
 
@@ -56,17 +56,18 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="attestationKey">The Device's installed ECDSA key.</param>
     /// <param name="metadata">The host-provided devmod metadata.</param>
     /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite)
-        : this(credential, redirect, attestationKey, metadata, cipherSuite, null)
+        ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite, bool useFiniteFieldDh = false)
+        : this(credential, redirect, attestationKey, metadata, cipherSuite, null, useFiniteFieldDh)
     {
     }
 
     internal Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite,
-        IFdoDeviceReplacementHandler? replacementHandler)
+        IFdoDeviceReplacementHandler? replacementHandler, bool useFiniteFieldDh)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(redirect);
@@ -96,6 +97,11 @@ public sealed class Fdo11DeviceReuseSession
         _signatureAlgorithm = key.Algorithm;
         // All Owner keys in a 1.1 voucher have the manufacturer's key type.
         _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(manufacturer.Algorithm);
+        if (useFiniteFieldDh)
+        {
+            _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite);
+        }
+
         _credential = credential;
         _redirect = redirect;
         _attestationKey = attestationKey;
@@ -151,7 +157,9 @@ public sealed class Fdo11DeviceReuseSession
             candidate, entries, guid, manufacturerHash, hmacAlgorithm,
             _credential.VoucherHmacSecret.ComputeAsync, redirect, cancellationToken).ConfigureAwait(false);
 
-        using IFdoPairedKeyExchange exchange = FdoPairedProtocol.CreateDeviceExchange(_exchangeSuite, ownerKey);
+        using IFdoPairedKeyExchange exchange = FdoKeyExchangeSuites.IsDh(_exchangeSuite)
+            ? FdoKeyExchangeSuites.CreateFdo11Dh(_exchangeSuite)
+            : FdoPairedProtocol.CreateDeviceExchange(_exchangeSuite, ownerKey);
         byte[] setupNonce = FdoRandom.GetBytes(16);
         ReadOnlyMemory<byte> prove = Fdo11To2DeviceProofCodec.Sign(
             guid.Span, candidate.ProveDeviceNonce.Span, setupNonce,

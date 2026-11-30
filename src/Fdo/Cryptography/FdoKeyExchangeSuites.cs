@@ -34,6 +34,20 @@ internal static class FdoKeyExchangeSuites
             _ => throw new NotSupportedException("The FDO 1.1 exchange requires an ECDSA or RSA Owner."),
         };
 
+    public static FdoKeyExchangeSuite GetFdo11DhForAsym(FdoKeyExchangeSuite suite) => suite switch
+    {
+        FdoKeyExchangeSuite.Asymkex2048 => FdoKeyExchangeSuite.DhkexId14,
+        FdoKeyExchangeSuite.Asymkex3072 => FdoKeyExchangeSuite.DhkexId15,
+        _ => throw new ArgumentException("Finite-field DH requires an RSA voucher Owner.", nameof(suite)),
+    };
+
+    public static FdoDhKeyExchange CreateFdo11Dh(FdoKeyExchangeSuite suite) => suite switch
+    {
+        FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14, fdo11: true),
+        FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15, fdo11: true),
+        _ => throw new ArgumentOutOfRangeException(nameof(suite)),
+    };
+
     public static bool IsDh(FdoKeyExchangeSuite suite) =>
         suite is FdoKeyExchangeSuite.DhkexId14 or FdoKeyExchangeSuite.DhkexId15;
 
