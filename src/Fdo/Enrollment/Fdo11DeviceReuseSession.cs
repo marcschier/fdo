@@ -28,7 +28,7 @@ public sealed class Fdo11DeviceReuseSession
     private const ushort Version = 101;
     private const int DefaultServiceInfoSize = 1300;
     private readonly FdoDeviceInitializeCredential _credential;
-    private readonly FdoDeviceRendezvousResult _redirect;
+    private readonly FdoDeviceRendezvousResult? _redirect;
     private readonly ECDsa _attestationKey;
     private readonly FdoDeviceMetadata _metadata;
     private readonly FdoKeyExchangeSuite _exchangeSuite;
@@ -64,16 +64,37 @@ public sealed class Fdo11DeviceReuseSession
     {
     }
 
+    /// <summary>Creates a reuse session for a host-authorized FDO 1.1 rendezvous bypass.</summary>
+    /// <remarks>
+    /// The host selects the installed directive and authorizes and opens the Owner
+    /// connection according to its network and TLS policies. TO2 still verifies
+    /// the authenticated Owner and extended voucher.
+    /// </remarks>
+    /// <param name="credential">The installed version-101 Device credential.</param>
+    /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>
+    /// <param name="attestationKey">The Device's installed ECDSA key.</param>
+    /// <param name="metadata">The host-provided devmod metadata.</param>
+    /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
+    public static Fdo11DeviceReuseSession CreateWithRendezvousBypass(
+        FdoDeviceInitializeCredential credential, int directiveIndex, ECDsa attestationKey, FdoDeviceMetadata metadata,
+        Fdo11CipherSuite cipherSuite = Fdo11CipherSuite.A128Gcm, bool useFiniteFieldDh = false) =>
+        new(credential, null, attestationKey, metadata, cipherSuite, null, useFiniteFieldDh, directiveIndex);
+
     internal Fdo11DeviceReuseSession(
-        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult? redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite,
-        IFdoDeviceReplacementHandler? replacementHandler, bool useFiniteFieldDh)
+        IFdoDeviceReplacementHandler? replacementHandler, bool useFiniteFieldDh, int? bypassDirectiveIndex = null)
     {
         ArgumentNullException.ThrowIfNull(credential);
-        ArgumentNullException.ThrowIfNull(redirect);
         ArgumentNullException.ThrowIfNull(attestationKey);
         ArgumentNullException.ThrowIfNull(metadata);
-        if (credential.ProtocolVersion != Version || redirect.ProtocolVersion != Version)
+        if (bypassDirectiveIndex is null)
+        {
+            ArgumentNullException.ThrowIfNull(redirect);
+        }
+
+        if (credential.ProtocolVersion != Version || (redirect is not null && redirect.ProtocolVersion != Version))
         {
             throw new ArgumentException("This session requires a version-101 credential and redirect.");
         }
@@ -89,10 +110,15 @@ public sealed class Fdo11DeviceReuseSession
             throw new PlatformNotSupportedException("The selected FDO 1.1 cipher is unavailable on this platform.");
         }
 
-        redirect.RequireGuid(credential.DeviceGuid.Span);
+        redirect?.RequireGuid(credential.DeviceGuid.Span);
         var keys = new FdoPublicKeyCodec();
         using FdoPublicKeyCodec.DecodedKey key = keys.Decode(keys.Encode(attestationKey));
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(credential.EncodedVoucherHeaderTag, new FdoCborCodec());
+        if (bypassDirectiveIndex is int index)
+        {
+            FdoRendezvousInfo.RequireFdo11DeviceBypass(header.RendezvousInfo, index);
+        }
+
         using FdoPublicKeyCodec.DecodedKey manufacturer = keys.Decode(header.ManufacturerKey);
         _signatureAlgorithm = key.Algorithm;
         // All Owner keys in a 1.1 voucher have the manufacturer's key type.
@@ -119,7 +145,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     /// <exception cref="InvalidOperationException">The session has already been used.</exception>
-    /// <exception cref="CborContentException">Rendezvous returned a voucher with no ownership entries.</exception>
+    /// <exception cref="CborContentException">The Owner presented a voucher with no ownership entries.</exception>
     public async ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transport);
@@ -130,7 +156,7 @@ public sealed class Fdo11DeviceReuseSession
 
         cancellationToken.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> guid = _credential.DeviceGuid;
-        ReadOnlyMemory<byte> redirect = _redirect.Claim(guid.Span);
+        ReadOnlyMemory<byte>? redirect = _redirect?.Claim(guid.Span);
         byte[] nonce = FdoRandom.GetBytes(16);
         var signature = new Fdo11SignatureInfo((int)_signatureAlgorithm, default);
         ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
@@ -142,7 +168,7 @@ public sealed class Fdo11DeviceReuseSession
             ownerProof, hello.Span, nonce);
         if (candidate.EntryCount == 0)
         {
-            throw new CborContentException("A voucher reached through Rendezvous must contain an ownership entry.");
+            throw new CborContentException("The FDO 1.1 session requires an extended voucher.");
         }
 
         RequireAttestationResponse(candidate);

@@ -51,6 +51,16 @@ public sealed class FdoRendezvousInfoTests
     }
 
     [Test]
+    public async Task Fdo11DoesNotAuthorizeBypassWhenCertificateHashesWouldBeIgnored()
+    {
+        byte[] encoded = WriteInfo(true,
+            [new Instruction(14, []), Dns("device.example"), Value(6, writer => writer.WriteNull())]);
+
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.RequireFdo11DeviceBypass(encoded, 0))).IsTrue();
+    }
+
+    [Test]
     public async Task ListsDeviceCandidatesInDirectiveOrderWithDnsBeforeIp()
     {
         IReadOnlyList<FdoRendezvousServerCandidate> candidates =

@@ -165,6 +165,63 @@ public static class FdoRendezvousInfo
         FdoRendezvousProtocol protocol) =>
         new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true, fdo11: true));
 
+    internal static void RequireFdo11DeviceBypass(ReadOnlyMemory<byte> encoded, int directiveIndex)
+    {
+        var cbor = new FdoCborCodec();
+        var reader = new CborReader(cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
+        int directives = ReadArray(reader, MaxDirectives);
+        if (directiveIndex < 0 || directiveIndex >= directives)
+        {
+            throw new ArgumentOutOfRangeException(nameof(directiveIndex));
+        }
+
+        for (int i = 0; i < directiveIndex; i++)
+        {
+            reader.SkipValue();
+        }
+
+        int count = ReadArray(reader, MaxInstructionsPerDirective);
+        var seen = new HashSet<byte>();
+        bool bypass = false;
+        for (int i = 0; i < count; i++)
+        {
+            (byte variable, ReadOnlyMemory<byte> value) = ReadInstruction(reader, cbor, fdo11: true);
+            if (!seen.Add(variable))
+            {
+                throw new CborContentException("A rendezvous directive contains a duplicate variable.");
+            }
+
+            if (variable == 1)
+            {
+                throw new ArgumentException(
+                    "An Owner-only directive cannot authorize Device bypass.", nameof(directiveIndex));
+            }
+
+            if (variable is 6 or 7)
+            {
+                throw new NotSupportedException("The selected bypass directive requires TLS certificate hashes.");
+            }
+
+            if (variable > 15)
+            {
+                throw new NotSupportedException("The selected bypass directive contains an unsupported variable.");
+            }
+
+            if (variable is 0 or 14 && !value.IsEmpty)
+            {
+                ReadMarker(new CborReader(value, CborConformanceMode.Strict));
+            }
+
+            bypass |= variable == 14;
+        }
+
+        if (!bypass)
+        {
+            throw new ArgumentException(
+                "The selected directive does not authorize rendezvous bypass.", nameof(directiveIndex));
+        }
+    }
+
     private static ReadOnlyCollection<FdoRendezvousDirective> ParseCore(
         ReadOnlyMemory<byte> encodedRendezvousInfo,
         FdoRendezvousProtocol protocol,

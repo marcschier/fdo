@@ -56,6 +56,32 @@ public sealed class Fdo11DeviceReplacementSession
             credential, redirect, attestationKey, metadata, cipherSuite, replacementHandler, useFiniteFieldDh);
     }
 
+    private Fdo11DeviceReplacementSession(Fdo11DeviceReuseSession session) => _session = session;
+
+    /// <summary>Creates a replacement session for a host-authorized FDO 1.1 rendezvous bypass.</summary>
+    /// <remarks>
+    /// The host selects the installed directive and authorizes and opens the Owner
+    /// connection according to its network and TLS policies. TO2 still verifies
+    /// the authenticated Owner and extended voucher.
+    /// </remarks>
+    /// <param name="credential">The installed version-101 Device credential.</param>
+    /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>
+    /// <param name="attestationKey">The Device's installed ECDSA key.</param>
+    /// <param name="metadata">The host-provided devmod metadata.</param>
+    /// <param name="replacementHandler">The host's authorization and durable storage callbacks.</param>
+    /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
+    public static Fdo11DeviceReplacementSession CreateWithRendezvousBypass(
+        FdoDeviceInitializeCredential credential, int directiveIndex, ECDsa attestationKey, FdoDeviceMetadata metadata,
+        IFdoDeviceReplacementHandler replacementHandler, Fdo11CipherSuite cipherSuite = Fdo11CipherSuite.A128Gcm,
+        bool useFiniteFieldDh = false)
+    {
+        ArgumentNullException.ThrowIfNull(replacementHandler);
+        return new Fdo11DeviceReplacementSession(new Fdo11DeviceReuseSession(
+            credential, null, attestationKey, metadata, cipherSuite, replacementHandler, useFiniteFieldDh,
+            directiveIndex));
+    }
+
     /// <summary>The local identifier for this Device run.</summary>
     public Guid RunId => _session.RunId;
 

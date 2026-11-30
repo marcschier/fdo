@@ -34,6 +34,46 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        const string rendezvous = "828182054A696C6F63616C686F737482810E82054A696C6F63616C686F7374";
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "bypass-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString(rendezvous));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var secret = new FixtureHmac();
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
+        ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher voucher =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(original, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        var credential = new FdoDeviceInitializeCredential(
+            Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
+            FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
+        await Assert.That(Rejects<ArgumentException>(() => Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, 0, keys.DeviceSigningKey, metadata))).IsTrue();
+
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata);
+        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        var transport = new ReuseTransport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)), false);
+
+        await device.RunAsync(transport);
+
+        await Assert.That(transport.SentDone2).IsTrue();
+    }
+
+    [Test]
     public async Task HttpErrorAcknowledgmentEndsTheVersion101RegistrationWithoutWriting()
     {
         using var keys = new AuthenticationFixture();
@@ -1202,14 +1242,16 @@ public sealed class Fdo11To0CodecTests
         return writer.Encode();
     }
 
-    private static bool Rejects(Action action)
+    private static bool Rejects(Action action) => Rejects<CborContentException>(action);
+
+    private static bool Rejects<TException>(Action action) where TException : Exception
     {
         try
         {
             action();
             return false;
         }
-        catch (CborContentException)
+        catch (TException)
         {
             return true;
         }
