@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Fdo.Enrollment;
 using Fdo.Serialization;
-using Fdo.ServiceInfo;
 using Entry = Fdo.Serialization.FdoServiceInfoCodec.Entry;
 using Exchange = Fdo.ServiceInfo.Fdo11ServiceInfoExchange;
 

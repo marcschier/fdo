@@ -1025,9 +1025,12 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(voucher.Header.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsFalse();
         bool available = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? completed);
         await Assert.That(available).IsEqualTo(!tamperDone2);
-        if (completed is not null)
+        FdoDeviceInitializeCredential? recovered = await host.RehydrateAsync(completed);
+        await Assert.That(recovered is not null).IsEqualTo(!tamperDone2);
+        if (recovered is not null)
         {
-            await CheckResaleAsync(keys, owner2, committed.EncodedVoucher, voucher.Header, completed);
+            await Assert.That(ReferenceEquals(recovered.VoucherHmacSecret, completed!.VoucherHmacSecret)).IsFalse();
+            await CheckResaleAsync(keys, owner2, committed.EncodedVoucher, voucher.Header, recovered);
         }
     }
 
@@ -1135,6 +1138,8 @@ public sealed class Fdo11To0CodecTests
     {
         private readonly FixtureHmac _secret = new(RandomNumberGenerator.GetBytes(32));
         private FdoDeviceReplacementCredential? _staged;
+        private ReadOnlyMemory<byte> _activeHeader;
+        private ReadOnlyMemory<byte> _committedVoucher;
         private bool _activated;
 
         public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
@@ -1151,6 +1156,11 @@ public sealed class Fdo11To0CodecTests
             FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
         {
             _activated = ReferenceEquals(_staged, credential);
+            if (_activated)
+            {
+                _activeHeader = credential.Proposal.EncodedVoucherHeaderTag.ToArray();
+            }
+
             return ValueTask.CompletedTask;
         }
 
@@ -1162,8 +1172,15 @@ public sealed class Fdo11To0CodecTests
                 throw new InvalidOperationException("Device activation must precede the matching Owner commit.");
             }
 
+            _committedVoucher = replacement.EncodedVoucher.ToArray();
             return ValueTask.CompletedTask;
         }
+
+        public ValueTask<FdoDeviceInitializeCredential?> RehydrateAsync(FdoDeviceInitializeCredential? completed) =>
+            Fdo11ReplacementRecovery.RehydrateAuthorizedAsync(
+                _staged!.Proposal.RunId, _staged.Proposal.EncodedVoucherHeaderTag.ToArray(),
+                _activeHeader, completed?.EncodedVoucherHeaderTag ?? default, _committedVoucher,
+                new FixtureHmac((byte[])_secret.Bytes.Clone()));
     }
 
     private sealed class FixtureHmac(
