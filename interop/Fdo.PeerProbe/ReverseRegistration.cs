@@ -21,7 +21,7 @@ internal static partial class Program
     private static async Task RunReverseRegistrationAsync(
         Uri address, FdoTransferredOwnershipVoucher voucher, ReadOnlyMemory<byte> deviceGuid, ECDsa deviceKey,
         ReadOnlyMemory<byte> encodedOwnerKey, ReadOnlyMemory<byte> trustedManufacturerKey,
-        ReadOnlyMemory<byte> trustAnchor, DateTimeOffset now, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte> trustAnchor, DateTimeOffset now, CancellationToken cancellationToken, bool rsaChain)
     {
         const string voucherPath = "reverse-voucher.pem";
         const string ownerDns = "go-to0-owner.local";
@@ -39,6 +39,8 @@ internal static partial class Program
             TrustedManufacturerKey = trustedManufacturerKey,
             DeviceTrustAnchor = trustAnchor,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
+            Fdo11OwnerCertificateTrust = rsaChain
+                ? new Fdo11OwnerCertificateTrust(trustAnchor, X509RevocationMode.NoCheck) : null,
             RegistrationStore = store,
             MaxWaitSeconds = lifetime,
             MaxVoucherEntries = 1,
@@ -76,6 +78,10 @@ internal static partial class Program
         }
 
         Console.WriteLine("version=101 phase=TO0 outcome=complete owner=go rendezvous=dotnet");
+        if (rsaChain)
+        {
+            Console.WriteLine("version=101 owner-key=RSA2048RESTR-X5CHAIN private-root=verified");
+        }
 
         var lookup = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
         {

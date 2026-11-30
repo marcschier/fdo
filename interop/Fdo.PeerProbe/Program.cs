@@ -30,7 +30,9 @@ internal static partial class Program
         bool fdo11LookupReverse = args.Length == 2 && args[1] == "--fdo11-to1-reverse";
         bool fdo11ReplaceReverse = args.Length == 2 && args[1] == "--fdo11-replace-reverse";
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
-        bool fdo11RsaRegisterReverse = args.Length == 2 && args[1] == "--fdo11-to0-rsa-reverse";
+        bool fdo11RsaChainReverse = args.Length == 2 && args[1] == "--fdo11-to0-rsa-chain-reverse";
+        bool fdo11RsaRegisterReverse = fdo11RsaChainReverse ||
+            (args.Length == 2 && args[1] == "--fdo11-to0-rsa-reverse");
         bool fdo11RegisterReverse = fdo11RsaRegisterReverse || (args.Length == 2 && args[1] == "--fdo11-to0-reverse");
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
@@ -48,7 +50,7 @@ internal static partial class Program
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
                 "[--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|" +
-                "--fdo11-to0-rsa-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
+                "--fdo11-to0-rsa-reverse|--fdo11-to0-rsa-chain-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
                 "--fdo11-reuse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|" +
                 "--fdo11-replace-reverse]");
@@ -66,7 +68,8 @@ internal static partial class Program
         if (fdo11Register || fdo11RegisterReverse)
         {
             return await RunRegistrationProbeAsync(
-                address, fdo11RegisterReverse, fdo11RsaRegisterReverse, timeout.Token).ConfigureAwait(false);
+                address, fdo11RegisterReverse, fdo11RsaRegisterReverse, fdo11RsaChainReverse, timeout.Token)
+                .ConfigureAwait(false);
         }
 
         using ECDsa attestationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -225,7 +228,7 @@ internal static partial class Program
     }
 
     private static async Task<int> RunRegistrationProbeAsync(
-        Uri address, bool reverse, bool restrictedRsa, CancellationToken cancellationToken)
+        Uri address, bool reverse, bool restrictedRsa, bool rsaChain, CancellationToken cancellationToken)
     {
         const string ownerDns = "fdo-to0-owner.local";
         string phase = "local DI";
@@ -265,12 +268,24 @@ internal static partial class Program
             leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
             using X509Certificate2 certificate = leaf.Create(
                 root, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
+            using X509Certificate2? manufacturerCertificate = rsaChain && rsaManufacturer is not null
+                ? IssueRsaCertificate(rsaManufacturer, "CN=FDO fixture initial Owner") : null;
+            using X509Certificate2? ownerCertificate = rsaChain && rsaOwner is not null
+                ? IssueRsaCertificate(rsaOwner, "CN=FDO fixture Go Owner") : null;
+            if (rsaChain && (manufacturerCertificate is null || ownerCertificate is null))
+            {
+                throw new InvalidOperationException("The RSA X5CHAIN fixture requires both Owner certificates.");
+            }
+
             byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
-            FdoManufacturerInitializeProposal proposal = rsaManufacturer is null
-                ? FdoManufacturerInitializeProposal.CreateFdo11(
-                    "fdo-to0-fixture", manufacturerKey, [certificate.RawData], routes)
-                : FdoManufacturerInitializeProposal.CreateFdo11Rsa(
-                    "fdo-to0-fixture", rsaManufacturer, [certificate.RawData], routes, restricted: true);
+            FdoManufacturerInitializeProposal proposal = manufacturerCertificate is not null
+                ? FdoManufacturerInitializeProposal.CreateFdo11WithRsaOwnerCertificateChain(
+                    "fdo-to0-fixture", [manufacturerCertificate.RawData], [certificate.RawData], routes, true)
+                : rsaManufacturer is not null
+                    ? FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+                        "fdo-to0-fixture", rsaManufacturer, [certificate.RawData], routes, restricted: true)
+                    : FdoManufacturerInitializeProposal.CreateFdo11(
+                        "fdo-to0-fixture", manufacturerKey, [certificate.RawData], routes);
             var station = new RegistrationStation(_ => proposal);
             using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
@@ -295,7 +310,15 @@ internal static partial class Program
             FdoTransferredOwnershipVoucher voucher;
             ReadOnlyMemory<byte> trustedManufacturerKey;
             ReadOnlyMemory<byte> encodedOwnerKey;
-            if (rsaManufacturer is not null && rsaOwner is not null)
+            if (manufacturerCertificate is not null && ownerCertificate is not null && rsaManufacturer is not null)
+            {
+                voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithRsaCertificateChain(
+                    created.EncodedVoucher, rsaManufacturer, [ownerCertificate.RawData], restricted: true);
+                trustedManufacturerKey = keys.EncodeFdo11RsaCertificateChain(
+                    [manufacturerCertificate.RawData], restricted: true);
+                encodedOwnerKey = keys.EncodeFdo11RsaCertificateChain([ownerCertificate.RawData], restricted: true);
+            }
+            else if (rsaManufacturer is not null && rsaOwner is not null)
             {
                 voucher = FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(created.EncodedVoucher, rsaManufacturer, rsaOwner);
                 trustedManufacturerKey = keys.EncodeRsa(rsaManufacturer, restricted: true);
@@ -312,7 +335,7 @@ internal static partial class Program
             {
                 phase = "reverse TO0/TO1";
                 await RunReverseRegistrationAsync(address, voucher, credential.DeviceGuid, deviceKey, encodedOwnerKey,
-                    trustedManufacturerKey, root.RawData, now, cancellationToken).ConfigureAwait(false);
+                    trustedManufacturerKey, root.RawData, now, cancellationToken, rsaChain).ConfigureAwait(false);
                 return 0;
             }
 
@@ -361,6 +384,15 @@ internal static partial class Program
 
             Console.WriteLine("version=101 phase=TO1 outcome=complete registration=wire");
             return 0;
+
+            X509Certificate2 IssueRsaCertificate(RSA key, string name)
+            {
+                var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+                request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+                return request.Create(root.SubjectName, X509SignatureGenerator.CreateForECDsa(rootKey),
+                    now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

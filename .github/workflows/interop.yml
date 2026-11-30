@@ -49,6 +49,10 @@ jobs:
             id: fdo11-to0-rsa-reverse
             builder: build-go-peer-v11.sh
             mode: --fdo11-to0-rsa-reverse
+          - name: FDO 1.1 upstream Go RSA X5CHAIN Owner (.NET Rendezvous TO0)
+            id: fdo11-to0-rsa-chain-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to0-rsa-chain-reverse
           - name: FDO 1.1 upstream peer (TO1)
             id: fdo11-to1
             builder: build-go-peer-v11.sh
