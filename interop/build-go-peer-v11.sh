@@ -26,6 +26,7 @@ export GOWORK="$work/source/go.work"
 go work use -r .
 cd examples
 # Fetch dependencies for the CLI, not every module in its workspace graph.
-go list -mod=readonly -deps ./cmd >/dev/null
-go mod verify
+# Hosted runners have reported HTTP/2 stream resets from the Go module services.
+GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go list -mod=readonly -deps ./cmd >/dev/null
+GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go mod verify
 GOPROXY=off go build -mod=readonly -trimpath -o "$output" ./cmd
