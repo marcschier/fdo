@@ -20,6 +20,14 @@ rendezvous instructions in this mode. Pass `--fdo11-to1` instead to query
 the same loopback server and check its untrusted HTTP redirect. This mode
 does not follow the redirect or start TO2.
 
+Pass `--fdo11-di-reverse` to run version-101 Device Initialize with the
+unmodified Go Device and .NET Manufacturer. The fixture verifies the Device's
+P-256 CSR and confirms voucher retention and `DI.Done` handoff. It then
+checks that Go saved an active credential with the same GUID, manufacturer
+key hash, and loopback rendezvous directive, and that its secret reproduces
+the voucher HMAC. The credential stays in disposable container scratch
+storage and is not printed. This mode does not start TO1 or TO2.
+
 Pass `--fdo11-to0` to initialize a fresh voucher in .NET, register it over
 HTTP with the unmodified Go Rendezvous server, and look it up in a separate
 TO1 session. The fresh GUID and expected Owner address distinguish this

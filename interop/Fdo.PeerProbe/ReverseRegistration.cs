@@ -47,9 +47,7 @@ internal static partial class Program
             TimeProvider = new FixtureClock(now), // Assert the exact lifetime without a wall-clock rounding race.
             UseProvisionalPairedProfile = false
         };
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(address.AbsoluteUri);
-        listener.Start();
+        using HttpListener listener = StartReverseListener(address);
 
         var registration = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.OwnerRegistration);
         using var registrationBinding = FdoHttpServerSession.ForRendezvous(registration, MaxMessageSize);
@@ -105,12 +103,28 @@ internal static partial class Program
         Console.WriteLine("version=101 phase=TO1 outcome=complete registration=go-owner device=dotnet");
     }
 
+    private static HttpListener StartReverseListener(Uri address)
+    {
+        var listener = new HttpListener();
+        try
+        {
+            listener.Prefixes.Add(address.AbsoluteUri);
+            listener.Start();
+            return listener;
+        }
+        catch
+        {
+            listener.Close();
+            throw;
+        }
+    }
+
     private static async Task<(FdoHttpServerResponse Response, T Result)> ExchangeReverseAsync<T>(
         HttpListener listener, FdoHttpServerSession binding, Func<CancellationToken, Task<T>> runClient,
         CancellationToken cancellationToken)
     {
         using var exchange = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task<FdoHttpServerResponse> server = ServeReverseRendezvousAsync(listener, binding, exchange.Token);
+        Task<FdoHttpServerResponse> server = ServeReversePeerAsync(listener, binding, exchange.Token);
         Task<T> client = runClient(exchange.Token);
         Task first = await Task.WhenAny(server, client).ConfigureAwait(false);
         if (!first.IsCompletedSuccessfully)
@@ -131,7 +145,7 @@ internal static partial class Program
         return (await server.ConfigureAwait(false), await client.ConfigureAwait(false));
     }
 
-    private static async Task<FdoHttpServerResponse> ServeReverseRendezvousAsync(
+    private static async Task<FdoHttpServerResponse> ServeReversePeerAsync(
         HttpListener listener, FdoHttpServerSession binding, CancellationToken cancellationToken)
     {
         for (int i = 0; i < 2; i++)
@@ -178,7 +192,7 @@ internal static partial class Program
 
             if (reply.IsTerminal)
             {
-                throw new InvalidOperationException("The Rendezvous exchange ended with an FDO Error.");
+                throw new InvalidOperationException("The reverse exchange ended with an FDO Error.");
             }
 
             binding.ConfirmResponseSent();
@@ -188,10 +202,13 @@ internal static partial class Program
             }
         }
 
-        throw new InvalidOperationException("The Rendezvous exchange did not complete in two requests.");
+        throw new InvalidOperationException("The reverse exchange did not complete in two requests.");
     }
 
-    private static async Task<string> RunGoOwnerAsync(CancellationToken cancellationToken, params string[] arguments)
+    private static Task<string> RunGoOwnerAsync(CancellationToken cancellationToken, params string[] arguments) =>
+        RunGoPeerAsync(cancellationToken, ["server", "-db", "reverse-owner.db", ..arguments]);
+
+    private static async Task<string> RunGoPeerAsync(CancellationToken cancellationToken, params string[] arguments)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo("/inputs/fdo-go-peer")
@@ -199,16 +216,13 @@ internal static partial class Program
             UseShellExecute = false,
             RedirectStandardOutput = true
         };
-        startInfo.ArgumentList.Add("server");
-        startInfo.ArgumentList.Add("-db");
-        startInfo.ArgumentList.Add("reverse-owner.db");
         foreach (string argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
         }
 
         using Process process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Could not start the pinned Go Owner.");
+            ?? throw new InvalidOperationException("Could not start the pinned Go peer.");
         Task<string> output = process.StandardOutput.ReadToEndAsync();
         try
         {
@@ -228,7 +242,7 @@ internal static partial class Program
         string result = await output.ConfigureAwait(false);
         if (process.ExitCode != 0)
         {
-            throw new InvalidOperationException($"Go Owner {arguments[0]} exited with code {process.ExitCode}.");
+            throw new InvalidOperationException($"Go peer {arguments[0]} exited with code {process.ExitCode}.");
         }
 
         return result;

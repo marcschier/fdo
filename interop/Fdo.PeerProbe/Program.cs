@@ -25,6 +25,7 @@ internal static partial class Program
     private static async Task<int> Main(string[] args)
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
+        bool fdo11DiReverse = args.Length == 2 && args[1] == "--fdo11-di-reverse";
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
         bool fdo11RegisterReverse = args.Length == 2 && args[1] == "--fdo11-to0-reverse";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
@@ -34,19 +35,25 @@ internal static partial class Program
         bool fdo11ReplaceDh = args.Length == 2 && args[1] == "--fdo11-replace-dh";
         bool fdo11Replace = args.Length == 2 &&
             (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256 || fdo11ReplaceAsym || fdo11ReplaceDh);
-        bool fdo11 = fdo11DiOnly || fdo11Register || fdo11RegisterReverse || fdo11Lookup || fdo11Reuse || fdo11Replace;
+        bool fdo11 = fdo11DiOnly || fdo11DiReverse || fdo11Register || fdo11RegisterReverse ||
+            fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-reuse|" +
+                "[--fdo11-di|--fdo11-di-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-reuse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh]");
             return 2;
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        if (fdo11DiReverse)
+        {
+            return await RunReverseDeviceInitializeAsync(address, timeout.Token).ConfigureAwait(false);
+        }
+
         if (fdo11Register || fdo11RegisterReverse)
         {
             return await RunRegistrationProbeAsync(address, fdo11RegisterReverse, timeout.Token)
@@ -239,9 +246,10 @@ internal static partial class Program
             using X509Certificate2 certificate = leaf.Create(
                 root, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
             const string localhostRendezvousDirective = "818182054A696C6F63616C686F7374";
-            var station = new RegistrationStation(FdoManufacturerInitializeProposal.CreateFdo11(
+            FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
                 "fdo-to0-fixture", manufacturerKey, [certificate.RawData],
-                Convert.FromHexString(localhostRendezvousDirective)));
+                Convert.FromHexString(localhostRendezvousDirective));
+            var station = new RegistrationStation(_ => proposal);
             using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
                 ProtocolVersion = 101,
@@ -399,7 +407,8 @@ internal static partial class Program
         public void Dispose() => CryptographicOperations.ZeroMemory(_secret);
     }
 
-    private sealed class RegistrationStation(FdoManufacturerInitializeProposal proposal) :
+    private sealed class RegistrationStation(
+        Func<FdoManufacturerInitializeRequest, FdoManufacturerInitializeProposal> prepare) :
         IFdoManufacturerInitializeHandler
     {
         public FdoManufacturerInitializeVoucher? Voucher { get; private set; }
@@ -408,7 +417,7 @@ internal static partial class Program
             FdoManufacturerInitializeRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(proposal);
+            return ValueTask.FromResult(prepare(request));
         }
 
         public ValueTask PersistVoucherAsync(
