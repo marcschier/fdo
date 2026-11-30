@@ -57,7 +57,8 @@ internal sealed class LoopbackHttpServer : IDisposable
         Func<FdoHttpServerResponse, ReadOnlyMemory<byte>>? transformResponse = null,
         Action<RecordedRequest>? onRequest = null,
         X509Certificate2? serverCertificate = null,
-        bool acceptFinalError = false)
+        bool acceptFinalError = false,
+        Action<string?>? onHost = null)
     {
         var requests = new List<RecordedRequest>();
         while (!session.IsComplete || acceptFinalError)
@@ -74,7 +75,7 @@ internal sealed class LoopbackHttpServer : IDisposable
             }
 
             await using var stream = new BufferedStream((Stream?)tls ?? network);
-            RecordedRequest request = await ReadRequestAsync(stream, cancellationToken, tls is not null);
+            RecordedRequest request = await ReadRequestAsync(stream, cancellationToken, tls is not null, onHost);
             requests.Add(request);
             onRequest?.Invoke(request);
             await using var body = new MemoryStream(request.Body, writable: false);
@@ -139,7 +140,7 @@ internal sealed class LoopbackHttpServer : IDisposable
     }
 
     private async Task<RecordedRequest> ReadRequestAsync(
-        Stream stream, CancellationToken cancellationToken, bool isHttps = false)
+        Stream stream, CancellationToken cancellationToken, bool isHttps = false, Action<string?>? onHost = null)
     {
         var header = new List<byte>();
         byte[] one = new byte[1];
@@ -170,16 +171,14 @@ internal sealed class LoopbackHttpServer : IDisposable
 
         byte[] body = new byte[contentLength];
         await stream.ReadExactlyAsync(body, cancellationToken);
+        onHost?.Invoke(headers.GetValueOrDefault("Host"));
         Uri requestAddress = isHttps ? new UriBuilder(Address) { Scheme = Uri.UriSchemeHttps }.Uri : Address;
         return new RecordedRequest(
             new HttpMethod(requestLine[0]),
             new Uri(requestAddress, requestLine[1]),
             headers.GetValueOrDefault("Authorization"),
             headers.GetValueOrDefault("Content-Type"),
-            body)
-        {
-            Host = headers.GetValueOrDefault("Host"),
-        };
+            body);
     }
 
     public void Dispose() => _listener.Stop();

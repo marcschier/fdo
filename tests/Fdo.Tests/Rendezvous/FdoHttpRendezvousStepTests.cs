@@ -165,7 +165,9 @@ public sealed class FdoHttpRendezvousStepTests
         var fixture = new RendezvousFixture(keys);
         using var binding = FdoHttpServerSession.ForRendezvous(
             fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101));
-        Task<IReadOnlyList<RecordedRequest>> serving = server.ServeSessionAsync(binding, timeout.Token);
+        string? receivedHost = null;
+        Task<IReadOnlyList<RecordedRequest>> serving = server.ServeSessionAsync(
+            binding, timeout.Token, onHost: host => receivedHost = host);
         var result = await FdoHttp.RunDeviceRendezvousStepAsync(
             plan, () => new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
             {
@@ -181,7 +183,7 @@ public sealed class FdoHttpRendezvousStepTests
         await Assert.That(admissions[1]).IsEqualTo(IPAddress.Loopback);
         await Assert.That(result.Reported).IsEqualTo(FdoRendezvousAttemptResult.Failed);
         await Assert.That(requests.Count).IsEqualTo(1);
-        await Assert.That(requests[0].Host).IsEqualTo(authority.Authority);
+        await Assert.That(receivedHost).IsEqualTo(authority.Authority);
 
         bool Authorize(FdoRendezvousAttempt attempt)
         {
