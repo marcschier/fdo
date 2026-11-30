@@ -358,8 +358,7 @@ internal sealed class FdoHttpClientSession
         }
 
         return error.PreviousMessageId == previousMessageType
-            ? new FdoTransportException(
-                FdoTransportFailure.PeerError, "The peer ended the FDO 1.1 HTTP exchange with an Error.", status)
+            ? new FdoTransportException(error.ErrorCode, error.PreviousMessageId, status)
             : new FdoTransportException(
                 FdoTransportFailure.InvalidResponse,
                 "The FDO 1.1 HTTP Error names the wrong preceding message.", status);
@@ -856,7 +855,7 @@ internal sealed class FdoHttpClientSession
 
     private FdoTransportException TooLarge(HttpResponseMessage response) => new(
         FdoTransportFailure.ResponseTooLarge,
-        string.Create(CultureInfo.InvariantCulture, $"The response body exceeds the {MaxResponseBytes}-byte limit."),
+        FormattableString.Invariant($"The response body exceeds the {MaxResponseBytes}-byte limit."),
         response.StatusCode);
 
     private abstract class PairedTransport(FdoHttpClientSession session) : IFdoHttpPeer

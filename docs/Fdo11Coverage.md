@@ -66,6 +66,11 @@ at `fba6b06` checked direct registration from a .NET Owner to a Go Rendezvous
 server, then queried that registration in TO1. An adapted FDO 2.0 fixture is
 not 1.1 evidence.
 
+For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
+that names `HelloRV` ends that attempt and lets the plan offer the next
+candidate. The next connection still requires host authorization. A wrong
+preceding message ID or another peer Error stops the plan.
+
 At `259485e`, the [six Go jobs][current-peer], the Linux and Windows managed
 jobs, and all six [NativeAOT jobs][current-ci] passed. The managed fixtures
 cover zero-entry direct TO2 reuse and replacement, and Linux exercises the
@@ -97,6 +102,11 @@ and `RuntimeInformation.IsOSPlatform`. Internal wrappers now cover the
 random-byte allocation and big-endian GUID constructor. The modern targets
 continue to use the original BCL paths; the Standard paths still need a
 compiled consumer and GUID byte-order vectors.
+
+Cold-path diagnostics and already-completed asynchronous responses use
+Standard-compatible BCL calls. The default discovery jitter still uses
+`Random.Shared` on modern targets; its Standard branch uses a source
+owned by the attempt plan. This does not enable the Standard asset.
 
 The public `TimeProvider` properties need a type-compatible backport.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`

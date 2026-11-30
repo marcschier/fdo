@@ -262,8 +262,9 @@ public static class FdoHttp
     /// <see cref="FdoRendezvousAttemptPlan.Report"/> members directly.
     /// </para>
     /// <para>
-    /// A completed lookup reports success. A network failure or an HTTP status
-    /// that the binding does not permit reports failed and is returned in
+    /// A completed lookup reports success. A network failure, an HTTP status
+    /// that the binding does not permit, or a correlated FDO 1.1 resource-not-found
+    /// Error for HelloRV reports failed and is returned in
     /// <see cref="FdoRendezvousStepResult{T}.Error"/>; the method does not
     /// retry, and a later candidate needs another call and authorization. A
     /// redirect is a terminal handoff: it reports stop and is returned
@@ -365,9 +366,13 @@ public static class FdoHttp
         catch (Exception exception)
         {
             FdoRendezvousAttemptResult result = exception is FdoTransportException
-            {
-                Failure: FdoTransportFailure.Network or FdoTransportFailure.UnexpectedStatus,
-            }
+                { Failure: FdoTransportFailure.Network or FdoTransportFailure.UnexpectedStatus } or
+                FdoTransportException
+                {
+                    Failure: FdoTransportFailure.PeerError,
+                    PeerErrorCode: FdoErrorCodes.ResourceNotFound,
+                    PreviousMessageId: (byte)FdoMessageTypes.TO1HelloRV,
+                }
                 ? FdoRendezvousAttemptResult.Failed
                 : FdoRendezvousAttemptResult.Stop;
             plan.Report(attempt, result);

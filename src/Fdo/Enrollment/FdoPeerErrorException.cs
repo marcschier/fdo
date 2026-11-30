@@ -2,7 +2,6 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 
 namespace Fdo.Enrollment;
 
@@ -17,8 +16,7 @@ public sealed class FdoPeerErrorException : Exception
     /// <param name="errorCode">The numeric FDO Error code.</param>
     /// <param name="previousMessageType">The numeric type of the preceding protocol message.</param>
     public FdoPeerErrorException(ushort errorCode, FdoTo2MessageType previousMessageType)
-        : base(string.Create(
-            CultureInfo.InvariantCulture,
+        : base(FormattableString.Invariant(
             $"The FDO peer ended the run with Error {errorCode} after message {(byte)previousMessageType}."))
     {
         ErrorCode = errorCode;

@@ -211,7 +211,7 @@ public sealed class FdoHttpServerSession : IDisposable
             (type, body, _, cancellationToken) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult(FromOwnerResponse(owner.Process(
+                return new ValueTask<ServerMessage>(FromOwnerResponse(owner.Process(
                     101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue)));
             },
             confirm: null, owner.Dispose, protocolVersion: 101);
@@ -620,7 +620,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private FdoTransportException TooLarge() =>
         new(FdoTransportFailure.RequestTooLarge,
-            string.Create(CultureInfo.InvariantCulture, $"The request body exceeds the {_maxRequestBytes}-byte limit."));
+            FormattableString.Invariant($"The request body exceeds the {_maxRequestBytes}-byte limit."));
 
     private readonly record struct ServerMessage(ushort Version, ushort Type, ReadOnlyMemory<byte> Body);
 }

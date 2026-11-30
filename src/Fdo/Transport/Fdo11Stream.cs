@@ -159,7 +159,7 @@ public static class Fdo11Stream
             (request, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return ValueTask.FromResult(To2Response(owner.Process(
+                return new ValueTask<StreamResponse>(To2Response(owner.Process(
                     Version, (FdoTo2MessageType)request.MessageType, request.Body,
                     Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize)));
             }, allowPlainError: false, cancellationToken);
@@ -243,8 +243,7 @@ public static class Fdo11Stream
             return new FdoTransportException(invalid, "The FDO 1.1 stream Error names the wrong preceding message.");
         }
 
-        return new FdoTransportException(FdoTransportFailure.PeerError,
-            "The peer ended the FDO 1.1 stream exchange with an Error.");
+        return new FdoTransportException(error.ErrorCode, error.PreviousMessageId);
     }
 
     private static void RequireBypassPins(Stream stream, Fdo11RendezvousTlsPins? pins)

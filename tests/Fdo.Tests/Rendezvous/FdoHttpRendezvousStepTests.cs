@@ -8,6 +8,7 @@ using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
@@ -84,6 +85,56 @@ public sealed class FdoHttpRendezvousStepTests
         await Assert.That(failed.HasValue).IsFalse();
         await Assert.That(next.Kind).IsEqualTo(FdoRendezvousPlanStepKind.Attempt);
         await Assert.That(next.Attempt!.Candidate.BaseAddress.AbsoluteUri).IsEqualTo($"http://127.0.0.2:{closed}/");
+    }
+
+    [Test]
+    [Arguments(6, 30, FdoRendezvousAttemptResult.Failed)]
+    [Arguments(6, 32, FdoRendezvousAttemptResult.Stop)]
+    [Arguments(100, 30, FdoRendezvousAttemptResult.Stop)]
+    public async Task Fdo11DeviceStepAdvancesOnlyForCorrelatedResourceNotFound(
+        int code, int previous, FdoRendezvousAttemptResult expected)
+    {
+        using var keys = new AuthenticationFixture();
+        using var first = new LoopbackHttpServer();
+        using var second = new LoopbackHttpServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        byte[] encoded = Info(
+            [Ip([127, 0, 0, 1]), Unsigned(12, 1), Unsigned(3, (ulong)first.Address.Port)],
+            [Ip([127, 0, 0, 1]), Unsigned(12, 1), Unsigned(3, (ulong)second.Address.Port)]);
+        var plan = new FdoRendezvousAttemptPlan(
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup),
+            new FdoRendezvousAttemptPlanOptions { MaxAttempts = 2, Deadline = DateTimeOffset.MaxValue });
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode((ushort)code, (byte)previous, correlationId: 7);
+        Task<RecordedRequest> serving = first.RespondOnceAsync(
+            "500 Internal Server Error\r\nMessage-Type: 255\r\nContent-Type: application/cbor",
+            error.ToArray(), timeout.Token);
+
+        FdoRendezvousStepResult<FdoDeviceRendezvousResult> result = await FdoHttp.RunDeviceRendezvousStepAsync(
+            plan, () => new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+            {
+                ProtocolVersion = 101,
+                DeviceGuid = keys.Voucher.Guid,
+                AttestationKey = keys.DeviceSigningKey,
+                UseProvisionalPairedProfile = false,
+            }), _ => true, 8192, timeout.Token);
+        RecordedRequest request = await serving;
+
+        await Assert.That(request.Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/30");
+        await Assert.That(result.Reported).IsEqualTo(expected);
+        var rejection = (FdoTransportException)result.Error!;
+        await Assert.That(rejection.PeerErrorCode).IsEqualTo(previous == 30 ? (ushort?)code : null);
+        await Assert.That(rejection.PreviousMessageId).IsEqualTo(previous == 30 ? (byte?)30 : null);
+        await Assert.That(second.HasPendingConnection).IsFalse();
+        FdoRendezvousPlanStep next = plan.Next();
+        if (expected == FdoRendezvousAttemptResult.Failed)
+        {
+            await Assert.That(next.Kind).IsEqualTo(FdoRendezvousPlanStepKind.Attempt);
+            await Assert.That(next.Attempt!.Candidate.BaseAddress).IsEqualTo(second.Address);
+        }
+        else
+        {
+            await Assert.That(next.Kind).IsEqualTo(FdoRendezvousPlanStepKind.Stopped);
+        }
     }
 
     [Test]

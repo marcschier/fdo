@@ -86,7 +86,7 @@ public sealed class FdoRendezvousAttemptPlanOptions
     /// <summary>The clock for not-before and deadline decisions. The default is the system clock.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
-    /// <summary>The jitter source. The default is <see cref="System.Random.Shared"/>.</summary>
+    /// <summary>An optional jitter source. If omitted, the plan uses a runtime-provided source.</summary>
     public Random? Random { get; init; }
 }
 
@@ -224,7 +224,7 @@ public sealed class FdoRendezvousAttemptPlan
 
         Directives = directives;
         _time = options.TimeProvider;
-        _random = options.Random ?? Random.Shared;
+        _random = options.Random ?? FdoRandom.GetJitterSource();
         _maxAttempts = options.MaxAttempts;
         _deadline = options.Deadline;
         _notBefore = _time.GetUtcNow();
