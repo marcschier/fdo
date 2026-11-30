@@ -228,7 +228,7 @@ public sealed class FdoDelegatedRendezvousTests
             Method = "POST",
             Target = "/fdo/200/msg/22",
             ContentTypeValues = ["application/cbor"],
-            AuthorizationValues = [hello.Authorization],
+            AuthorizationValues = [hello.Authorization ?? throw new InvalidOperationException("Hello token missing.")],
             Body = ownerSignBody,
             ObservedSource = IPAddress.Parse("192.0.2.10"),
         });

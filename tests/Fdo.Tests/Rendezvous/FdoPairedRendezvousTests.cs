@@ -90,15 +90,16 @@ public sealed class FdoPairedRendezvousTests
             await binding.ProcessAsync(HttpRequest("/fdo/200/msg/20", helloBody, ["Bearer unexpected"])));
         await Assert.That(initialToken.Failure).IsEqualTo(FdoTransportFailure.Authorization);
         FdoHttpServerResponse hello = await binding.ProcessAsync(HttpRequest("/fdo/200/msg/20", helloBody));
+        string token = hello.Authorization ?? throw new InvalidOperationException("Hello did not allocate a token.");
         await CatchAsync<InvalidOperationException>(async () =>
-            await binding.ProcessAsync(HttpRequest("/fdo/200/msg/22", helloBody, [hello.Authorization])));
+            await binding.ProcessAsync(HttpRequest("/fdo/200/msg/22", helloBody, [token])));
         binding.ConfirmResponseSent();
 
         ReadOnlyMemory<byte> nonce = fixture.Codec.ReadInitial(21, hello.EncodedBody).GuidOrNonce!.Value;
         ReadOnlyMemory<byte> ownerSign = fixture.OwnerSign(nonce);
         foreach (string[] values in new[]
         {
-            Array.Empty<string>(), new[] { "Bearer wrong" }, new[] { hello.Authorization, hello.Authorization },
+            Array.Empty<string>(), new[] { "Bearer wrong" }, new[] { token, token },
         })
         {
             FdoTransportException error = await CatchAsync<FdoTransportException>(async () =>
@@ -107,7 +108,7 @@ public sealed class FdoPairedRendezvousTests
         }
 
         FdoHttpServerResponse accepted = await binding.ProcessAsync(
-            HttpRequest("/fdo/200/msg/22", ownerSign, [hello.Authorization]));
+            HttpRequest("/fdo/200/msg/22", ownerSign, [token]));
         await Assert.That(accepted.MessageType).IsEqualTo((ushort)23);
         await Assert.That(accepted.Authorization).IsEqualTo(hello.Authorization);
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
@@ -117,7 +118,7 @@ public sealed class FdoPairedRendezvousTests
         await Assert.That(server.FinalResponseHandoffConfirmed).IsTrue();
         await Assert.That(binding.IsComplete).IsTrue();
         await CatchAsync<InvalidOperationException>(async () =>
-            await binding.ProcessAsync(HttpRequest("/fdo/200/msg/22", ownerSign, [hello.Authorization])));
+            await binding.ProcessAsync(HttpRequest("/fdo/200/msg/22", ownerSign, [token])));
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
     }
 
@@ -133,19 +134,21 @@ public sealed class FdoPairedRendezvousTests
         ReadOnlyMemory<byte> helloBody = fixture.Codec.EncodeInitial(20);
         FdoHttpServerResponse firstHello = await first.ProcessAsync(HttpRequest("/fdo/200/msg/20", helloBody));
         FdoHttpServerResponse secondHello = await second.ProcessAsync(HttpRequest("/fdo/200/msg/20", helloBody));
+        string firstToken = firstHello.Authorization ?? throw new InvalidOperationException("First token missing.");
+        string secondToken = secondHello.Authorization ?? throw new InvalidOperationException("Second token missing.");
         first.ConfirmResponseSent();
         second.ConfirmResponseSent();
         ReadOnlyMemory<byte> nonce = fixture.Codec.ReadInitial(21, firstHello.EncodedBody).GuidOrNonce!.Value;
         ReadOnlyMemory<byte> ownerSign = fixture.OwnerSign(nonce);
 
         FdoTransportException error = await CatchAsync<FdoTransportException>(async () =>
-            await first.ProcessAsync(HttpRequest("/fdo/200/msg/22", ownerSign, [secondHello.Authorization])));
+            await first.ProcessAsync(HttpRequest("/fdo/200/msg/22", ownerSign, [secondToken])));
 
         await Assert.That(firstHello.Authorization).IsNotEqualTo(secondHello.Authorization);
         await Assert.That(error.Failure).IsEqualTo(FdoTransportFailure.Authorization);
         await Assert.That(fixture.Store.Writes).IsEqualTo(0);
         FdoHttpServerResponse accepted = await first.ProcessAsync(
-            HttpRequest("/fdo/200/msg/22", ownerSign, [firstHello.Authorization]));
+            HttpRequest("/fdo/200/msg/22", ownerSign, [firstToken]));
         await Assert.That(accepted.MessageType).IsEqualTo((ushort)23);
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
         first.ConfirmResponseSent();
