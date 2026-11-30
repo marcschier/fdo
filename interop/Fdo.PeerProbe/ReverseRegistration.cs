@@ -206,7 +206,7 @@ internal static partial class Program
     }
 
     private static Task<string> RunGoOwnerAsync(CancellationToken cancellationToken, params string[] arguments) =>
-        RunGoPeerAsync(cancellationToken, ["server", "-db", "reverse-owner.db", ..arguments]);
+        RunGoPeerAsync(cancellationToken, ["server", "-db", "reverse-owner.db", .. arguments]);
 
     private static async Task<string> RunGoPeerAsync(CancellationToken cancellationToken, params string[] arguments)
     {
