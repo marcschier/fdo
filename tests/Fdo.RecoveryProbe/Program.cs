@@ -40,15 +40,23 @@ internal static partial class Program
 
             if (command == "--write")
             {
-                using FileStream held = journal.AcquireLease();
-                await WriteRunAsync(journal, selected, timeout.Token).ConfigureAwait(false);
+                FileStream held = journal.AcquireLease();
+                await using (held.ConfigureAwait(false))
+                {
+                    await WriteRunAsync(journal, selected, timeout.Token).ConfigureAwait(false);
+                }
+
                 throw new InvalidOperationException("The writer did not reach the selected interruption boundary.");
             }
 
             if (command == "--recover")
             {
-                using FileStream held = journal.AcquireLease();
-                await RecoverAsync(journal, selected, timeout.Token).ConfigureAwait(false);
+                FileStream held = journal.AcquireLease();
+                await using (held.ConfigureAwait(false))
+                {
+                    await RecoverAsync(journal, selected, timeout.Token).ConfigureAwait(false);
+                }
+
                 return 0;
             }
         }

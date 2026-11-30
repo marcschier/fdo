@@ -11,6 +11,7 @@ using Fdo.Initialization;
 namespace Fdo.RecoveryProbe;
 
 /// <summary>Disposable fixture storage, not a production journal or a power-loss model.</summary>
+/// <param name="directory">The fixture directory shared by the child processes.</param>
 internal sealed class RecoveryJournal(string directory)
 {
     public FileStream AcquireLease() =>

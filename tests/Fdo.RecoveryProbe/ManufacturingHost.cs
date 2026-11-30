@@ -69,8 +69,8 @@ internal sealed class ManufacturingHost(
     public ValueTask InstallAsync(FdoDeviceInitializeCredential credential, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(_staged, credential) || _voucher is null ||
-            !_voucher.EncodedVoucherHeaderTag.Span.SequenceEqual(credential.EncodedVoucherHeaderTag.Span))
+        if (!ReferenceEquals(_staged, credential) ||
+            _voucher?.EncodedVoucherHeaderTag.Span.SequenceEqual(credential.EncodedVoucherHeaderTag.Span) != true)
         {
             throw new InvalidOperationException("DI did not stage and retain matching credential and voucher.");
         }
