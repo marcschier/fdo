@@ -41,7 +41,7 @@ public sealed class Fdo11To0CodecTests
         FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
             "stream-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
             Convert.FromHexString("818182054A696C6F63616C686F7374"));
-        using X509Certificate2? tls = useTls ? CreateLoopbackCertificate() : null;
+        using StreamTlsFixture? tls = useTls ? new StreamTlsFixture() : null;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var host = new StreamManufacturingFixture(proposal);
         using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
@@ -109,7 +109,7 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static async Task CheckLiveReplacementAsync(
-        X509Certificate2? tls, AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher,
+        StreamTlsFixture? tls, AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher,
         Fdo11VoucherHeader header, FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         CancellationToken cancellationToken)
     {
@@ -132,19 +132,47 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(owner.CommittedReplacement).IsNotNull();
     }
 
-    private static X509Certificate2 CreateLoopbackCertificate()
+    private sealed class StreamTlsFixture : IDisposable
     {
-        using RSA key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName("localhost");
-        request.CertificateExtensions.Add(san.Build());
-        DateTimeOffset now = DateTimeOffset.UtcNow;
-        return request.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
+        private readonly ECDsa _rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private readonly ECDsa _serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        public StreamTlsFixture()
+        {
+            DateTimeOffset notBefore = DateTimeOffset.UtcNow.AddMinutes(-5);
+            DateTimeOffset notAfter = notBefore.AddHours(1);
+            var ca = new CertificateRequest("CN=FDO stream fixture CA", _rootKey, HashAlgorithmName.SHA256);
+            ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+            RootCertificate = ca.CreateSelfSigned(notBefore, notAfter);
+
+            var request = new CertificateRequest("CN=localhost", _serverKey, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                [new Oid("1.3.6.1.5.5.7.3.1")], false));
+            var san = new SubjectAlternativeNameBuilder();
+            san.AddDnsName("localhost");
+            request.CertificateExtensions.Add(san.Build());
+            using X509Certificate2 certificate = request.Create(
+                RootCertificate, notBefore.AddMinutes(1), notAfter.AddMinutes(-1), [1, 2, 3, 6]);
+            ServerCertificate = certificate.CopyWithPrivateKey(_serverKey);
+        }
+
+        public X509Certificate2 RootCertificate { get; }
+        public X509Certificate2 ServerCertificate { get; }
+
+        public void Dispose()
+        {
+            ServerCertificate.Dispose();
+            RootCertificate.Dispose();
+            _serverKey.Dispose();
+            _rootKey.Dispose();
+        }
     }
 
     private static async Task<T> RunConnectionAsync<T>(
-        X509Certificate2? tls, Func<Stream, CancellationToken, ValueTask> server,
+        StreamTlsFixture? tls, Func<Stream, CancellationToken, ValueTask> server,
         Func<Stream, CancellationToken, ValueTask<T>> client, CancellationToken cancellationToken)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -156,7 +184,7 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static async Task ServeAsync(
-        TcpListener listener, Func<Stream, CancellationToken, ValueTask> server, X509Certificate2? tls,
+        TcpListener listener, Func<Stream, CancellationToken, ValueTask> server, StreamTlsFixture? tls,
         CancellationToken cancellationToken)
     {
         using TcpClient connection = await listener.AcceptTcpClientAsync(cancellationToken);
@@ -164,15 +192,17 @@ public sealed class Fdo11To0CodecTests
         await using var secure = tls is null ? null : new SslStream(network, leaveInnerStreamOpen: true);
         if (secure is not null)
         {
-            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = tls },
-                cancellationToken);
+            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = tls!.ServerCertificate,
+            }, cancellationToken);
         }
 
         await server((Stream?)secure ?? network, cancellationToken);
     }
 
     private static async Task<T> ConnectAsync<T>(
-        IPEndPoint endpoint, X509Certificate2? tls, Func<Stream, CancellationToken, ValueTask<T>> client,
+        IPEndPoint endpoint, StreamTlsFixture? tls, Func<Stream, CancellationToken, ValueTask<T>> client,
         CancellationToken cancellationToken)
     {
         using var connection = new TcpClient();
@@ -187,7 +217,7 @@ public sealed class Fdo11To0CodecTests
                 RevocationMode = X509RevocationMode.NoCheck,
                 DisableCertificateDownloads = true,
             };
-            policy.CustomTrustStore.Add(tls!);
+            policy.CustomTrustStore.Add(tls!.RootCertificate);
             await secure.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = "localhost",
