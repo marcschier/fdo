@@ -346,8 +346,12 @@ internal sealed class FdoHttpClientSession
     /// <exception cref="ArgumentException">An FDO Error message body must not be empty.</exception>
     public async Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default)
     {
-        if (Version == FdoProtocolVersion.V20 ||
-            (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2))
+        if (Version == FdoProtocolVersion.V20)
+        {
+            throw new NotSupportedException("FDO 2.0 Error handling and phase-specific protection are not implemented.");
+        }
+
+        if (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2)
         {
             throw new NotSupportedException("This operation only sends unprotected FDO Error messages.");
         }
