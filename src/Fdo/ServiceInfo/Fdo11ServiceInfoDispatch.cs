@@ -186,6 +186,7 @@ internal static class Fdo11ServiceInfoDispatch
         private IReadOnlyList<Fdo11ServiceInfoValue> _inventory = [];
         private int _index;
         private bool _awaitingActivation;
+        private bool _awaitingDeactivation;
 
         public (bool Done, IReadOnlyList<Entry> Entries) Start(
             IReadOnlyList<string> advertised, IReadOnlyList<Entry> inventory)
@@ -213,6 +214,19 @@ internal static class Fdo11ServiceInfoDispatch
         public (bool Done, IReadOnlyList<Entry> Entries) Receive(IReadOnlyList<Entry> entries)
         {
             KeyValuePair<string, IFdo11OwnerServiceInfoModule> selected = modules[_index];
+            if (_awaitingDeactivation)
+            {
+                if (entries.Count != 0 && (entries.Count != 1 || entries[0].Key != selected.Key + ":" + Active ||
+                    ReadBoolean(entries[0].EncodedValue)))
+                {
+                    throw new CborContentException("A disabled Device module cannot continue sending data.");
+                }
+
+                _awaitingDeactivation = false;
+                _index++;
+                return Next();
+            }
+
             int offset = 0;
             if (_awaitingActivation)
             {
@@ -257,6 +271,17 @@ internal static class Fdo11ServiceInfoDispatch
             Fdo11ServiceInfoStep step = selected.Value.Receive(Array.AsReadOnly(values), _inventory)
                 ?? throw new InvalidOperationException("The Owner module returned no ServiceInfo step.");
             ArgumentNullException.ThrowIfNull(step.Values);
+            if (step.Deactivate && (!step.IsComplete || step.Values.Count != 0))
+            {
+                throw new InvalidOperationException("Only a completed Owner module can request deactivation.");
+            }
+
+            if (step.Deactivate)
+            {
+                _awaitingDeactivation = true;
+                return (false, [Activation(selected.Key, false)]);
+            }
+
             if (step.IsComplete)
             {
                 if (step.Values.Count != 0)

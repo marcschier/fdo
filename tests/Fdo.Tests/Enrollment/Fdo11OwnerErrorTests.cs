@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
 using Fdo.Tests.Transport;
@@ -53,6 +54,34 @@ public sealed class Fdo11OwnerErrorTests
         }
 
         await Assert.That(closed).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OwnerDistinguishesMalformedVoucherRequestFromWrongEntryOrder(bool malformed)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid, extended: true);
+        ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
+            ushort.MaxValue, guid, RandomNumberGenerator.GetBytes(16), FdoKeyExchangeSuite.Ecdh256,
+            (int)FdoCoseAeadAlgorithm.A128Gcm, new Fdo11SignatureInfo((int)FdoCoseSignatureAlgorithm.ES256, default)));
+        FdoOwnerResponse proof = owner.Process(101, FdoTo2MessageType.HelloDevice11, hello);
+        await Assert.That(proof.MessageType).IsEqualTo(FdoTo2MessageType.ProveOVHdr11);
+
+        ReadOnlyMemory<byte> body = malformed ? new byte[] { 0x80 } : FdoTo2VoucherEntryCodec.EncodeRequest(1);
+        FdoOwnerResponse response = owner.Process(101, FdoTo2MessageType.GetOVNextEntry11, body);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(response.EncodedBody);
+
+        await Assert.That(response.MessageType).IsEqualTo(FdoTo2MessageType.Error);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.GetOVNextEntry11);
+        await Assert.That(error.ErrorCode)
+            .IsEqualTo(malformed ? FdoErrorCodes.MessageBodyError : FdoErrorCodes.InvalidMessageError);
     }
 
     [Test]
@@ -400,7 +429,8 @@ public sealed class Fdo11OwnerErrorTests
         }
     }
 
-    private static Fdo11OwnerReuseSession CreateOwner(AuthenticationFixture keys, out ReadOnlyMemory<byte> guid)
+    private static Fdo11OwnerReuseSession CreateOwner(
+        AuthenticationFixture keys, out ReadOnlyMemory<byte> guid, bool extended = false)
     {
         ECDsa manufacturer = keys.Voucher.Manufacturer;
         FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
@@ -411,6 +441,15 @@ public sealed class Fdo11OwnerErrorTests
         ReadOnlyMemory<byte> voucher = Fdo11VoucherCodec.EncodeNew(
             header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
         guid = header.DeviceGuid;
+        if (extended)
+        {
+            ECDsa finalOwner = keys.Voucher.FinalOwner;
+            FdoTransferredOwnershipVoucher transfer = FdoOwnershipVoucherTransfer.ExtendFdo11(
+                voucher, manufacturer, finalOwner);
+            return new Fdo11OwnerReuseSession(transfer.EncodedVoucher, finalOwner,
+                header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        }
+
         return Fdo11OwnerReuseSession.CreateForInitialOwner(voucher, manufacturer,
             header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 0);
     }

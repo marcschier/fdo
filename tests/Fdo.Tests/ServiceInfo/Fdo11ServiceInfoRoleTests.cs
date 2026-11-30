@@ -53,8 +53,14 @@ public sealed class Fdo11ServiceInfoRoleTests
         [
             new DeviceModule("echo", message =>
             {
+                if (message.Name == "active")
+                {
+                    effects.Add(message.EncodedValue.Span[0] == 0xF5 ? "device:active" : "device:disabled");
+                    return [];
+                }
+
                 effects.Add("device:" + message.Name);
-                return message.Name == "active" ? [] : [message];
+                return [message];
             }),
             new DeviceModule("last", message =>
             {
@@ -90,7 +96,7 @@ public sealed class Fdo11ServiceInfoRoleTests
                 }
 
                 effects.Add("owner:received");
-                return new Fdo11ServiceInfoStep(true, []);
+                return new Fdo11ServiceInfoStep(true, []) { Deactivate = true };
             }),
             new OwnerModule("last", true, (messages, _) =>
             {
@@ -109,10 +115,11 @@ public sealed class Fdo11ServiceInfoRoleTests
 
         await device.RunAsync(transport);
 
-        await Assert.That(transport.ServiceInfoRounds).IsEqualTo(6);
+        await Assert.That(transport.ServiceInfoRounds).IsEqualTo(7);
         await Assert.That(effects.SequenceEqual(
         [
-            "device:active", "owner:send", "device:part", "device:part", "owner:received", "last:active", "last:done",
+            "device:active", "owner:send", "device:part", "device:part", "owner:received",
+            "device:disabled", "last:active", "last:done",
         ])).IsTrue();
         await Assert.That(transport.SentDone2 && device.Done2Authenticated).IsTrue();
         await Assert.That(chunks[0].EncodedValue.Span.SequenceEqual(Chunk(3).EncodedValue.Span)).IsTrue();
@@ -409,17 +416,22 @@ public sealed class Fdo11ServiceInfoRoleTests
         }
 
         var transport = new RecordingTransport(owner.ProcessAsync, () => owner.CommittedReplacement is null);
-        FdoTransportFailure? failure = null;
+        FdoTransportException? failure = null;
         try
         {
             await device.RunAsync(transport);
         }
         catch (FdoTransportException exception)
         {
-            failure = exception.Failure;
+            failure = exception;
         }
 
-        await Assert.That(failure).IsEqualTo(advertised ? null : (FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(failure?.Failure)
+            .IsEqualTo(advertised ? null : (FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(failure?.PeerErrorCode)
+            .IsEqualTo(advertised ? null : (ushort?)FdoErrorCodes.InvalidMessageError);
+        await Assert.That(failure?.PreviousMessageId)
+            .IsEqualTo(advertised ? null : (byte?)FdoTo2MessageType.DeviceServiceInfo11);
         await Assert.That(advertised ? calls.SequenceEqual(["active", "completed"]) : calls.Count == 0).IsTrue();
         await Assert.That(device.StagedReplacement).IsNotNull();
         await Assert.That(device.ActivationStarted).IsEqualTo(advertised);

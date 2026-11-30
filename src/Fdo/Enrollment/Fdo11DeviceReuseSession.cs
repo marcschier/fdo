@@ -668,8 +668,7 @@ public sealed class Fdo11DeviceReuseSession
                 throw new CborContentException("The FDO 1.1 Owner Error does not name the preceding request.");
             }
 
-            return new FdoTransportException(FdoTransportFailure.PeerError,
-                "The Owner ended the FDO 1.1 exchange with an Error.");
+            return new FdoTransportException(error.ErrorCode, error.PreviousMessageId);
         }
         finally
         {

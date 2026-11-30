@@ -172,7 +172,9 @@ Device handlers receive `active` notifications; they must not emit that
 key. Owner handlers receive application values and the validated initial
 `devmod` inventory, but not activation acknowledgments. To send a final
 application value, return a nonterminal step and mark the module complete
-on the next response. The callbacks run synchronously. Do not reenter
+on the next response. Set `Deactivate` on the completed step to send
+`active=false` before starting the next module. The callbacks run
+synchronously. Do not reenter
 the session or hold on to input buffers without copying them. Hosts
 authorize and reconcile any application side effects separately from
 credential replacement. This interface does not implement any application

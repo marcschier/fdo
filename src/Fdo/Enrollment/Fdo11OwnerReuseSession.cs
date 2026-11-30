@@ -413,7 +413,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         int index = FdoTo2VoucherEntryCodec.DecodeRequest(_cbor, body);
         if (index != _nextEntry)
         {
-            throw new CborContentException("The Device did not request the next voucher entry in order.");
+            return Respond(FdoTo2MessageType.Error,
+                EncodeError(FdoTo2MessageType.GetOVNextEntry11, FdoErrorCodes.InvalidMessageError));
         }
 
         ReadOnlyMemory<byte> response = FdoTo2VoucherEntryCodec.EncodeResponse(index, _voucher.Entries[index]);

@@ -50,4 +50,8 @@ public interface IFdo11OwnerServiceInfoModule
 /// <summary>The next action for a selected Owner module.</summary>
 /// <param name="IsComplete">Whether the module has finished. A completed step must have no outbound values.</param>
 /// <param name="Values">The ordered outbound values. An empty nonterminal step polls the Device.</param>
-public sealed record Fdo11ServiceInfoStep(bool IsComplete, IReadOnlyList<Fdo11ServiceInfoValue> Values);
+public sealed record Fdo11ServiceInfoStep(bool IsComplete, IReadOnlyList<Fdo11ServiceInfoValue> Values)
+{
+    /// <summary>Gets whether to send active=false before advancing from a completed module.</summary>
+    public bool Deactivate { get; init; }
+}

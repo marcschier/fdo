@@ -42,7 +42,7 @@ remove those rows.
 | [§§5.5.4–5.5.5][messages] | TO2.GetOVNextEntry (62), OVNextEntry (63) | Device, Owner | The Device requests entries in order and verifies the exact signed entries before accepting the Owner. The zero-entry bypass test checks that no entry request is sent. |
 | [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | The Owner checks the Device GUID, challenge, and exchange contribution with the voucher-bound ECDSA key before deriving the protected channel. EPID and other attestation forms remain open. |
 | [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | The Device authenticates the protected body, verifies the Owner2 signature and Device challenge, and stages replacement or accepts explicitly authorized reuse. The Go replacement fixture exercises this path. |
-| [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | The [paired batching tests][paired-batching] exercise exact limits and multi-message `devmod`. The 1.1 Device can advertise the standard optional `devmod` fields, including a text or binary serial number. Hosts can opt into one bounded read-only text metadata module. The Owner can require it, which blocks completion if the Device does not advertise or activate it. This is not a standardized application module. Broader host module contracts and required module coverage remain open. |
+| [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | [Paired tests][paired-batching] exercise exact limits and multi-message `devmod`. The Device can advertise the optional standard `devmod` fields. [Host module tests][module-ci] exercise selection from authenticated inventory, dispatch after assembly, continuation in both directions, and rejection before completion when a required module is missing. Owner callbacks can read the validated `devmod` fields, including the exact binary serial number. The library sends `active=false` for an unavailable module and does not dispatch values after deactivation. Host handlers are opt-in and do not implement application-specific modules. |
 | [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The Device checks the nonce in protected Done2 before exposing the completed replacement credential. The [unmodified Go Device][peer-reverse-to2] completed replacement with the .NET Owner and saved a credential that reproduces the committed voucher HMAC. The fixture does not verify secret rotation or durable Owner storage. Hosts can reconstruct a .NET credential from matching trusted staging, activation, Done2, and Owner-commit records with the reopened secret. Paired interruption cases cancel after a durable staging, activation, or Owner commit write without confirming Done2. They do not model cross-process crashes. |
 | [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The Device sends the replacement HMAC in Ready and activates at Done. The Owner commits the voucher before returning Done2. After authenticating Done2, the Device exposes the replacement credential for a host-authorized resale. The paired fixture fences stale writers and reopens Device and Owner journals from disk before TO0, TO1, and protected TO2 with a second Owner. This fixture models a restart within one process, not cross-process locking or power loss. The [unmodified Go fixture][peer-replacement] verifies the first replacement, not resale. |
 | [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles use the certificate-backed ECDH AEAD path with no application modules. The Device requires authenticated Done2. The [pinned Go reuse attempt][peer-reuse] reached protected ServiceInfo but did not complete. |
@@ -108,6 +108,13 @@ are non-normative; the latter is still in scope as the standardized wire
 option for provisioning. The TPM credential storage draft, DIUN in peer
 projects, and hypothetical ServiceInfo modules in §3.8 are not
 interoperable features specified by this edition.
+
+The pinned edition defines `devmod` and the module exchange in §3.8.
+Its TPM, file transfer, and firmware examples do not define additional
+wire modules. At `3cc9303`, [Windows and Linux managed CI][module-ci]
+exercised the host module handlers on .NET 10 and 11. The [12 Go jobs][module-peer]
+check the existing independent paths, not interoperability of a
+host-defined application module.
 
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
@@ -205,6 +212,8 @@ servicing, other platforms, or production bindings.
 [recovery-ci]: https://github.com/marcschier/fdo/actions/runs/46471029536
 [final-error-ci]: https://github.com/marcschier/fdo/actions/runs/46474168957/job/142043995379
 [final-error-peer]: https://github.com/marcschier/fdo/actions/runs/46474160538
+[module-ci]: https://github.com/marcschier/fdo/actions/runs/46477983078
+[module-peer]: https://github.com/marcschier/fdo/actions/runs/46477975450
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
