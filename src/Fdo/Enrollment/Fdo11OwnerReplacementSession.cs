@@ -1,0 +1,116 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Fdo.Enrollment;
+
+/// <summary>Serves certificate-backed FDO 1.1 replacement using ECDH and AES-128-GCM.</summary>
+/// <remarks>
+/// The host authorizes replacement and retains both signing keys. It binds the transport
+/// to this session and reconciles failed commits and uncertain delivery before another run.
+/// </remarks>
+[UnsupportedOSPlatform("browser")]
+public sealed class Fdo11OwnerReplacementSession : IDisposable
+{
+    private readonly Fdo11OwnerReuseSession _session;
+    private readonly IFdoOwnerReplacementHandler _handler;
+    private int _busy;
+
+    /// <summary>Creates a single-use certificate-backed Owner replacement session.</summary>
+    /// <param name="voucher">The extended version-101 voucher.</param>
+    /// <param name="signingKey">The private key of the current voucher Owner.</param>
+    /// <param name="trustedManufacturerKey">The pinned encoded manufacturer key.</param>
+    /// <param name="deviceTrustAnchor">The DER Device certificate trust anchor.</param>
+    /// <param name="revocationMode">The host's certificate-chain revocation policy.</param>
+    /// <param name="owner2SigningKey">The private key of the replacement Owner.</param>
+    /// <param name="replacementRendezvousInfo">The approved replacement rendezvous instructions.</param>
+    /// <param name="handler">The host's durable voucher commit callback.</param>
+    public Fdo11OwnerReplacementSession(
+        ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
+        ECDsa owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo, IFdoOwnerReplacementHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(owner2SigningKey);
+        ArgumentNullException.ThrowIfNull(handler);
+        _handler = handler;
+        _session = new Fdo11OwnerReuseSession(voucher, signingKey, trustedManufacturerKey,
+            deviceTrustAnchor, revocationMode, owner2SigningKey, replacementRendezvousInfo);
+    }
+
+    /// <summary>The local identifier for this Owner run.</summary>
+    public Guid RunId => _session.RunId;
+
+    /// <summary>Whether the Owner entered its durable commit callback.</summary>
+    public bool CommitStarted { get; private set; }
+
+    /// <summary>The exact voucher whose commit callback returned successfully.</summary>
+    public FdoOwnerReplacementCommit? CommittedReplacement { get; private set; }
+
+    /// <summary>Processes the next turn. Done2 is released only after the replacement voucher commit.</summary>
+    /// <param name="protocolVersion">The numeric version, which must be 101.</param>
+    /// <param name="messageType">The request message type.</param>
+    /// <param name="body">The exact request body, excluding the transport envelope.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange or commit.</param>
+    /// <exception cref="InvalidOperationException">The replacement voucher was not prepared.</exception>
+    public async ValueTask<FdoOwnerResponse> ProcessAsync(
+        ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> body,
+        CancellationToken cancellationToken = default)
+    {
+        Enter();
+        bool completed = false;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FdoOwnerResponse response = _session.Process(protocolVersion, messageType, body);
+            if (response.MessageType == FdoTo2MessageType.Done2)
+            {
+                FdoOwnerReplacementCommit replacement = _session.PendingReplacement
+                    ?? throw new InvalidOperationException("The replacement voucher was not prepared.");
+                cancellationToken.ThrowIfCancellationRequested();
+                CommitStarted = true;
+                await _handler.CommitAsync(replacement, cancellationToken).ConfigureAwait(false);
+                CommittedReplacement = replacement;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            completed = true;
+            return response;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                _session.Dispose();
+            }
+
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        Enter();
+        try
+        {
+            _session.Dispose();
+        }
+        finally
+        {
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    private void Enter()
+    {
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            throw new InvalidOperationException("The FDO 1.1 Owner is already processing a turn.");
+        }
+    }
+}

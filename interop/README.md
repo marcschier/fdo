@@ -23,7 +23,8 @@ workflow runs DI, TO1, and the adapted 2.0 exchange as separate jobs.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential
 reuse. The probe checks Device activation and authenticated `Done2` using
-an in-memory fixture host. It does not qualify durable recovery or resale.
+an in-memory fixture host. The [replacement run][go-replacement-run] passed
+against the unmodified Go Owner; it does not qualify durable recovery or resale.
 
 The `--fdo11-reuse` mode is a diagnostic reproduction, not a passing
 fixture. The [isolated run][go-reuse-run] accepted the protected SetupDevice
@@ -102,3 +103,4 @@ FDO Base Profile conformance.
 [rv-address]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#rvto2addr
 [ov-next-entry]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#MSGT2-63
 [go-reuse-run]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
+[go-replacement-run]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562

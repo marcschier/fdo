@@ -44,7 +44,7 @@ remove those rows.
 | [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | The plaintext codec verifies the Owner2 signature and Device challenge, and distinguishes replacement from explicitly authorized reuse. Session protection and credential staging remain open. |
 | [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | Version-specific codecs cover plaintext shapes, continuation, and post-completion keepalives. The `devmod` codec writes required metadata and module ranges and reconstructs the bounded inventory. Role integration, size-based batching, module activation, and peer exchange remain open. |
 | [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The plaintext codec and turn checker check the single-nonce Device completion after Owner-done. Authenticated completion, the Done2 nonce check, and durable credential transitions remain open. |
-| [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The 1.1 Device replacement role stages a credential and sends the replacement HMAC in Ready. It activates at Done, before Done2. The .NET replacement Owner and a second transfer using the new credential remain open. |
+| [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The Device sends the replacement HMAC in Ready and activates at Done. The Owner commits the replacement voucher before returning Done2. The [unmodified Go fixture][peer-replacement] verified Device replacement; a second transfer with the new credential remains open. |
 | [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles implement certificate-backed ECDH/AES-128-GCM reuse with no application modules. The Device requires authenticated Done2. The [pinned Go reuse attempt][peer-reuse] reached protected ServiceInfo but did not complete. Replacement and other suites remain open. |
 
 The Windows Release `FdoCborCodecTests` run passed 93 cases on each of
@@ -139,6 +139,7 @@ servicing, other platforms, or production bindings.
 [reuse]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#credreuse
 [peer-di]: https://github.com/marcschier/fdo/actions/runs/46377486177
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
+[peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
 [bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
 [bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs

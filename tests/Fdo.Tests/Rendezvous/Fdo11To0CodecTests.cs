@@ -28,11 +28,13 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(false, true)]
-    [Arguments(true, false)]
+    [Arguments(false, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, false, false)]
+    [Arguments(false, false, true)]
+    [Arguments(false, true, true)]
     public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(
-        bool replaceChallenge, bool tamperDone2)
+        bool replaceChallenge, bool tamperDone2, bool replaceCredential)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -125,13 +127,14 @@ public sealed class Fdo11To0CodecTests
             await Assert.That(result.CandidateAddress.DnsName).IsEqualTo(fixture.Address.DnsName);
             await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
             await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
-            await CheckProtectedReuseAsync(keys, transferred, header, result, secret, tamperDone2);
+            await CheckProtectedExchangeAsync(keys, transferred, header, result, secret, tamperDone2,
+                replaceCredential);
         }
     }
 
-    private static async Task CheckProtectedReuseAsync(
+    private static async Task CheckProtectedExchangeAsync(
         AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
-        FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2)
+        FdoDeviceRendezvousResult result, FixtureHmac secret, bool tamperDone2, bool replaceCredential)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -142,12 +145,19 @@ public sealed class Fdo11To0CodecTests
             Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
             FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, header.ManufacturerKey.Span),
             FdoDeviceHmacAlgorithm.HmacSha256, secret);
+        if (replaceCredential)
+        {
+            await CheckReplacementAsync(keys, transferred, header, result, credential, tamperDone2);
+            return;
+        }
+
         var device = new Fdo11DeviceReuseSession(credential, result, keys.DeviceSigningKey,
             new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"));
         using var owner = new Fdo11OwnerReuseSession(
             transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
-        var transport = new ReuseTransport(owner, tamperDone2);
+        var transport = new ReuseTransport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)), tamperDone2);
         bool completed = false;
         try
         {
@@ -162,9 +172,74 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(completed).IsEqualTo(!tamperDone2);
     }
 
-    private sealed class FixtureHmac : IFdoDeviceInitializeHmacSecret
+    private static async Task CheckReplacementAsync(
+        AuthenticationFixture keys, FdoTransferredOwnershipVoucher transferred, Fdo11VoucherHeader header,
+        FdoDeviceRendezvousResult result, FdoDeviceInitializeCredential credential, bool tamperDone2)
     {
-        public byte[] Bytes { get; } = new byte[32];
+        using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var host = new ReplacementFixture();
+        using var owner = new Fdo11OwnerReplacementSession(
+            transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
+            keys.RootCertificate.RawData, X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host);
+        var device = new Fdo11DeviceReplacementSession(credential, result, keys.DeviceSigningKey,
+            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"), host);
+        var transport = new ReuseTransport(owner.ProcessAsync, tamperDone2);
+        try
+        {
+            await device.RunAsync(transport);
+        }
+        catch (CryptographicException) when (tamperDone2)
+        {
+        }
+
+        await Assert.That(transport.SentDone2).IsTrue();
+        await Assert.That(device.Done2Authenticated).IsEqualTo(!tamperDone2);
+        await Assert.That(device.ActivatedReplacement).IsNotNull();
+        FdoOwnerReplacementCommit committed = owner.CommittedReplacement!;
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(committed.EncodedVoucher, 0, 0);
+        ReadOnlyMemory<byte> stagedTag = device.ActivatedReplacement!.Proposal.EncodedVoucherHeaderTag;
+        await Assert.That(voucher.Header.EncodedTag.Span.SequenceEqual(stagedTag.Span)).IsTrue();
+        await Assert.That(voucher.Header.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsFalse();
+    }
+
+    private sealed class ReplacementFixture : IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
+    {
+        private readonly FixtureHmac _secret = new(RandomNumberGenerator.GetBytes(32));
+        private FdoDeviceReplacementCredential? _staged;
+        private bool _activated;
+
+        public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
+            FdoDeviceReplacementProposal proposal, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(_secret);
+
+        public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            _staged = credential;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask ActivateAsync(
+            FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            _activated = ReferenceEquals(_staged, credential);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken)
+        {
+            if (!_activated || !_staged!.Proposal.EncodedVoucherHeaderTag.Span
+                    .SequenceEqual(replacement.EncodedVoucherHeaderTag.Span))
+            {
+                throw new InvalidOperationException("Device activation must precede the matching Owner commit.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FixtureHmac(byte[]? bytes = null) : IFdoDeviceInitializeHmacSecret
+    {
+        public byte[] Bytes { get; } = bytes ?? new byte[32];
         public FdoDeviceHmacAlgorithm Algorithm => FdoDeviceHmacAlgorithm.HmacSha256;
         public int KeySizeInBytes => Bytes.Length;
 
@@ -176,16 +251,18 @@ public sealed class Fdo11To0CodecTests
         }
     }
 
-    private sealed class ReuseTransport(Fdo11OwnerReuseSession owner, bool tamperDone2) : IFdoDeviceTransport
+    private sealed class ReuseTransport(
+        Func<ushort, FdoTo2MessageType, ReadOnlyMemory<byte>, CancellationToken, ValueTask<FdoOwnerResponse>> process,
+        bool tamperDone2) : IFdoDeviceTransport
     {
         public bool SentDone2 { get; private set; }
 
-        public ValueTask<FdoOwnerResponse> SendAsync(
+        public async ValueTask<FdoOwnerResponse> SendAsync(
             ushort protocolVersion, FdoTo2MessageType messageType,
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            FdoOwnerResponse response = owner.Process(protocolVersion, messageType, encodedBody);
+            FdoOwnerResponse response = await process(protocolVersion, messageType, encodedBody, cancellationToken);
             if (response.MessageType == FdoTo2MessageType.Done2)
             {
                 SentDone2 = true;
@@ -197,7 +274,7 @@ public sealed class Fdo11To0CodecTests
                 }
             }
 
-            return ValueTask.FromResult(response);
+            return response;
         }
     }
 

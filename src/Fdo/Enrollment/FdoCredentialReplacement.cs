@@ -25,7 +25,7 @@ public sealed class FdoOwnerReplacementOptions
     public required IFdoOwnerReplacementHandler Handler { get; init; }
 }
 
-/// <summary>Persists a replacement voucher after authenticated Done20.</summary>
+/// <summary>Persists a replacement voucher after the authenticated Device completion message.</summary>
 /// <remarks>
 /// A successful return does not prove receipt of DoneAck20. If this callback
 /// throws or is canceled, its durable outcome can be unknown. The host must
@@ -73,7 +73,7 @@ public sealed class FdoOwnerReplacementCommit
     public ReadOnlyMemory<byte> ReplacementDeviceGuid => (byte[])_replacementGuid.Clone();
     /// <summary>The exact encoded replacement voucher header tag.</summary>
     public ReadOnlyMemory<byte> EncodedVoucherHeaderTag => (byte[])_header.Clone();
-    /// <summary>The exact HMAC received in authenticated Done20.</summary>
+    /// <summary>The exact HMAC received in authenticated Device Ready (1.1) or Done20 (2.0).</summary>
     public ReadOnlyMemory<byte> EncodedVoucherHeaderHmac => (byte[])_hmac.Clone();
     /// <summary>The encoded zero-entry replacement voucher.</summary>
     public ReadOnlyMemory<byte> EncodedVoucher => (byte[])_voucher.Clone();

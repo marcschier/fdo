@@ -6,6 +6,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Fdo.Cryptography;
+using Fdo.Initialization;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
@@ -41,6 +42,10 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoEcdhKeyExchange? _exchange;
     private Fdo11To2AeadChannel? _channel;
     private FdoTo2ServiceInfoState? _serviceState;
+    private readonly ECDsa? _replacementKey;
+    private readonly ReadOnlyMemory<byte> _replacementRoutes;
+    private Fdo11VoucherHeader? _replacementHeader;
+    private FdoHashValue? _replacementHmac;
 
     /// <summary>Authorizes the supplied voucher and snapshots the Device certificate key.</summary>
     /// <param name="voucher">The extended certificate-backed FDO 1.1 voucher.</param>
@@ -51,8 +56,23 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     public Fdo11OwnerReuseSession(
         ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
         ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode)
+        : this(voucher, signingKey, trustedManufacturerKey, deviceTrustAnchor, revocationMode, null, default)
+    {
+    }
+
+    internal Fdo11OwnerReuseSession(
+        ReadOnlyMemory<byte> voucher, ECDsa signingKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> deviceTrustAnchor, X509RevocationMode revocationMode,
+        ECDsa? replacementKey, ReadOnlyMemory<byte> replacementRoutes)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
+        if (replacementKey is not null)
+        {
+            _replacementRoutes = _cbor.ValidateAndCopy(replacementRoutes);
+            Fdo11VoucherHeader.ValidateRendezvousInfo(_replacementRoutes);
+        }
+
+        _replacementKey = replacementKey;
         _voucher = Fdo11VoucherCodec.Decode(voucher, 1, byte.MaxValue);
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
             trustedManufacturerKey.ToArray(), deviceTrustAnchor.ToArray(), revocationMode);
@@ -67,6 +87,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         _deviceKey = ReadDeviceKey(certificate, out _deviceAlgorithm);
         _signingKey = signingKey;
     }
+
+    internal Guid RunId { get; } = Guid.NewGuid();
+    internal FdoOwnerReplacementCommit? PendingReplacement { get; private set; }
 
     /// <summary>Processes the next message and returns the exact response for this turn.</summary>
     /// <param name="protocolVersion">The numeric version, which must be 101.</param>
@@ -177,8 +200,21 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             _exchange = null;
         }
 
-        ReadOnlyMemory<byte> setup = Fdo11To2SetupCodec.Sign(
-            _voucher.Header.RendezvousInfo, _voucher.Header.DeviceGuid.Span, _setupNonce.Span, _signingKey);
+        ReadOnlyMemory<byte> setup;
+        if (_replacementKey is { } replacementKey)
+        {
+            byte[] guid = FdoRandom.GetBytes(16);
+            var selection = new Fdo11To2SetupCodec.Setup(
+                _replacementRoutes, guid, new FdoPublicKeyCodec().Encode(replacementKey), Reuse: false);
+            _replacementHeader = Fdo11VoucherHeader.CreateReplacement(_voucher.Header, selection);
+            setup = Fdo11To2SetupCodec.Sign(_replacementRoutes, guid, _setupNonce.Span, replacementKey);
+        }
+        else
+        {
+            setup = Fdo11To2SetupCodec.Sign(
+                _voucher.Header.RendezvousInfo, _voucher.Header.DeviceGuid.Span, _setupNonce.Span, _signingKey);
+        }
+
         _phase = Phase.Ready;
         return Respond(FdoTo2MessageType.SetupDevice11, _channel.Seal(setup));
     }
@@ -189,11 +225,12 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         try
         {
             FdoTo2ServiceInfoCodec.Fdo11DeviceReady ready = _serviceCodec.DecodeFdo11DeviceReady(plaintext);
-            if (ready.ReplacementHmac is not null || ready.MaxOwnerServiceInfoSize is < 4)
+            if (ready.MaxOwnerServiceInfoSize is < 4)
             {
-                throw new CborContentException("The Device rejected reuse or its ServiceInfo limit is too small.");
+                throw new CborContentException("The Device ServiceInfo limit is too small.");
             }
 
+            CheckReadyDisposition(ready.ReplacementHmac);
             _serviceState = new FdoTo2ServiceInfoState(_ownerNonce, ServiceInfoLimit,
                 ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, protocolVersion: FdoProtocolVersion.V11);
             _phase = Phase.ServiceInfo;
@@ -203,6 +240,26 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    private void CheckReadyDisposition(FdoHashValue? hmac)
+    {
+        if (_replacementHeader is { } header)
+        {
+            FdoHashAlgorithm expected = FdoInitializationFields.HmacAlgorithm(FdoInitializationFields.SelectHmac(
+                FdoInitializationFields.GetKeyType(_deviceKey),
+                FdoInitializationFields.GetKeyType(header.ManufacturerKey)));
+            if (hmac?.Algorithm != expected)
+            {
+                throw new CborContentException("Device Ready does not contain the expected replacement HMAC.");
+            }
+
+            _replacementHmac = hmac;
+        }
+        else if (hmac is not null)
+        {
+            throw new CborContentException("The Device did not accept credential reuse.");
         }
     }
 
@@ -240,6 +297,15 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         try
         {
             _serviceState!.RecordDone(plaintext);
+            if (_replacementHeader is { } header)
+            {
+                FdoHashValue hmac = _replacementHmac!;
+                ReadOnlyMemory<byte> voucher = Fdo11VoucherCodec.EncodeNew(
+                    header.EncodedTag, hmac, _voucher.EncodedCertificateChain);
+                PendingReplacement = new FdoOwnerReplacementCommit(
+                    RunId, _voucher.Header.DeviceGuid, header.DeviceGuid, header.EncodedTag, hmac.Encode(), voucher);
+            }
+
             ReadOnlyMemory<byte> done = _channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(_setupNonce));
             _channel.Dispose();
             _phase = Phase.Complete;
