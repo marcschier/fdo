@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
 
