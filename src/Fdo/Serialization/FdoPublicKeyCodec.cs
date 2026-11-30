@@ -395,6 +395,22 @@ public sealed class FdoPublicKeyCodec
             return codec.Verify(operation, Algorithm, _key, encodedSignature, protocolVersion);
         }
 
+        internal ReadOnlyMemory<byte> VerifyFdo11OwnerProof(
+            FdoCoseSignature signature,
+            ReadOnlyMemory<byte> protectedHeader,
+            ReadOnlyMemory<byte> payload,
+            ReadOnlyMemory<byte> encodedSignature)
+        {
+            if (!signature.TryVerify(
+                FdoSignatureOperation.TO2ProveOVHdr, Algorithm, _key, protectedHeader, payload,
+                encodedSignature, out ReadOnlyMemory<byte> verifiedPayload, FdoProtocolVersion.V11))
+            {
+                throw new CryptographicException("The FDO 1.1 Owner proof signature did not verify.");
+            }
+
+            return verifiedPayload;
+        }
+
         /// <summary>
         /// Verifies an X.509 signature made directly by this key. The signature
         /// algorithm must use the hash that FDO binds to the key type.

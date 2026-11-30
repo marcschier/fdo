@@ -3,10 +3,15 @@
 using System;
 using System.Formats.Cbor;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Initialization;
 using Fdo.Serialization;
+using Fdo.Transport;
 using Acknowledgement = Fdo.Serialization.FdoTo2InitialCodec.Acknowledgement;
 using Probe = Fdo.Serialization.FdoTo2InitialCodec.Probe;
 
@@ -23,6 +28,145 @@ public sealed class FdoTo2InitialCodecTests
     private const string Fdo11Guid = "000102030405060708090A0B0C0D0E0F";
     private const string Fdo11Nonce = "101112131415161718191A1B1C1D1E1F";
     private const string Fdo11TranscriptFields = "50" + Fdo11Guid + "50" + Fdo11Nonce + "6745434448323536";
+
+    [Test]
+    [UnsupportedOSPlatform("browser")]
+    public async Task Fdo11OwnerProofEncoderRequiresTheVoucherOwnerKey()
+    {
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=FDO test", owner, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using var certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddMinutes(1));
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "device", owner, [certificate.RawData], Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        var secret = new byte[32];
+        FdoHashValue mac = FdoOwnershipVoucherHeaderHmac.Compute(
+            FdoHashAlgorithm.HmacSha256, secret, proposal.EncodedVoucherHeaderTag);
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(Fdo11VoucherCodec.EncodeNew(
+            proposal.EncodedVoucherHeaderTag, mac, proposal.EncodedDeviceCertificateChain), 0, 0);
+        byte[] nonce = Convert.FromHexString(Fdo11Nonce);
+        var offer = new Fdo11SignatureInfo(-7, default);
+        ReadOnlyMemory<byte> hello = Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(
+            0, voucher.Header.DeviceGuid, nonce, FdoKeyExchangeSuite.Ecdh256, 1, offer));
+        byte[] challenge = Enumerable.Repeat((byte)0xAF, 16).ToArray();
+        ReadOnlyMemory<byte> proof = Sign(owner);
+        Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
+            proof, hello.Span, nonce);
+        await Assert.That(candidate.ProveDeviceNonce.Span.SequenceEqual(challenge)).IsTrue();
+        await Assert.That(candidate.EncodedHeaderHmac.Span.SequenceEqual(mac.Encode().Span)).IsTrue();
+        await Assert.That(candidate.EntryCount).IsEqualTo(0);
+
+        FdoHashValue manufacturerDigest = FdoHashValue.ComputeDigest(
+            FdoHashAlgorithm.Sha256, voucher.Header.ManufacturerKey.Span);
+        ReadOnlyMemory<byte> authenticated = await Fdo11To2OwnerProofCodec.AuthenticateCandidateAsync(
+            candidate, voucher.Entries, voucher.Header.DeviceGuid, manufacturerDigest,
+            FdoHashAlgorithm.HmacSha256, ComputeHmac, signedRedirect: null, CancellationToken.None);
+        await Assert.That(authenticated.Span.SequenceEqual(voucher.Header.ManufacturerKey.Span)).IsTrue();
+
+        bool badCredentialRejected = false;
+        try
+        {
+            _ = await Fdo11To2OwnerProofCodec.AuthenticateCandidateAsync(
+                candidate, voucher.Entries, voucher.Header.DeviceGuid,
+                new FdoHashValue(FdoHashAlgorithm.Sha256, new byte[32]),
+                FdoHashAlgorithm.HmacSha256, ComputeHmac, signedRedirect: null, CancellationToken.None);
+        }
+        catch (CryptographicException)
+        {
+            badCredentialRejected = true;
+        }
+
+        await Assert.That(badCredentialRejected).IsTrue();
+        bool rejected = false;
+        try
+        {
+            _ = Sign(other);
+        }
+        catch (CryptographicException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+
+        ReadOnlyMemory<byte> Sign(ECDsa signingKey) => Fdo11To2OwnerProofCodec.Encode(
+            voucher, hello, challenge, offer, [1, 2], 0, FdoHashAlgorithm.Sha256, signingKey);
+
+        ValueTask<ReadOnlyMemory<byte>> ComputeHmac(ReadOnlyMemory<byte> data, CancellationToken _) =>
+            ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(secret, data.Span));
+    }
+
+    [Test]
+    [UnsupportedOSPlatform("browser")]
+    public async Task Fdo11OwnerProofBindsTheExactHelloAndRejectsModernAad()
+    {
+        byte[] nonce = Convert.FromHexString(Fdo11Nonce);
+        byte[] hello = Convert.FromHexString("8600" + Fdo11TranscriptFields + "01822640");
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ReadOnlyMemory<byte> key = new FdoPublicKeyCodec().Encode(owner);
+        byte[] protectedHeader = Convert.FromHexString("A10126");
+        var writer = new CborWriter();
+        writer.WriteStartArray(8);
+        writer.WriteEncodedValue(Convert.FromHexString(
+            "582186186550000102030405060708090A0B0C0D0E0F81818203410060830A014100F6"));
+        writer.WriteInt32(1);
+        writer.WriteEncodedValue(new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]).Encode().Span);
+        writer.WriteByteString(nonce);
+        writer.WriteEncodedValue(Convert.FromHexString("822640"));
+        writer.WriteByteString(new byte[] { 1, 2 });
+        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, hello).Encode().Span);
+        writer.WriteInt32(4096);
+        writer.WriteEndArray();
+        byte[] payload = writer.Encode();
+        byte[] proof = Envelope(FdoProtocolVersion.V11);
+        Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(proof, hello, nonce);
+        await Assert.That(candidate.EntryCount).IsEqualTo(1);
+        await Assert.That(candidate.AdvertisedOwnerKey.Span.SequenceEqual(key.Span)).IsTrue();
+        await Assert.That(candidate.MaxOwnerMessageSize).IsEqualTo((ushort)4096);
+        await Assert.That(Convert.ToHexString(candidate.KeyExchange.Span)).IsEqualTo("0102");
+
+        await Assert.That(RejectsProof(Envelope(FdoProtocolVersion.V20), hello, nonce)).IsTrue();
+        await Assert.That(RejectsProof(proof, hello, new byte[16])).IsTrue();
+        hello[^1] ^= 1;
+        await Assert.That(RejectsProof(proof, hello, nonce)).IsTrue();
+
+        byte[] Envelope(FdoProtocolVersion version)
+        {
+            byte[] signature = new FdoCoseSignature().Sign(
+                FdoSignatureOperation.TO2ProveOVHdr, FdoCoseSignatureAlgorithm.ES256,
+                owner, protectedHeader, payload, version);
+            var envelope = new CborWriter();
+            envelope.WriteTag((CborTag)18);
+            envelope.WriteStartArray(4);
+            envelope.WriteByteString(protectedHeader);
+            envelope.WriteStartMap(2);
+            envelope.WriteInt32(256);
+            envelope.WriteByteString(new byte[16]);
+            envelope.WriteInt32(257);
+            envelope.WriteEncodedValue(key.Span);
+            envelope.WriteEndMap();
+            envelope.WriteByteString(payload);
+            envelope.WriteByteString(signature);
+            envelope.WriteEndArray();
+            return envelope.Encode();
+        }
+    }
+
+    [UnsupportedOSPlatform("browser")]
+    private static bool RejectsProof(byte[] proof, byte[] hello, byte[] nonce)
+    {
+        try
+        {
+            _ = Fdo11To2OwnerProofCodec.DecodeCandidate(proof, hello, nonce);
+            return false;
+        }
+        catch (CryptographicException)
+        {
+            return true;
+        }
+    }
 
     [Test]
     [Arguments(1, "01")]

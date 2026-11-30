@@ -38,7 +38,7 @@ remove those rows.
 | [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | Verify suite identifiers, legal combinations, parameters and peer-key checks; qualify byte-exact exchanges with vectors and peer cases. |
 | [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The 1.1 KDF selects the hash and output width by cipher suite. Protected-body integration, IV behavior, suite availability, and peer runs remain open. Go's example does not implement CCM. |
 | [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The internal codec preserves a single selected KEX/cipher pair and the zero/default message-size value without 2.0 capability fields. Wire validation and role compatibility and round-trip limits remain open. |
-| [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | Verify Owner proof, exact transcript hashes and header/credential agreement. |
+| [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | The encoder checks the signing key against the voucher. The decoder checks the signature and exact HelloDevice transcript. The authentication helper binds the candidate to the Device credential, voucher entries, and any TO1 redirect. Role integration remains open. |
 | [§§5.5.4–5.5.5][messages] | TO2.GetOVNextEntry (62), OVNextEntry (63) | Device, Owner | Verify entry index/order, exact wire enclosure and final voucher authority. |
 | [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | Bind Device attestation and session exchange to the authenticated transcript. |
 | [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | Verify encrypted Owner setup, new or reused credential material and nonce binding before staging. |
@@ -57,10 +57,12 @@ A later source-only Windows Release build of the production project for
 existing restore assets. This checks compilation only; the focused two-target
 test run and independent peer exchange are still pending.
 
-Use the unmodified Go peer for the exchanges it supports. Record unsupported
-roles, suites, and wire discrepancies individually and link those rows to
-vectors and paired tests. An adapted FDO 2.0 fixture is not 1.1 evidence.
-Expand each grouped row into exact cases as its implementation lands.
+The [independent Go peer run][peer-di] passed at `2b4337f`. The .NET Device
+completed version-101 DI and installed the credential returned by the
+unmodified Go Manufacturer. That run does not cover TO0, TO1, or TO2.
+Record unsupported roles, suites, and wire discrepancies individually and
+link those rows to vectors and paired tests. An adapted FDO 2.0 fixture is
+not 1.1 evidence.
 
 Device Credential persisted format in §3.4.1 and the DI protocol in §5.2
 are non-normative; the latter is still in scope as the standardized wire
@@ -135,6 +137,7 @@ servicing, other platforms, or production bindings.
 [messages]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#ProtDesc
 [resale]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#resale
 [reuse]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#credreuse
+[peer-di]: https://github.com/marcschier/fdo/actions/runs/46377486177
 [bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
 [bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
 [bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs

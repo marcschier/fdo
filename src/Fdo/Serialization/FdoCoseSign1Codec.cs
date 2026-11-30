@@ -123,7 +123,7 @@ internal sealed class FdoCoseSign1Codec
         return _cbor.ValidateEmbeddedValueAndCopy(verifiedPayload);
     }
 
-    private static byte[] EncodeProtectedAlgorithm(FdoCoseSignatureAlgorithm algorithm)
+    internal static byte[] EncodeProtectedAlgorithm(FdoCoseSignatureAlgorithm algorithm)
     {
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartMap(1);
