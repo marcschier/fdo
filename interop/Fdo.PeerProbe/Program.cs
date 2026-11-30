@@ -281,7 +281,7 @@ internal static partial class Program
             FdoManufacturerInitializeProposal proposal = (manufacturerCertificate, rsaManufacturer) switch
             {
                 ({ } cert, _) => FdoManufacturerInitializeProposal.CreateFdo11WithRsaOwnerCertificateChain(
-                    "fdo-to0-fixture", [cert.RawData], [certificate.RawData], routes, restricted: true),
+                    "fdo-to0-fixture", [cert.RawData, root.RawData], [certificate.RawData], routes, restricted: true),
                 (_, { } rsa) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
                     "fdo-to0-fixture", rsa, [certificate.RawData], routes, restricted: true),
                 _ => FdoManufacturerInitializeProposal.CreateFdo11(
@@ -314,10 +314,12 @@ internal static partial class Program
             if (manufacturerCertificate is not null && ownerCertificate is not null && rsaManufacturer is not null)
             {
                 voucher = FdoOwnershipVoucherTransfer.ExtendFdo11WithRsaCertificateChain(
-                    created.EncodedVoucher, rsaManufacturer, [ownerCertificate.RawData], restricted: true);
+                    created.EncodedVoucher, rsaManufacturer, [ownerCertificate.RawData, root.RawData],
+                    restricted: true);
                 trustedManufacturerKey = keys.EncodeFdo11RsaCertificateChain(
-                    [manufacturerCertificate.RawData], restricted: true);
-                encodedOwnerKey = keys.EncodeFdo11RsaCertificateChain([ownerCertificate.RawData], restricted: true);
+                    [manufacturerCertificate.RawData, root.RawData], restricted: true);
+                encodedOwnerKey = keys.EncodeFdo11RsaCertificateChain(
+                    [ownerCertificate.RawData, root.RawData], restricted: true);
             }
             else if (rsaManufacturer is not null && rsaOwner is not null)
             {
