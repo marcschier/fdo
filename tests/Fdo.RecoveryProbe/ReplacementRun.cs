@@ -1,0 +1,209 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+using Fdo.Enrollment;
+using Fdo.Initialization;
+using Fdo.Ownership;
+using Fdo.Serialization;
+
+namespace Fdo.RecoveryProbe;
+
+internal static partial class Program
+{
+    private static readonly byte[] Routes = Convert.FromHexString("8182810E82054A696C6F63616C686F7374");
+    private static readonly FdoDeviceMetadata Metadata = new("test", "test", "1", "fixture", ":", "elf");
+    private const string ReplacementSecretReference = "replacement-key-ref";
+
+    private static async Task WriteRunAsync(
+        RecoveryJournal journal, string boundary, CancellationToken cancellationToken)
+    {
+        using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var ca = new CertificateRequest("CN=FDO recovery fixture CA", caKey, HashAlgorithmName.SHA256);
+        ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        using X509Certificate2 anchor = ca.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var leaf = new CertificateRequest("CN=FDO recovery fixture Device", deviceKey, HashAlgorithmName.SHA256);
+        leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        using X509Certificate2 certificate = leaf.Create(anchor, now.AddHours(-1), now.AddHours(1), [1, 2, 3]);
+        var keys = new FdoPublicKeyCodec();
+        journal.Write("anchor", anchor.RawData);
+        journal.WriteSecret("device-key", deviceKey.ExportPkcs8PrivateKey());
+        journal.WriteSecret("owner-key", replacementKey.ExportPkcs8PrivateKey());
+        journal.WriteSecret("initial-key-ref", RandomNumberGenerator.GetBytes(32));
+
+        var di = new ManufacturingHost(FdoManufacturerInitializeProposal.CreateFdo11(
+            "recovery-fixture", manufacturerKey, [certificate.RawData], Routes),
+            new RecoveryJournal.SecretHandle(journal, "initial-key-ref"));
+        FdoDeviceInitializeCredential credential = await di.RunAsync(deviceKey, cancellationToken)
+            .ConfigureAwait(false);
+        journal.Record("active", credential.RunId, credential.EncodedVoucherHeaderTag.Span);
+        var host = new ReplacementHost(journal, boundary, keys.Encode(replacementKey), credential.DeviceGuid);
+        var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, 0, deviceKey, Metadata, host);
+        using Fdo11OwnerReplacementSession owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
+            di.Voucher, manufacturerKey, keys.Encode(manufacturerKey), anchor.RawData, X509RevocationMode.NoCheck,
+            replacementKey, Routes, host, 0);
+        var transport = new To2Transport(async (version, type, body, token) =>
+        {
+            FdoOwnerResponse response = await owner.ProcessAsync(version, type, body, token).ConfigureAwait(false);
+            if (response.MessageType == FdoTo2MessageType.Done2)
+            {
+                journal.Write("handoff", new byte[] { 1 });
+                await PauseAsync(boundary, "handoff", token).ConfigureAwait(false);
+            }
+
+            return response;
+        });
+        await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+        if (!device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? completed) ||
+            owner.CommittedReplacement is null)
+        {
+            throw new InvalidOperationException("The live replacement did not authenticate completion.");
+        }
+
+        journal.Record("done2", completed.RunId, completed.EncodedVoucherHeaderTag.Span);
+        await PauseAsync(boundary, "done2", cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task RecoverAsync(
+        RecoveryJournal journal, string boundary, CancellationToken cancellationToken)
+    {
+        (Guid runId, ReadOnlyMemory<byte> stage) = journal.ReadRecord("stage");
+        (Guid activeRun, ReadOnlyMemory<byte> active) = journal.ReadRecord("active");
+        (Guid ownerRun, ReadOnlyMemory<byte> voucher) = journal.ReadRecord("commit");
+        (Guid doneRun, ReadOnlyMemory<byte> done2) = journal.ReadRecord("done2");
+        bool activated = boundary != "stage";
+        bool committed = boundary is "commit" or "handoff" or "done2";
+        bool handedOff = boundary is "handoff" or "done2";
+        bool completed = boundary == "done2";
+        if (runId == Guid.Empty || stage.IsEmpty || active.IsEmpty || activeRun == Guid.Empty ||
+            (activeRun == runId) != activated || active.Span.SequenceEqual(stage.Span) != activated ||
+            journal.Exists("commit") != committed ||
+            (committed && (voucher.IsEmpty || ownerRun == Guid.Empty || ownerRun == runId)) ||
+            journal.Exists("handoff") != handedOff || journal.Exists("done2") != completed ||
+            (completed && (done2.IsEmpty || doneRun != runId)))
+        {
+            throw new InvalidOperationException("The reopened records do not match the interruption boundary.");
+        }
+
+        FdoDeviceInitializeCredential? recovered = await Fdo11ReplacementRecovery.RehydrateAuthorizedAsync(
+            runId, stage, active, done2, voucher, new RecoveryJournal.SecretHandle(journal, ReplacementSecretReference),
+            cancellationToken).ConfigureAwait(false);
+        if (!completed)
+        {
+            if (recovered is not null)
+            {
+                throw new InvalidOperationException("An interrupted run released a completed credential.");
+            }
+
+            Console.WriteLine("recovery:incomplete");
+            return;
+        }
+
+        if (recovered is null || recovered.RunId != runId ||
+            !recovered.EncodedVoucherHeaderTag.Span.SequenceEqual(active.Span))
+        {
+            throw new InvalidOperationException("The completed credential could not be reconstructed.");
+        }
+
+        using ECDsa deviceKey = ECDsa.Create();
+        using ECDsa ownerKey = ECDsa.Create();
+        using ECDsa buyer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        journal.ReadKey("device-key", deviceKey);
+        journal.ReadKey("owner-key", ownerKey);
+        FdoTransferredOwnershipVoucher sold = FdoOwnershipVoucherTransfer.ExtendFdo11(voucher, ownerKey, buyer);
+        var keys = new FdoPublicKeyCodec();
+        using var owner = new Fdo11OwnerReuseSession(
+            sold.EncodedVoucher, buyer, keys.Encode(ownerKey), journal.Read("anchor"), X509RevocationMode.NoCheck);
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(recovered, 0, deviceKey, Metadata);
+        var transport = new To2Transport((version, type, body, _) =>
+            ValueTask.FromResult(owner.Process(version, type, body)));
+        await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+        Console.WriteLine("resale:complete");
+    }
+
+    private static async ValueTask PauseAsync(string boundary, string reached, CancellationToken cancellationToken)
+    {
+        if (boundary == reached)
+        {
+            Console.WriteLine($"ready:{reached}");
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class To2Transport(
+        Func<ushort, FdoTo2MessageType, ReadOnlyMemory<byte>, CancellationToken, ValueTask<FdoOwnerResponse>> exchange)
+        : IFdoDeviceTransport
+    {
+        public ValueTask<FdoOwnerResponse> SendAsync(
+            ushort protocolVersion, FdoTo2MessageType messageType, ReadOnlyMemory<byte> encodedBody,
+            CancellationToken cancellationToken) =>
+            exchange(protocolVersion, messageType, encodedBody, cancellationToken);
+    }
+
+    private sealed class ReplacementHost(
+        RecoveryJournal journal, string boundary, ReadOnlyMemory<byte> ownerKey, ReadOnlyMemory<byte> originalGuid)
+        : IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
+    {
+        public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
+            FdoDeviceReplacementProposal proposal, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!proposal.EncodedOwnerPublicKey.Span.SequenceEqual(ownerKey.Span) ||
+                !proposal.EncodedRendezvousInfo.Span.SequenceEqual(Routes) ||
+                !proposal.PreviousDeviceGuid.Span.SequenceEqual(originalGuid.Span) ||
+                proposal.ReplacementDeviceGuid.Span.SequenceEqual(originalGuid.Span))
+            {
+                throw new InvalidOperationException("The replacement proposal does not match fixture authorization.");
+            }
+
+            journal.WriteSecret(ReplacementSecretReference, RandomNumberGenerator.GetBytes(32));
+            return ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(
+                new RecoveryJournal.SecretHandle(journal, ReplacementSecretReference));
+        }
+
+        public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FdoDeviceReplacementProposal proposal = credential.Proposal;
+            journal.Record("stage", proposal.RunId, proposal.EncodedVoucherHeaderTag.Span);
+            return PauseAsync(boundary, "stage", cancellationToken);
+        }
+
+        public ValueTask ActivateAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FdoDeviceReplacementProposal proposal = credential.Proposal;
+            (Guid run, ReadOnlyMemory<byte> staged) = journal.ReadRecord("stage");
+            if (run != proposal.RunId || !staged.Span.SequenceEqual(proposal.EncodedVoucherHeaderTag.Span))
+            {
+                throw new InvalidOperationException("The active credential must match the staged credential.");
+            }
+
+            journal.Record("active", run, staged.Span, replace: true);
+            return PauseAsync(boundary, "activate", cancellationToken);
+        }
+
+        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (Guid _, ReadOnlyMemory<byte> active) = journal.ReadRecord("active");
+            if (!active.Span.SequenceEqual(replacement.EncodedVoucherHeaderTag.Span))
+            {
+                throw new InvalidOperationException("The committed voucher must match the activated credential.");
+            }
+
+            journal.Record("commit", replacement.RunId, replacement.EncodedVoucher.Span);
+            return PauseAsync(boundary, "commit", cancellationToken);
+        }
+    }
+}

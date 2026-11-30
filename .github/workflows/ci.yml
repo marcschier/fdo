@@ -55,6 +55,8 @@ jobs:
           foreach ($tfm in 'net10.0', 'net11.0') {
             dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f $tfm --no-build
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            dotnet run --project tests/Fdo.RecoveryProbe -c Release -f $tfm --no-build
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             foreach ($sample in 'Fdo.InProcess', 'Fdo.HttpLoopback') {
               dotnet run --project "samples/$sample" -c Release -f $tfm --no-build
               if ($LASTEXITCODE) { exit $LASTEXITCODE }

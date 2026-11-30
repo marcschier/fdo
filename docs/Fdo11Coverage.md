@@ -98,6 +98,16 @@ option for provisioning. The TPM credential storage draft, DIUN in peer
 projects, and hypothetical ServiceInfo modules in §3.8 are not
 interoperable features specified by this edition.
 
+The managed `Fdo.RecoveryProbe` uses separate writer and recovery
+processes. It interrupts replacement after staging, activation, Owner
+commit, an in-process transport handoff before Device receipt, or
+persisted Device Done2. A competing process cannot acquire the live
+writer's exclusive fixture lease. After the writer is killed, two fresh
+processes reopen the same records and HMAC reference. Only the persisted
+Done2 case completes a later authorized transfer to a second Owner.
+This tests local process termination, not a production keystore,
+distributed fencing, or power-loss durability.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
