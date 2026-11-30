@@ -267,7 +267,7 @@ public static class Fdo11Stream
     private readonly record struct StreamResponse(ushort Type, ReadOnlyMemory<byte> Body, bool IsFinal);
 
     private sealed class ClientTransport(Stream stream) :
-        IFdoRendezvousTransport, IFdoDeviceInitializeTransport, IFdoDeviceTransport
+        IFdoRendezvousTransport, IFdoDeviceInitializeTransport, IFdoDeviceTransport, IFdoDeviceErrorTransport
     {
         public async ValueTask<FdoRendezvousResponse> SendAsync(
             ushort protocolVersion, FdoRendezvousMessageType messageType,
@@ -313,6 +313,13 @@ public static class Fdo11Stream
             }
 
             return response;
+        }
+
+        public ValueTask SendErrorAsync(
+            ushort protocolVersion, ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            RequireConnection(stream, protocolVersion);
+            return WriteAsync(stream, FdoMessageTypes.Error, encodedBody, cancellationToken);
         }
     }
 }

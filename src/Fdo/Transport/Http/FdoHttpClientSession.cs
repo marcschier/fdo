@@ -413,14 +413,15 @@ internal sealed class FdoHttpClientSession
     {
         // Sends one sealed TO2 Error in the active session and ends it. The
         // Owner accepts it with an empty HTTP 200; nothing is retried.
-        if (Protocol != FdoProtocolKind.TransferOwnership2 || Version != FdoProtocolVersion.V20)
+        if (Protocol != FdoProtocolKind.TransferOwnership2 ||
+            (Version != FdoProtocolVersion.V20 && Version != FdoProtocolVersion.V11))
         {
-            throw new InvalidOperationException("Only a paired FDO 2.0 TO2 session sends a protected Error.");
+            throw new InvalidOperationException("Only an FDO 1.1 or 2.0 TO2 session sends a protected Error.");
         }
 
         if (body.IsEmpty || body.Length > ushort.MaxValue)
         {
-            throw new ArgumentException("A paired FDO 2.0 Error body must be nonempty and fit in uint16.", nameof(body));
+            throw new ArgumentException("A protected FDO Error body must be nonempty and fit in uint16.", nameof(body));
         }
 
         EnterExchange();
@@ -838,9 +839,9 @@ internal sealed class FdoHttpClientSession
             ReadOnlyMemory<byte> encodedBody,
             CancellationToken cancellationToken)
         {
-            if (protocolVersion != FdoProtocolVersion.V20.Value)
+            if (protocolVersion != _session.Version.Value)
             {
-                throw new InvalidOperationException("The paired HTTP transport requires FDO version 200.");
+                throw new InvalidOperationException("The protected Error must match the HTTP session version.");
             }
 
             await _session.SendPairedErrorAsync(encodedBody, cancellationToken).ConfigureAwait(false);

@@ -13,8 +13,9 @@ namespace Fdo.Enrollment;
 /// The Device session seals the body on the live TO2 channel before calling
 /// this method, and calls it at most once per run. The transport sends the
 /// sealed body to the same Owner session and must not retry, redirect, or
-/// fall back to an unprotected body. A successful return means the Owner
-/// accepted the terminal Error.
+/// fall back to an unprotected body. HTTP expects an empty acknowledgment;
+/// a dedicated stream sends no response, so a successful write does not
+/// confirm receipt.
 /// </remarks>
 public interface IFdoDeviceErrorTransport
 {

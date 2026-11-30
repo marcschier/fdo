@@ -233,11 +233,23 @@ public sealed class Fdo11DeviceReuseSession
         try
         {
             selection = Fdo11To2SetupCodec.Verify(
-                setup, candidate.Header, ownerKey, setupNonce.Span, allowReuse: _replacementHandler is null);
+                setup, candidate.Header, ownerKey, setupNonce.Span, allowReuse: true);
+            if (selection.Reuse && _replacementHandler is not null)
+            {
+                throw new FdoCredentialReuseDeniedException();
+            }
+
             if (!selection.Reuse && _replacementHandler is null)
             {
                 throw new NotSupportedException("This FDO 1.1 Device session does not allow credential replacement.");
             }
+        }
+        catch (Exception exception) when (exception is CborContentException or CryptographicException or
+            FdoCredentialReuseDeniedException or NotSupportedException)
+        {
+            await ReportSetupErrorAsync(transport, channel, exception, ownerLimit, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
         finally
         {
@@ -295,6 +307,24 @@ public sealed class Fdo11DeviceReuseSession
         finally
         {
             CryptographicOperations.ZeroMemory(done);
+        }
+    }
+
+    private static async ValueTask ReportSetupErrorAsync(
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, Exception failure, int ownerLimit,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (transport is not IFdoDeviceErrorTransport errorTransport)
+        {
+            return;
+        }
+
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)FdoTo2MessageType.SetupDevice11, FdoErrorCodes.NewCorrelationId());
+        if (channel.GetSealedLength(error.Length) <= ownerLimit)
+        {
+            await errorTransport.SendErrorAsync(Version, channel.Seal(error), cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -87,6 +87,7 @@ public sealed class Fdo11To0CodecTests
                 X509RevocationMode.NoCheck, 1))).IsTrue();
             await CheckInitialOwnerReplacementAsync(credential, keys, original, header, metadata);
             await CheckOwnerErrorProtectionAsync(credential, keys, original, header, metadata);
+            await CheckProtectedReuseRejectionAsync(credential, keys, original, header, metadata);
         }
     }
 
@@ -136,6 +137,41 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(acknowledgment.EncodedBody.IsEmpty).IsTrue();
         await Assert.That(Rejects<InvalidOperationException>(() =>
             owner.Process(101, FdoTo2MessageType.Error, deviceError))).IsTrue();
+    }
+
+    private static async Task CheckProtectedReuseRejectionAsync(
+        FdoDeviceInitializeCredential credential, AuthenticationFixture keys, ReadOnlyMemory<byte> original,
+        Fdo11VoucherHeader header, FdoDeviceMetadata metadata)
+    {
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(original, keys.Voucher.Manufacturer,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 1);
+        var host = new ReplacementFixture();
+        var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata, host);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var listener = new LoopbackHttpServer();
+        using FdoHttpServerSession binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+        var serving = listener.ServeSessionAsync(binding, timeout.Token);
+
+        bool rejected = false;
+        try
+        {
+            await FdoHttp.RunFdo11DeviceReplacementAsync(device, listener.Address, timeout.Token);
+        }
+        catch (FdoCredentialReuseDeniedException)
+        {
+            rejected = true;
+        }
+
+        var requests = await serving;
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(requests.Count).IsEqualTo(3);
+        await Assert.That(requests[^1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(requests[^1].Authorization == requests[1].Authorization &&
+            !string.IsNullOrEmpty(requests[1].Authorization)).IsTrue();
+        await Assert.That(new CborReader(requests[^1].Body).ReadTag()).IsEqualTo((CborTag)16);
+        await Assert.That(device.StagedReplacement).IsNull();
+        await Assert.That(device.ActivationStarted).IsFalse();
     }
 
     private static FdoOwnerResponse PlainError(ushort version, FdoTo2MessageType previous) =>
