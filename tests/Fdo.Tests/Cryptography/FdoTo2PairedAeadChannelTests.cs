@@ -14,6 +14,27 @@ namespace Fdo.Tests.Cryptography;
 public sealed class FdoTo2PairedAeadChannelTests
 {
     [Test]
+    public async Task Fdo11OwnerSendsFirstAndDeviceRejectsAReplayedSetup()
+    {
+        const FdoCoseAeadAlgorithm suite = FdoCoseAeadAlgorithm.A128Gcm;
+        if (!FdoCoseAead.IsSupported(suite))
+        {
+            return;
+        }
+
+        var key = new byte[16];
+        using var owner = new Fdo11To2AeadChannel(FdoTo2PairedRole.Owner, suite, key);
+        using var device = new Fdo11To2AeadChannel(FdoTo2PairedRole.Device, suite, key);
+        byte[] setupBody = Convert.FromHexString("8101");
+        ReadOnlyMemory<byte> setup = owner.Seal(setupBody);
+        await Assert.That(setup.Length).IsEqualTo((int)owner.GetSealedLength(setupBody.Length));
+        await Assert.That(device.Open(setup).AsSpan().SequenceEqual(setupBody)).IsTrue();
+        await Assert.That(owner.Open(device.Seal(new byte[] { 0x80 }))[0]).IsEqualTo((byte)0x80);
+        await Assert.That(Throws<CryptographicException>(() => device.Open(setup))).IsTrue();
+        await Assert.That(Throws<ObjectDisposedException>(() => device.Open(setup))).IsTrue();
+    }
+
+    [Test]
     [Arguments(1, 16)]
     [Arguments(3, 32)]
     public async Task SealedLengthMatchesEachSealedMessage(int algorithmValue, int keyLength)
