@@ -57,5 +57,5 @@ public sealed class Fdo11RendezvousTlsPins
     }
 
     internal bool MatchesServerLeaf(ReadOnlySpan<byte> der) =>
-        _leaf is null || _leaf.MatchesDigest(FdoHashAlgorithm.Sha256, der);
+        _leaf?.MatchesDigest(FdoHashAlgorithm.Sha256, der) ?? true;
 }

@@ -298,6 +298,7 @@ public static class FdoHttp
     /// <param name="maxResponseBytes">The maximum encoded response body size, in bytes.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <exception cref="NotSupportedException">The selected pin requires a version-101 HTTPS session.</exception>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
     public static async ValueTask<FdoRendezvousStepResult<FdoDeviceRendezvousResult>> RunDeviceRendezvousStepAsync(
         FdoRendezvousAttemptPlan plan, Func<FdoDeviceRendezvousSession> createSession,
@@ -313,6 +314,7 @@ public static class FdoHttp
 
         FdoRendezvousAttempt attempt = step.Attempt!;
         FdoDeviceRendezvousSession session;
+        Fdo11RendezvousTlsPins? pins = attempt.Candidate.TlsPins;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -330,6 +332,12 @@ public static class FdoHttp
                 throw new InvalidOperationException("Each attempt requires a new, unstarted session.");
             }
 
+            if (pins is not null &&
+                (session.WireVersion != 101 || attempt.Candidate.BaseAddress.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new NotSupportedException("This HTTPS runner can only apply FDO 1.1 leaf pins to HTTPS.");
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
         }
         catch
@@ -340,13 +348,6 @@ public static class FdoHttp
 
         try
         {
-            Fdo11RendezvousTlsPins? pins = attempt.Candidate.TlsPins;
-            if (pins is not null &&
-                (session.WireVersion != 101 || attempt.Candidate.BaseAddress.Scheme != Uri.UriSchemeHttps))
-            {
-                throw new NotSupportedException("This HTTPS runner can only apply FDO 1.1 leaf pins to HTTPS.");
-            }
-
             FdoDeviceRendezvousResult value = await RunDeviceRendezvousCoreAsync(session,
                 attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust, pins, cancellationToken)
                 .ConfigureAwait(false);
