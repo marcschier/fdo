@@ -367,8 +367,10 @@ public sealed class FdoDeviceInitializeSession
                     "The Device and manufacturer key sizes require a different HMAC algorithm.");
             }
         }
-        catch (Exception exception) when (WireVersion == 101 && response is
-            { ProtocolVersion: 101, MessageType: previous } && transport is IFdo11ClearErrorTransport errorTransport &&
+        catch (Exception exception) when (
+            WireVersion == 101 &&
+            response is { ProtocolVersion: 101, MessageType: previous } &&
+            transport is IFdo11ClearErrorTransport errorTransport &&
             exception is CborContentException or CryptographicException or NotSupportedException)
         {
             ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
