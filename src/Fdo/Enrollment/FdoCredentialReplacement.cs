@@ -93,6 +93,8 @@ public sealed class FdoOwnerReplacementCommit
 /// uncertain effects and any staged, inactive credential before another run.
 /// Activation after DoneAck20 is a paired choice that differs from the
 /// credential transition in FDO sections 5.5.11 and 5.5.14.
+/// In FDO 1.1, activation occurs at Done, before Done2 arrives. Reconcile
+/// any failure after activation starts before beginning another run.
 /// </remarks>
 public interface IFdoDeviceReplacementHandler
 {
@@ -107,7 +109,7 @@ public interface IFdoDeviceReplacementHandler
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken);
 
-    /// <summary>Atomically installs the staged credential after authenticated DoneAck20.</summary>
+    /// <summary>Atomically installs the staged credential at the version-specific activation point.</summary>
     /// <param name="credential">The Device credential for this operation.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     ValueTask ActivateAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken);

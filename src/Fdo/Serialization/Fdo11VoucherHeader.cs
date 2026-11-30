@@ -24,6 +24,32 @@ internal sealed record Fdo11VoucherHeader(
     ReadOnlyMemory<byte> ManufacturerKey,
     FdoHashValue? CertificateChainHash)
 {
+    internal static Fdo11VoucherHeader CreateReplacement(Fdo11VoucherHeader previous, Fdo11To2SetupCodec.Setup setup)
+    {
+        var cbor = new FdoCborCodec();
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(6);
+        writer.WriteUInt32(FdoProtocolVersion.V11.Value);
+        writer.WriteByteString(setup.DeviceGuid.Span);
+        writer.WriteEncodedValue(setup.RendezvousInfo.Span);
+        writer.WriteTextString(previous.DeviceInfo);
+        writer.WriteEncodedValue(setup.Owner2Key.Span);
+        if (previous.CertificateChainHash is { } digest)
+        {
+            writer.WriteEncodedValue(digest.Encode().Span);
+        }
+        else
+        {
+            writer.WriteNull();
+        }
+
+        writer.WriteEndArray();
+        byte[] contents = writer.Encode();
+        writer.Reset();
+        writer.WriteByteString(contents);
+        return Decode(writer.Encode(), cbor);
+    }
+
     public static Fdo11VoucherHeader Decode(ReadOnlyMemory<byte> encodedTag, FdoCborCodec cbor)
     {
         ReadOnlyMemory<byte> tag = cbor.ValidateAndCopy(encodedTag);

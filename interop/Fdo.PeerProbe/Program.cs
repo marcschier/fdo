@@ -25,12 +25,14 @@ internal static class Program
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
-        bool fdo11 = fdo11DiOnly || fdo11Lookup || fdo11Reuse;
+        bool fdo11Replace = args.Length == 2 && args[1] == "--fdo11-replace";
+        bool fdo11 = fdo11DiOnly || fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
-            Console.Error.WriteLine("Usage: Fdo.PeerProbe <loopback URL> [--fdo11-di|--fdo11-to1|--fdo11-reuse]");
+            Console.Error.WriteLine(
+                "Usage: Fdo.PeerProbe <loopback URL> [--fdo11-di|--fdo11-to1|--fdo11-reuse|--fdo11-replace]");
             return 2;
         }
 
@@ -112,6 +114,21 @@ internal static class Program
                     await FdoHttp.RunFdo11DeviceReuseAsync(reuse, address, timeout.Token).ConfigureAwait(false);
                     Console.WriteLine("version=101 phase=TO2 outcome=complete disposition=reuse");
                 }
+                else if (fdo11Replace)
+                {
+                    phase = "TO2";
+                    using var replacementHost = new ReplacementHost();
+                    var replacement = new Fdo11DeviceReplacementSession(credential, result, attestationKey,
+                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost);
+                    await FdoHttp.RunFdo11DeviceReplacementAsync(replacement, address, timeout.Token)
+                        .ConfigureAwait(false);
+                    if (!replacement.Done2Authenticated || replacement.ActivatedReplacement is null)
+                    {
+                        throw new InvalidOperationException("The replacement run did not activate and authenticate.");
+                    }
+
+                    Console.WriteLine("version=101 phase=TO2 outcome=complete disposition=replacement");
+                }
 
                 return 0;
             }
@@ -149,7 +166,7 @@ internal static class Program
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Console.Error.WriteLine($"phase={phase} outcome=rejected reason={exception.GetType().Name}");
-            if (fdo11Reuse && exception is FdoTransportException transportFailure)
+            if ((fdo11Reuse || fdo11Replace) && exception is FdoTransportException transportFailure)
             {
                 Console.Error.WriteLine(
                     $"failure={transportFailure.Failure} status={(int?)transportFailure.StatusCode} " +
@@ -174,6 +191,55 @@ internal static class Program
         writer.WriteByteString(csr);
         writer.WriteEndArray();
         return writer.Encode();
+    }
+
+    private sealed class ReplacementHost :
+        IFdoDeviceReplacementHandler, IFdoDeviceInitializeHmacSecret, IDisposable
+    {
+        private readonly byte[] _secret = RandomNumberGenerator.GetBytes(32);
+        private FdoDeviceReplacementCredential? _staged;
+
+        public FdoDeviceHmacAlgorithm Algorithm => FdoDeviceHmacAlgorithm.HmacSha256;
+        public int KeySizeInBytes => _secret.Length;
+
+        public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
+            FdoDeviceReplacementProposal proposal, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (proposal.PreviousDeviceGuid.Span.SequenceEqual(proposal.ReplacementDeviceGuid.Span))
+            {
+                throw new InvalidOperationException("The fixture requires a new Device GUID.");
+            }
+
+            return ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(this);
+        }
+
+        public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _staged = credential;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask ActivateAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_staged, credential))
+            {
+                throw new InvalidOperationException("The replacement does not match the staged credential.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<ReadOnlyMemory<byte>> ComputeAsync(
+            ReadOnlyMemory<byte> encodedHeaderContents, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(_secret, encodedHeaderContents.Span));
+        }
+
+        public void Dispose() => CryptographicOperations.ZeroMemory(_secret);
     }
 
     private sealed class DeviceHost(Uri address, Uri advertisedAddress) :

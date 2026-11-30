@@ -1,0 +1,59 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using Fdo.Initialization;
+using Fdo.Rendezvous;
+
+namespace Fdo.Enrollment;
+
+/// <summary>Runs certificate-backed FDO 1.1 replacement using ECDH and AES-128-GCM.</summary>
+/// <remarks>
+/// The host explicitly selects replacement and supplies durable credential callbacks.
+/// The Device activates the staged credential at Done, before receiving Done2. If the
+/// exchange fails after activation starts, reconcile Device and Owner state before
+/// any new run. This session does not retry and does not accept credential reuse.
+/// </remarks>
+[UnsupportedOSPlatform("browser")]
+public sealed class Fdo11DeviceReplacementSession
+{
+    private readonly Fdo11DeviceReuseSession _session;
+
+    /// <summary>Creates a single-use Device replacement session.</summary>
+    /// <param name="credential">The installed version-101 Device credential.</param>
+    /// <param name="redirect">The version-101 TO1 result from the same Device.</param>
+    /// <param name="attestationKey">The Device's installed ECDSA key.</param>
+    /// <param name="metadata">The host-provided devmod metadata.</param>
+    /// <param name="replacementHandler">The host's authorization and durable storage callbacks.</param>
+    public Fdo11DeviceReplacementSession(
+        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler replacementHandler)
+    {
+        ArgumentNullException.ThrowIfNull(replacementHandler);
+        _session = new Fdo11DeviceReuseSession(credential, redirect, attestationKey, metadata, replacementHandler);
+    }
+
+    /// <summary>The local identifier for this Device run.</summary>
+    public Guid RunId => _session.RunId;
+
+    /// <summary>The replacement whose staging callback returned successfully.</summary>
+    public FdoDeviceReplacementCredential? StagedReplacement => _session.StagedReplacement;
+
+    /// <summary>Whether the host's activation callback started.</summary>
+    public bool ActivationStarted => _session.ActivationStarted;
+
+    /// <summary>The replacement whose activation callback returned successfully.</summary>
+    public FdoDeviceReplacementCredential? ActivatedReplacement => _session.ActivatedReplacement;
+
+    /// <summary>Whether the matching protected Done2 was authenticated.</summary>
+    public bool Done2Authenticated => _session.Done2Authenticated;
+
+    /// <summary>Runs once, returning only after authenticating the Owner's Done2.</summary>
+    /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default) =>
+        _session.RunAsync(transport, cancellationToken);
+}

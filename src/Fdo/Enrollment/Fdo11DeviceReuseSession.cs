@@ -34,6 +34,7 @@ public sealed class Fdo11DeviceReuseSession
     private readonly FdoDeviceMetadata _metadata;
     private readonly FdoKeyExchangeSuite _exchangeSuite;
     private readonly FdoCoseSignatureAlgorithm _signatureAlgorithm;
+    private readonly IFdoDeviceReplacementHandler? _replacementHandler;
     private int _started;
 
     /// <summary>Creates a single-use 1.1 session. The Owner must also select credential reuse.</summary>
@@ -45,6 +46,13 @@ public sealed class Fdo11DeviceReuseSession
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata)
+        : this(credential, redirect, attestationKey, metadata, null)
+    {
+    }
+
+    internal Fdo11DeviceReuseSession(
+        FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler? replacementHandler)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(redirect);
@@ -65,7 +73,14 @@ public sealed class Fdo11DeviceReuseSession
         _redirect = redirect;
         _attestationKey = attestationKey;
         _metadata = metadata;
+        _replacementHandler = replacementHandler;
     }
+
+    internal Guid RunId { get; } = Guid.NewGuid();
+    internal FdoDeviceReplacementCredential? StagedReplacement { get; private set; }
+    internal bool ActivationStarted { get; private set; }
+    internal FdoDeviceReplacementCredential? ActivatedReplacement { get; private set; }
+    internal bool Done2Authenticated { get; private set; }
 
     /// <summary>Completes the exchange only after verifying the protected Done2 acknowledgment.</summary>
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
@@ -168,9 +183,12 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> response = await ExchangeAsync(transport, FdoTo2MessageType.ProveDevice11, prove,
             FdoTo2MessageType.SetupDevice11, ownerLimit, cancellationToken).ConfigureAwait(false);
         byte[] setup = channel.Open(response);
+        Fdo11To2SetupCodec.Setup selection;
         try
         {
-            if (!Fdo11To2SetupCodec.Verify(setup, candidate.Header, ownerKey, setupNonce.Span, allowReuse: true).Reuse)
+            selection = Fdo11To2SetupCodec.Verify(
+                setup, candidate.Header, ownerKey, setupNonce.Span, allowReuse: _replacementHandler is null);
+            if (!selection.Reuse && _replacementHandler is null)
             {
                 throw new NotSupportedException("This FDO 1.1 Device session does not allow credential replacement.");
             }
@@ -181,8 +199,16 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         var codec = new FdoTo2ServiceInfoCodec();
+        FdoHashValue? replacementHmac = null;
+        if (!selection.Reuse)
+        {
+            replacementHmac = await StageReplacementAsync(candidate.Header, selection, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         byte[] ready = await ExchangeProtectedAsync(transport, channel,
-            FdoTo2MessageType.DeviceServiceInfoReady11, codec.EncodeFdo11DeviceReady(null, DefaultServiceInfoSize),
+            FdoTo2MessageType.DeviceServiceInfoReady11,
+            codec.EncodeFdo11DeviceReady(replacementHmac, DefaultServiceInfoSize),
             FdoTo2MessageType.OwnerServiceInfoReady11, ownerLimit, cancellationToken).ConfigureAwait(false);
         ushort? deviceLimit;
         try
@@ -196,9 +222,20 @@ public sealed class Fdo11DeviceReuseSession
 
         await RunServiceInfoAsync(transport, channel, candidate.ProveDeviceNonce,
             deviceLimit ?? DefaultServiceInfoSize, ownerLimit, cancellationToken).ConfigureAwait(false);
-        byte[] done = await ExchangeProtectedAsync(transport, channel,
-            FdoTo2MessageType.Done11, FdoTo2CompletionCodec.EncodeFdo11Completion(candidate.ProveDeviceNonce),
+        ReadOnlyMemory<byte> sealedDone = channel.Seal(
+            FdoTo2CompletionCodec.EncodeFdo11Completion(candidate.ProveDeviceNonce));
+        RequireRequestSize(sealedDone, ownerLimit);
+        if (StagedReplacement is { } replacement)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ActivationStarted = true;
+            await _replacementHandler!.ActivateAsync(replacement, cancellationToken).ConfigureAwait(false);
+            ActivatedReplacement = replacement;
+        }
+
+        ReadOnlyMemory<byte> doneResponse = await ExchangeAsync(transport, FdoTo2MessageType.Done11, sealedDone,
             FdoTo2MessageType.Done2, ownerLimit, cancellationToken).ConfigureAwait(false);
+        byte[] done = channel.Open(doneResponse);
         try
         {
             ReadOnlyMemory<byte> nonce = FdoTo2CompletionCodec.DecodeFdo11Completion(done);
@@ -206,11 +243,46 @@ public sealed class Fdo11DeviceReuseSession
             {
                 throw new CryptographicException("Done2 does not match the Device's SetupDevice challenge.");
             }
+
+            Done2Authenticated = true;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(done);
         }
+    }
+
+    private async ValueTask<FdoHashValue> StageReplacementAsync(
+        Fdo11VoucherHeader previous, Fdo11To2SetupCodec.Setup setup, CancellationToken cancellationToken)
+    {
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.CreateReplacement(previous, setup);
+        FdoDeviceHmacAlgorithm algorithm = FdoInitializationFields.SelectHmac(
+            FdoInitializationFields.GetKeyType(_attestationKey),
+            FdoInitializationFields.GetKeyType(setup.Owner2Key));
+        FdoHashValue ownerHash = FdoHashValue.ComputeDigest(
+            FdoInitializationFields.DigestAlgorithm(algorithm), setup.Owner2Key.Span);
+        var proposal = new FdoDeviceReplacementProposal(
+            RunId, previous.DeviceGuid, setup.DeviceGuid, header.EncodedTag, setup.RendezvousInfo,
+            setup.Owner2Key, ownerHash.Encode(), algorithm);
+        IFdoDeviceReplacementHandler handler = _replacementHandler!;
+        cancellationToken.ThrowIfCancellationRequested();
+        IFdoDeviceInitializeHmacSecret secret = await handler.ReserveSecretAsync(proposal, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The replacement handler returned no secret.");
+        if (ReferenceEquals(secret, _credential.VoucherHmacSecret))
+        {
+            throw new InvalidOperationException("Credential replacement requires a fresh HMAC secret handle.");
+        }
+
+        FdoInitializationFields.ValidateHmacSecretHandle(secret, algorithm);
+        var replacement = new FdoDeviceReplacementCredential(proposal, secret);
+        cancellationToken.ThrowIfCancellationRequested();
+        await handler.StageAsync(replacement, cancellationToken).ConfigureAwait(false);
+        StagedReplacement = replacement;
+        cancellationToken.ThrowIfCancellationRequested();
+        ReadOnlyMemory<byte> mac = await secret.ComputeAsync(header.Contents, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new FdoHashValue(FdoInitializationFields.HmacAlgorithm(algorithm), mac.Span);
     }
 
     private async ValueTask RunServiceInfoAsync(
@@ -275,10 +347,7 @@ public sealed class Fdo11DeviceReuseSession
         FdoTo2MessageType expectedType, int limit, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (request.IsEmpty || request.Length > limit)
-        {
-            throw new CborContentException("The FDO 1.1 request exceeds the Owner's message limit or is empty.");
-        }
+        RequireRequestSize(request, limit);
 
         FdoOwnerResponse response;
         try
@@ -300,5 +369,13 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         return body;
+    }
+
+    private static void RequireRequestSize(ReadOnlyMemory<byte> request, int limit)
+    {
+        if (request.IsEmpty || request.Length > limit)
+        {
+            throw new CborContentException("The FDO 1.1 request exceeds the Owner's message limit or is empty.");
+        }
     }
 }

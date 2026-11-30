@@ -21,6 +21,10 @@ the same loopback server and check its untrusted HTTP redirect. This mode
 does not follow the redirect or start TO2. The **Go peer interoperability**
 workflow runs DI, TO1, and the adapted 2.0 exchange as separate jobs.
 
+Pass `--fdo11-replace` to run the unmodified Go Owner without credential
+reuse. The probe checks Device activation and authenticated `Done2` using
+an in-memory fixture host. It does not qualify durable recovery or resale.
+
 The `--fdo11-reuse` mode is a diagnostic reproduction, not a passing
 fixture. The [isolated run][go-reuse-run] accepted the protected SetupDevice
 and ServiceInfo Ready exchange, but the Go example returned an unexpected
