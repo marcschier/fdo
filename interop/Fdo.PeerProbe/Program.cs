@@ -22,11 +22,13 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
-        if ((args.Length != 1 && !fdo11DiOnly) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
+        bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
+        bool fdo11 = fdo11DiOnly || fdo11Lookup;
+        if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
-            Console.Error.WriteLine("Usage: Fdo.PeerProbe http://127.0.0.1:<port>/ [--fdo11-di]");
+            Console.Error.WriteLine("Usage: Fdo.PeerProbe http://127.0.0.1:<port>/ [--fdo11-di|--fdo11-to1]");
             return 2;
         }
 
@@ -42,7 +44,7 @@ internal static class Program
             "CN=FDO peer enrollment", enrollmentKey, HashAlgorithmName.SHA256);
         var di = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
         {
-            ProtocolVersion = fdo11DiOnly ? (ushort)101 : (ushort)200,
+            ProtocolVersion = fdo11 ? (ushort)101 : (ushort)200,
             AttestationKey = attestationKey,
             Handler = host,
             EncodedDeviceMfgInfo = EncodeManufacturingInfo(attestationRequest.CreateSigningRequest()),
@@ -55,7 +57,7 @@ internal static class Program
         {
             FdoDeviceInitializeCredential credential = await FdoHttp.RunDeviceInitializeAsync(
                 di, address, MaxMessageSize, timeout.Token).ConfigureAwait(false);
-            if (fdo11DiOnly)
+            if (fdo11)
             {
                 if (credential.ProtocolVersion != 101 || !di.DoneReceived || di.InstalledCredential != credential)
                 {
@@ -63,13 +65,19 @@ internal static class Program
                 }
 
                 Console.WriteLine("version=101 phase=DI outcome=complete");
-                return 0;
+                if (fdo11DiOnly)
+                {
+                    return 0;
+                }
             }
-
-            Console.WriteLine("phase=DI outcome=complete");
+            else
+            {
+                Console.WriteLine("phase=DI outcome=complete");
+            }
             phase = "TO1";
             var lookup = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
             {
+                ProtocolVersion = credential.ProtocolVersion,
                 DeviceGuid = credential.DeviceGuid,
                 AttestationKey = attestationKey,
                 MaxMessageSize = MaxMessageSize,
@@ -84,6 +92,17 @@ internal static class Program
                 candidate.Port != address.Port)
             {
                 throw new InvalidOperationException("The redirect does not match the authorized loopback peer.");
+            }
+
+            if (fdo11Lookup)
+            {
+                if (result.ProtocolVersion != 101 || result.SignedRedirect.IsEmpty)
+                {
+                    throw new InvalidOperationException("The peer did not return a signed FDO 1.1 redirect.");
+                }
+
+                Console.WriteLine("version=101 phase=TO1 outcome=complete");
+                return 0;
             }
 
             Console.WriteLine("phase=TO1 outcome=complete");

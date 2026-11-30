@@ -14,7 +14,7 @@ internal sealed class Fdo11To2AeadChannel : IFdoTo2PairedChannel
 {
     private const int MessageLimit = 1024;
     private readonly object _sync = new();
-    private readonly HashSet<string> _nonces = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _nonces = [];
     private readonly FdoCoseAeadAlgorithm _algorithm;
     private readonly FdoCoseEncrypt0Codec _codec;
     private readonly byte[] _key;
