@@ -5,6 +5,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Enrollment;
 using Fdo.Initialization;
 
 namespace Fdo.RecoveryProbe;
