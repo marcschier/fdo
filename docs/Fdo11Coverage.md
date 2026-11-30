@@ -1,0 +1,142 @@
+# FDO 1.1 requirements and evidence
+
+The target is the [FDO 1.1 Proposed Standard, April 19, 2022][spec],
+including the standardized options. Nothing in this matrix is evidence
+that the library already implements FDO 1.1. The current wire paths target
+2.0; reuse does not make their tests 1.1 evidence.
+
+The Base Profile assigns different minima by role. For example, an Owner
+must support all applicable Base Profile TO2 cryptographic combinations;
+a Device must support at least one. This project's full-options scope
+goes beyond the Device minimum. Intel EPID 1.0 and 1.1 verification is a
+Base Profile requirement for Rendezvous and Owner, not just an optional
+extension. Treat provider availability as a requirement, not a way to
+remove those rows.
+
+| Specification | Requirement or option | Roles | Current gap and required evidence |
+|---|---|---|---|
+| [§§1.1, 2.1, 4.1][version] | Version 101, request and response ordering, message type and length bounds | All | Add the 1.1 wire policy and explicit session selection. Test mixed or unexpected versions, truncated or oversized bodies, and no fallback to 2.0. |
+| [§1.5.1][profile], [§4.3][transport] | HTTP and HTTPS: Rendezvous TO0/TO1, Owner TO0/TO2, Device TO1/TO2 (at least one on Device) | Device, Owner, Rendezvous | Add 1.1 routes, headers, body framing, session token handling, connection replacement and termination. Exercise HTTP and HTTPS, including certificate rejection under otherwise usable TLS. |
+| [§§3.3.1, 4.2][transport] | Five-element StreamMsg, prescribed length encoding, TCP and TLS streams | All where a stream is used | The internal codec uses version 101 and caps the frame at 65535 bytes. Bounded stream reads and writes are implemented; their focused run, role session binding, and live TCP/TLS exchanges remain open. |
+| [§§3.1–3.3][encoding] | CBOR primitives, COSE, EAT, public key formats, hash/HMAC, nonce, GUID, address and IV types | All | Audit each 1.1 encoding and array or map constraint. Preserve authenticated bytes; use authoritative byte vectors where available. |
+| [§§1.5.2, 3.5; Appendix B][attestation] | ECDSA P-256/P-384, X.509/X5CHAIN and certificate trust | Device, Manufacturer, Owner, Rendezvous | Qualify both curves and encodings. Test the credential chain and reject incorrect signer, nonce, or certificate binding. |
+| [§§1.5.2, 3.5.1; Appendix D][epid] | EPID10 and EPID11 attestation | Device, Owner, Rendezvous | Provider not selected. Exercise real signing and verification, the variant-specific eA/eB and signature encodings, and group or revocation policy. Use known-good and rejection vectors for each variant. |
+| [§§1.5.3, 3.4.2–3.4.3][voucher] | Create, persist, transfer and extend 1.1 vouchers; SHA-256/384, HMAC-SHA-256/384, RSA2048RESTR and RSAPKCS, both ECDSA curves, and other standardized encodings/options where applicable | Manufacturer, supply-chain host, Owner | The internal codec reads the persisted envelope and writes zero-entry vouchers with exact field encodings. Signature verification, extension, full key options, and peer voucher exchange remain open. RSAPSS is outside the Base Profile minimum. |
+| [§§3.4.4–3.4.6][voucher] | Voucher recovery/reset and party-specific validation | Device, Manufacturer, Owner, Rendezvous | The version-selected verifier checks ordered COSE entries and hash links using 1.1 external AAD. Role trust integration, validation against an independent peer, and recovery/reset remain open. |
+| [§§3.3.13–3.3.14, 3.7][rendezvous] | Role-scoped RendezvousInfo, addresses, transport choice, delays, bypass, TLS certificate hash directives and external information | Device, Owner | Implement 1.1 directive and address semantics. Cover distinct role directives, order, exhaustion, protected bypass, certificate hashes versus CA trust, and host-controlled network provisioning. |
+| [§5.1.1][messages] | Error 255 encoding, error codes, termination and handling before/after session protection | All | The version-specific decoder retains the exact tagged timestamp and requires an unsigned correlation ID as defined by the CDDL. Focused validation, per-phase Error policy and session effects remain open. |
+| [§5.2.1][messages] | DI.AppStart (10) | Device, Manufacturer | Internal codec frames and reads one field without 2.0 capabilities. Fixture run, routing, and role state remain open. |
+| [§5.2.2][messages] | DI.SetCredentials (11) | Manufacturer, Device | Internal codec retains the version-101 voucher header and checks the field shapes, including the optional certificate-chain digest. Fixture run, voucher policy, and credential initialization remain open. |
+| [§5.2.3][messages] | DI.SetHMAC (12) | Device, Manufacturer | Use the exact encoded header contents, excluding the byte-string wrapper. This follows §3.4.2 and the pinned Go peer; the wording in §5.2.2 refers more broadly to the message body. Test both algorithms and reject a wrapper-inclusive HMAC. |
+| [§5.2.4][messages] | DI.Done (13) | Manufacturer, Device | Version-101 certificate-backed ECDSA roles use the existing persistence and installation callbacks. The HTTP binding uses `/fdo/101/msg/`; fixture and independent-peer validation, and other attestation options, remain open. |
+| [§§5.3.1–5.3.2][messages] | TO0.Hello (20), HelloAck (21) | Owner, Rendezvous | The internal 1.1 codec frames the empty Hello and the single nonce field in HelloAck. Focused validation, fresh challenge generation, and state and token binding remain open. |
+| [§5.3.3][messages] | TO0.OwnerSign (22) | Owner, Rendezvous | The codec signs the redirect over the exact TO0 data using empty 1.1 external AAD. Given an independently verified Owner key, it checks the signature, signed hash, and four-field address list. Focused validation, voucher authority, nonce checks, and registration remain open. |
+| [§5.3.4][messages] | TO0.AcceptOwner (23) | Rendezvous, Owner | The certificate-backed Owner and server sessions use 1.1 request and response framing. The server verifies before handing off to the existing durable store and the Owner checks the accepted lifetime. The versions require separate stores; session and peer validation remain open. |
+| [§§5.4.1–5.4.2][messages] | TO1.HelloRV (30), HelloRVAck (31) | Device, Rendezvous | The internal codec frames the GUID or nonce and `SigInfo`, without 2.0 capability fields. Role lookup, nonce generation, and attestation remain open. |
+| [§5.4.3][messages] | TO1.ProveToRV (32) | Device, Rendezvous | The ECDSA codec checks the signature, nonce, and UEID against caller-supplied evidence. Registration trust, EPID, other attestation options, and role state are open. |
+| [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The codec preserves the signed blob without trusting it. Delivery and verification against Owner evidence during TO2 remain open. |
+| [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | Verify suite identifiers, legal combinations, parameters and peer-key checks; qualify byte-exact exchanges with vectors and peer cases. |
+| [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The 1.1 KDF selects the hash and output width by cipher suite. Protected-body integration, IV behavior, suite availability, and peer runs remain open. Go's example does not implement CCM. |
+| [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The internal codec preserves a single selected KEX/cipher pair and the zero/default message-size value without 2.0 capability fields. Wire validation and role compatibility and round-trip limits remain open. |
+| [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | Verify Owner proof, exact transcript hashes and header/credential agreement. |
+| [§§5.5.4–5.5.5][messages] | TO2.GetOVNextEntry (62), OVNextEntry (63) | Device, Owner | Verify entry index/order, exact wire enclosure and final voucher authority. |
+| [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | Bind Device attestation and session exchange to the authenticated transcript. |
+| [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | Verify encrypted Owner setup, new or reused credential material and nonce binding before staging. |
+| [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | Version-specific codecs cover plaintext shapes, continuation, and post-completion keepalives. The `devmod` codec writes required metadata and module ranges and reconstructs the bounded inventory. Role integration, size-based batching, module activation, and peer exchange remain open. |
+| [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The plaintext codec and turn checker check the single-nonce Device completion after Owner-done. Authenticated completion, the Done2 nonce check, and durable credential transitions remain open. |
+| [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | Exercise credential replacement, voucher extension and transfer to a second Owner, plus non-resale behavior. |
+| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Test reuse with unchanged credential/voucher and distinguish it from replacement after authenticated completion. |
+
+The Windows Release `FdoCborCodecTests` run passed 93 cases on each of
+`net10.0` and `net11.0`, including the exact version-101 envelope, rejection
+of other versions and noncanonical lengths, and the 65535-byte limit. This
+does not qualify stream I/O or any peer exchange.
+
+A later source-only Windows Release build of the production project for
+`net10.0` passed with analyzers enabled and no warnings or errors. It used
+existing restore assets. This checks compilation only; the focused two-target
+test run and independent peer exchange are still pending.
+
+Use the unmodified Go peer for the exchanges it supports. Record unsupported
+roles, suites, and wire discrepancies individually and link those rows to
+vectors and paired tests. An adapted FDO 2.0 fixture is not 1.1 evidence.
+Expand each grouped row into exact cases as its implementation lands.
+
+Device Credential persisted format in §3.4.1 and the DI protocol in §5.2
+are non-normative; the latter is still in scope as the standardized wire
+option for provisioning. The TPM credential storage draft, DIUN in peer
+projects, and hypothetical ServiceInfo modules in §3.8 are not
+interoperable features specified by this edition.
+
+## Downlevel provider feasibility
+
+The .NET Standard 2.1 reference assembly lacks the newer guard methods,
+`HashCode.AddBytes`, random-byte allocation, uppercase hex conversion, and
+the big-endian `Guid` constructor. It exposes `RandomNumberGenerator.Fill`,
+`HashAlgorithm.TryComputeHash`, `CryptographicOperations.FixedTimeEquals`,
+and `RuntimeInformation.IsOSPlatform`. Internal wrappers now cover the
+random-byte allocation and big-endian GUID constructor. The modern targets
+continue to use the original BCL paths; the Standard paths still need a
+compiled consumer and GUID byte-order vectors.
+
+The public `TimeProvider` properties need a type-compatible backport.
+The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
+asset; its additional dependency group must be checked when packing `Fdo`.
+The reference assembly also lacks `HttpVersionPolicy`, the cancellable
+`HttpContent.ReadAsStreamAsync` overload, and `X509ChainPolicy.TrustMode`.
+An HTTP compatibility implementation needs evidence that version selection,
+request replay protections, cancellation, and private trust policy still
+hold. Compiling without those safeguards is not equivalent behavior.
+
+A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
+the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
+matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
+the .NET 8 implementation, decrypted successfully, and rejected altered tags.
+P-256 and P-384 raw ECDH matched .NET 8. This proves selected primitive
+behavior, not FDO wire interoperability, side-channel resistance, or support
+for protected private keys. The probe did not build `Fdo`.
+
+The pinned release uses `BigInteger.ModPow` with the private exponent in
+[finite-field agreement][bc-dh] and [public key generation][bc-dh-key].
+Its [exponent-dependent windowing][bc-bigint] does not meet the library's
+constant-time DH requirement. The smoke did not qualify DH or either EPID
+variant.
+
+Bouncy Castle is approved for review as a CCM/CTR provider only for the
+`netstandard2.1` asset. Keep the existing .NET 10/11 implementations. The
+tested Standard asset's [software AES engine][bc-aes] uses secret-indexed
+tables. Before adopting it, verify a provider path that avoids that
+engine, and check key and scratch-buffer lifetime in both modes. Raw ECDH,
+finite-field DH, and EPID are not part of this approval. No dependency or
+native binding has been added.
+
+A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
+with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
+(`SHA-256 F8839FD7D5B5E7B1763C88705538C5762A2F97DF17F37092E37DE3C663F30B1E`).
+For groups 14 and 15, it checked exact 256- and 768-bit private exponents,
+matching 256- and 384-byte shared secrets, rejection of `0`, `p-1` and
+out-of-subgroup `p-2`, and key consumption on rejection. The probe reused
+the current Linux implementation's explicit constant-time exponentiation
+entry point for public values and padded EVP agreement. It did not measure
+end-to-end timing, settle 1.1 wire encoding, or qualify OpenSSL distribution,
+servicing, other platforms, or production bindings.
+
+[spec]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html
+[version]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#FIDOIOTVersion
+[profile]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#fido-device-onboard-base-profile-normative
+[transport]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#datatrans
+[encoding]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#protocol-encoding-and-primitives
+[attestation]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#DevAttnProt
+[epid]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#EPIDConsiderations
+[voucher]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#device-credential--ownership-voucher
+[rendezvous]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#RVInfo
+[kex]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#kex
+[serviceinfo]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#ServiceInfo
+[messages]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#ProtDesc
+[resale]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#resale
+[reuse]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#credreuse
+[bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
+[bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
+[bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs
+[bc-bigint]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/math/BigInteger.cs
+[bc-aes]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/engines/AesEngine.cs

@@ -16,12 +16,14 @@ internal enum FdoHashAlgorithm
 }
 
 /// <summary>
-/// Represents the FDO 2.0 Hash or HMac value. The caller selects the expected
+/// Represents the FDO Hash or HMac value. The caller selects the expected
 /// algorithm and supplies the exact bytes for each protocol operation.
 /// </summary>
 internal sealed class FdoHashValue
 {
     private const int MaxEncodedBytes = 53;
+    internal const int Sha256SizeInBytes = 32;
+    internal const int Sha384SizeInBytes = 48;
     private static readonly FdoCborCodec Cbor = new(MaxEncodedBytes, maxDepth: 2, maxItems: 3);
     private readonly byte[] _value;
 
@@ -80,7 +82,7 @@ internal sealed class FdoHashValue
 
     public static FdoHashValue ComputeDigest(FdoHashAlgorithm algorithm, ReadOnlySpan<byte> data)
     {
-        Span<byte> value = stackalloc byte[SHA384.HashSizeInBytes];
+        Span<byte> value = stackalloc byte[Sha384SizeInBytes];
         int length = ComputeDigestBytes(algorithm, data, value);
         return new FdoHashValue(algorithm, value[..length]);
     }
@@ -90,7 +92,7 @@ internal sealed class FdoHashValue
         ReadOnlySpan<byte> key,
         ReadOnlySpan<byte> data)
     {
-        Span<byte> value = stackalloc byte[HMACSHA384.HashSizeInBytes];
+        Span<byte> value = stackalloc byte[Sha384SizeInBytes];
         int length = ComputeHmacBytes(algorithm, key, data, value);
         return new FdoHashValue(algorithm, value[..length]);
     }
@@ -103,7 +105,7 @@ internal sealed class FdoHashValue
             return false;
         }
 
-        Span<byte> actual = stackalloc byte[SHA384.HashSizeInBytes];
+        Span<byte> actual = stackalloc byte[Sha384SizeInBytes];
         int length = ComputeDigestBytes(expectedAlgorithm, data, actual);
         return CryptographicOperations.FixedTimeEquals(_value, actual[..length]);
     }
@@ -120,7 +122,7 @@ internal sealed class FdoHashValue
             return false;
         }
 
-        Span<byte> actual = stackalloc byte[HMACSHA384.HashSizeInBytes];
+        Span<byte> actual = stackalloc byte[Sha384SizeInBytes];
         int length = ComputeHmacBytes(expectedAlgorithm, key, data, actual);
         return CryptographicOperations.FixedTimeEquals(_value, actual[..length]);
     }
@@ -150,8 +152,8 @@ internal sealed class FdoHashValue
 
     private static int GetValueLength(FdoHashAlgorithm algorithm) => algorithm switch
     {
-        FdoHashAlgorithm.Sha256 or FdoHashAlgorithm.HmacSha256 => SHA256.HashSizeInBytes,
-        FdoHashAlgorithm.Sha384 or FdoHashAlgorithm.HmacSha384 => SHA384.HashSizeInBytes,
+        FdoHashAlgorithm.Sha256 or FdoHashAlgorithm.HmacSha256 => Sha256SizeInBytes,
+        FdoHashAlgorithm.Sha384 or FdoHashAlgorithm.HmacSha384 => Sha384SizeInBytes,
         _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The FDO Hash algorithm is not supported."),
     };
 
@@ -161,12 +163,19 @@ internal sealed class FdoHashValue
         Span<byte> destination)
     {
         RequireDigestAlgorithm(algorithm);
+#if NETSTANDARD2_1
+        using IncrementalHash hash = IncrementalHash.CreateHash(
+            algorithm == FdoHashAlgorithm.Sha256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384);
+        hash.AppendData(data);
+        return FdoIncrementalHash.Finish(hash, destination);
+#else
         return algorithm == FdoHashAlgorithm.Sha256
             ? SHA256.HashData(data, destination)
             : SHA384.HashData(data, destination);
+#endif
     }
 
-    private static int ComputeHmacBytes(
+    internal static int ComputeHmacBytes(
         FdoHashAlgorithm algorithm,
         ReadOnlySpan<byte> key,
         ReadOnlySpan<byte> data,
@@ -174,9 +183,35 @@ internal sealed class FdoHashValue
     {
         RequireHmacAlgorithm(algorithm);
         RequireKey(key);
+#if NETSTANDARD2_1
+        using IncrementalHash hmac = FdoIncrementalHash.CreateHmac(
+            algorithm == FdoHashAlgorithm.HmacSha256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384, key);
+        hmac.AppendData(data);
+        return FdoIncrementalHash.Finish(hmac, destination);
+#else
         return algorithm == FdoHashAlgorithm.HmacSha256
             ? HMACSHA256.HashData(key, data, destination)
             : HMACSHA384.HashData(key, data, destination);
+#endif
+    }
+
+    internal static string ComputeSha256Hex(ReadOnlySpan<byte> data)
+    {
+#if NETSTANDARD2_1
+        Span<byte> digest = stackalloc byte[Sha256SizeInBytes];
+        _ = ComputeDigestBytes(FdoHashAlgorithm.Sha256, data, digest);
+        Span<char> hex = stackalloc char[2 * Sha256SizeInBytes];
+        const string digits = "0123456789ABCDEF";
+        for (int i = 0; i < digest.Length; i++)
+        {
+            hex[2 * i] = digits[digest[i] >> 4];
+            hex[2 * i + 1] = digits[digest[i] & 15];
+        }
+
+        return new string(hex);
+#else
+        return Convert.ToHexString(SHA256.HashData(data));
+#endif
     }
 
     private static void RequireDigestAlgorithm(FdoHashAlgorithm algorithm)

@@ -21,11 +21,12 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length != 1 || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
+        bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
+        if ((args.Length != 1 && !fdo11DiOnly) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
-            Console.Error.WriteLine("Usage: Fdo.PeerProbe http://127.0.0.1:<port>/");
+            Console.Error.WriteLine("Usage: Fdo.PeerProbe http://127.0.0.1:<port>/ [--fdo11-di]");
             return 2;
         }
 
@@ -41,6 +42,7 @@ internal static class Program
             "CN=FDO peer enrollment", enrollmentKey, HashAlgorithmName.SHA256);
         var di = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
         {
+            ProtocolVersion = fdo11DiOnly ? (ushort)101 : (ushort)200,
             AttestationKey = attestationKey,
             Handler = host,
             EncodedDeviceMfgInfo = EncodeManufacturingInfo(attestationRequest.CreateSigningRequest()),
@@ -53,6 +55,17 @@ internal static class Program
         {
             FdoDeviceInitializeCredential credential = await FdoHttp.RunDeviceInitializeAsync(
                 di, address, MaxMessageSize, timeout.Token).ConfigureAwait(false);
+            if (fdo11DiOnly)
+            {
+                if (credential.ProtocolVersion != 101 || !di.DoneReceived || di.InstalledCredential != credential)
+                {
+                    throw new InvalidOperationException("The FDO 1.1 fixture credential was not installed.");
+                }
+
+                Console.WriteLine("version=101 phase=DI outcome=complete");
+                return 0;
+            }
+
             Console.WriteLine("phase=DI outcome=complete");
             phase = "TO1";
             var lookup = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
@@ -157,7 +170,8 @@ internal static class Program
         public ValueTask StageAsync(FdoDeviceInitializeCredential credential, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!FdoRendezvousInfo.Parse(credential.EncodedRendezvousInfo, FdoRendezvousProtocol.DeviceLookup)
+            if (credential.ProtocolVersion == 200 &&
+                !FdoRendezvousInfo.Parse(credential.EncodedRendezvousInfo, FdoRendezvousProtocol.DeviceLookup)
                     .Any(candidate => candidate.BaseAddress == advertisedAddress))
             {
                 throw new InvalidOperationException("The credential does not advertise the loopback Rendezvous peer.");

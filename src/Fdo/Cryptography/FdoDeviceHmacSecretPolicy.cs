@@ -1,7 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
-using System.Security.Cryptography;
 
 namespace Fdo.Cryptography;
 
@@ -25,7 +24,7 @@ internal static class FdoDeviceHmacSecretPolicy
     /// </summary>
     /// <param name="algorithm">The algorithm to use for this operation.</param>
     public static byte[] Generate(FdoHashAlgorithm algorithm) =>
-        RandomNumberGenerator.GetBytes(GetRequiredLength(algorithm));
+        FdoRandom.GetBytes(GetRequiredLength(algorithm));
 
     public static void ValidateLength(FdoHashAlgorithm algorithm, int actualLength)
     {

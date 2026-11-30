@@ -276,6 +276,12 @@ public enum FdoRendezvousProtocol
 /// <summary>Trust, storage, and resource limits for one Rendezvous Server session.</summary>
 public sealed class FdoRendezvousServerOptions
 {
+    /// <summary>
+    /// Selects the wire version. Defaults to 200. Version 101 currently supports
+    /// Owner registration only and requires a store isolated from version 200.
+    /// </summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>CBOR-encoded FDO manufacturer public key to trust.</summary>
     public required ReadOnlyMemory<byte> TrustedManufacturerKey { get; init; }
 

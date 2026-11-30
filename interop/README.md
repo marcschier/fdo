@@ -1,4 +1,25 @@
-# FDO interoperability probe
+# FDO interoperability probes
+
+## FDO 1.1 candidate
+
+`bash interop/build-go-peer-v11.sh <output-binary>` prepares the
+[unmodified upstream Go example](https://github.com/fido-device-onboard/go-fdo/tree/65061850e1c91a2cfe83c2dea748989a7e70c110)
+with Go 1.26.10. The builder checks the source archive digest and does not
+apply any of the patches below. Use a separate artifact directory to try
+the certificate-backed Device Initialize exchange without running TO1 or TO2:
+
+```bash
+bash interop/build-go-peer-v11.sh "$PWD/bin/interop-v11/fdo-go-peer"
+dotnet publish interop/Fdo.PeerProbe -c Release -o bin/interop-v11/probe
+bash interop/run-go-peer.sh "$PWD/bin/interop-v11" --fdo11-di
+```
+
+The probe reports `version=101 phase=DI outcome=complete` only after it
+installs the fixture credential. It does not follow the voucher's
+rendezvous instructions in this mode. This fixture has not been run;
+the [coverage matrix](../docs/Fdo11Coverage.md) tracks the evidence still needed.
+
+## FDO 2.0 adapted fixture
 
 This probe runs the FDO .NET Device against the public Go example
 Manufacturer, Rendezvous, and Owner roles. It pins the

@@ -106,7 +106,7 @@ public sealed class FdoRendezvousRegistrationRecord
 
         Registration = registration;
         AuthenticatedIdentity = authenticatedIdentity;
-        DeviceId = new Guid(registration.DeviceGuid.Span, bigEndian: true);
+        DeviceId = FdoDeviceGuid.Read(registration.DeviceGuid.Span);
     }
 
     internal static byte[] NormalizeSource(IPAddress source)

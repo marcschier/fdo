@@ -36,6 +36,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
     private readonly uint _maxWaitSeconds;
     private readonly int _maxVoucherEntries;
     private readonly ushort _maxMessageSize;
+    private readonly ushort _protocolVersion;
     private readonly bool _allowMultipleRedirects;
     private FdoRendezvousRegistrationRecord[]? _lookupRecords;
     private int _nextBlobIndex;
@@ -58,7 +59,13 @@ public sealed class FdoRendezvousServerSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.TimeProvider);
-        if (!options.UseProvisionalPairedProfile)
+        if (options.ProtocolVersion is not (101 or 200))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Rendezvous supports versions 101 and 200.");
+        }
+
+        _protocolVersion = options.ProtocolVersion;
+        if (_protocolVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
         }
@@ -66,6 +73,13 @@ public sealed class FdoRendezvousServerSession : IDisposable
         if (protocol is not (FdoRendezvousProtocol.OwnerRegistration or FdoRendezvousProtocol.DeviceLookup))
         {
             throw new ArgumentOutOfRangeException(nameof(protocol));
+        }
+
+        if (_protocolVersion == 101 &&
+            (protocol != FdoRendezvousProtocol.OwnerRegistration ||
+             options.AllowMultipleDelegatedRedirects || options.DelegateOfflineRevocation is not null))
+        {
+            throw new NotSupportedException("The selected FDO 1.1 server path supports direct TO0 only.");
         }
 
         if (options.MaxWaitSeconds == 0 || options.MaxMessageSize == 0 ||
@@ -109,6 +123,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
     /// <summary>The rendezvous protocol accepted by this session.</summary>
     public FdoRendezvousProtocol Protocol { get; }
+    internal ushort WireVersion => _protocolVersion;
 
     /// <summary>Whether the registration store callback started.</summary>
     public bool RegistrationWriteStarted { get; private set; }
@@ -173,7 +188,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (protocolVersion != 200 || messageType != ExpectedRequest())
+            if (protocolVersion != _protocolVersion || messageType != ExpectedRequest())
             {
                 throw new CborContentException("The rendezvous request version or message type is unexpected.");
             }
@@ -263,6 +278,16 @@ public sealed class FdoRendezvousServerSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
+        if (_protocolVersion == 101)
+        {
+            Fdo11To0Codec.ReadHello(body);
+            cancellationToken.ThrowIfCancellationRequested();
+            _nonce = FdoRandom.GetBytes(16);
+            _phase = Phase.Proof;
+            return new FdoRendezvousResponse(101, FdoRendezvousMessageType.OwnerHelloAck,
+                Fdo11To0Codec.EncodeHelloAck(_nonce.Span));
+        }
+
         ushort request = Protocol == FdoRendezvousProtocol.OwnerRegistration
             ? FdoMessageTypes.TO0Hello : FdoMessageTypes.TO1HelloRV;
         FdoInitialMessageCodec.InitialMessage hello = _codec.ReadHello(request, body, _atomicStore is not null);
@@ -284,7 +309,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        _nonce = RandomNumberGenerator.GetBytes(16);
+        _nonce = FdoRandom.GetBytes(16);
         bool owner = Protocol == FdoRendezvousProtocol.OwnerRegistration;
         FdoRendezvousMessageType response = owner
             ? FdoRendezvousMessageType.OwnerHelloAck : FdoRendezvousMessageType.DeviceHelloAck;
@@ -299,6 +324,11 @@ public sealed class FdoRendezvousServerSession : IDisposable
         IPAddress? observedSource,
         CancellationToken cancellationToken)
     {
+        if (_protocolVersion == 101)
+        {
+            return await ProcessFdo11OwnerSignAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+
         FdoRendezvousCodec.OwnerSubmission submission = _codec.ReadOwnerSign(body, _maxVoucherEntries, _delegated);
         if (!CryptographicOperations.FixedTimeEquals(submission.Nonce.Span, _nonce.Span))
         {
@@ -336,9 +366,44 @@ public sealed class FdoRendezvousServerSession : IDisposable
             return new FdoRendezvousResponse(200, FdoRendezvousMessageType.Error, error);
         }
 
+        return await StoreRegistrationAsync(voucher, signingKey, source, submission.SignedRedirect,
+            lifetime, expiresAt, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<FdoRendezvousResponse> ProcessFdo11OwnerSignAsync(
+        ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        Fdo11To0Codec.OwnerSign submission = Fdo11To0Codec.ReadOwnerSign(body, _maxVoucherEntries);
+        if (!CryptographicOperations.FixedTimeEquals(submission.Nonce.Span, _nonce.Span))
+        {
+            throw new CryptographicException("The TO0 registration nonce does not match this session.");
+        }
+
+        Fdo11VoucherCodec.Voucher parsed = Fdo11VoucherCodec.Decode(submission.EncodedVoucher, 1, _maxVoucherEntries);
+        FdoRendezvousCodec.CheckedVoucher voucher = _codec.CheckVoucher(new FdoRendezvousCodec.Voucher(
+            parsed.Header.EncodedTag, parsed.EncodedHeaderHmac, parsed.EncodedCertificateChain, parsed.Entries),
+            _trustPolicy, version: FdoProtocolVersion.V11);
+        using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec().Decode(voucher.OwnerKey);
+        Fdo11To0Codec.VerifyRedirect(submission, key, voucher.HashAlgorithm);
+        uint lifetime = Math.Min(submission.WaitSeconds, _maxWaitSeconds);
+        if (lifetime == 0)
+        {
+            throw new CborContentException("A TO0 registration must have a positive lifetime.");
+        }
+
+        RequireBodySize(Fdo11To0Codec.EncodeAcceptOwner(lifetime));
+        RequireBodySize(submission.EncodedRedirect);
+        return await StoreRegistrationAsync(voucher, voucher.OwnerKey, null, submission.EncodedRedirect,
+            lifetime, _clock.GetUtcNow().AddSeconds(lifetime), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<FdoRendezvousResponse> StoreRegistrationAsync(
+        FdoRendezvousCodec.CheckedVoucher voucher, ReadOnlyMemory<byte> signingKey, IPAddress? source,
+        ReadOnlyMemory<byte> signedRedirect, uint lifetime, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+    {
         var registration = new FdoRendezvousRegistration(
             Guid.NewGuid(), voucher.Guid, voucher.ManufacturerKey, voucher.OwnerKey,
-            voucher.CertificateChain, submission.SignedRedirect, expiresAt);
+            voucher.CertificateChain, signedRedirect, expiresAt);
         cancellationToken.ThrowIfCancellationRequested();
         if (_atomicStore is null)
         {
@@ -347,7 +412,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
         }
         else
         {
-            Guid deviceId = new(voucher.Guid.Span, bigEndian: true);
+            Guid deviceId = FdoDeviceGuid.Read(voucher.Guid.Span);
             FdoRendezvousRegistrationSnapshot current = await ReadSnapshotAsync(deviceId, cancellationToken)
                 .ConfigureAwait(false);
             var evidence = new FdoRendezvousRegistrationEvidence(registration, signingKey, source, current);
@@ -378,7 +443,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
         uint accepted = (uint)Math.Min(lifetime, remaining);
         _phase = Phase.Complete;
         return new FdoRendezvousResponse(
-            200, FdoRendezvousMessageType.AcceptOwner, _codec.EncodeAcceptOwner(accepted));
+            _protocolVersion, FdoRendezvousMessageType.AcceptOwner,
+            _protocolVersion == 101 ? Fdo11To0Codec.EncodeAcceptOwner(accepted) : _codec.EncodeAcceptOwner(accepted));
     }
 
     private async ValueTask<FdoRendezvousResponse> ProcessDeviceProofAsync(
@@ -431,7 +497,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
     private async ValueTask<(FdoRendezvousRegistrationRecord[] Records, Guid? Revision)> ReadLookupRecordsAsync(
         ReadOnlyMemory<byte> guid, CancellationToken cancellationToken)
     {
-        var snapshot = await ReadSnapshotAsync(new Guid(guid.Span, bigEndian: true), cancellationToken)
+        var snapshot = await ReadSnapshotAsync(FdoDeviceGuid.Read(guid.Span), cancellationToken)
             .ConfigureAwait(false);
         var records = new List<FdoRendezvousRegistrationRecord>();
         DateTimeOffset now = _clock.GetUtcNow();
@@ -571,7 +637,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
             return (record, null);
         }
 
-        Guid deviceId = new(guid.Span, bigEndian: true);
+        Guid deviceId = FdoDeviceGuid.Read(guid.Span);
         FdoRendezvousRegistrationSnapshot snapshot = await ReadSnapshotAsync(deviceId, cancellationToken)
             .ConfigureAwait(false);
         FdoRendezvousRegistrationRecord? selected = null;

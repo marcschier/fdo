@@ -263,9 +263,12 @@ internal sealed class FdoHttpClientSession
             throw new ArgumentException("An FDO message body must not be empty.", nameof(body));
         }
 
-        if (paired && (Version != FdoProtocolVersion.V20 || body.Length > ushort.MaxValue))
+        if (paired && (body.Length > ushort.MaxValue ||
+            (Version != FdoProtocolVersion.V20 &&
+             !(Version == FdoProtocolVersion.V11 &&
+               Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0))))
         {
-            throw new ArgumentException("A paired FDO 2.0 body must fit in uint16.", nameof(body));
+            throw new ArgumentException("The selected paired version is not supported or the body exceeds uint16.", nameof(body));
         }
 
         body = ValidateOutboundBody(body, nameof(body));
@@ -775,9 +778,9 @@ internal sealed class FdoHttpClientSession
         protected async ValueTask<FdoHttpResponse> SendPairedAsync(
             ushort version, ushort messageType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
-            if (version != FdoProtocolVersion.V20.Value)
+            if (version != session.Version.Value)
             {
-                throw new InvalidOperationException("The paired HTTP transport requires FDO version 200.");
+                throw new InvalidOperationException("The request does not match the paired HTTP version.");
             }
 
             return await session.SendPairedAsync(messageType, body, cancellationToken).ConfigureAwait(false);
@@ -826,7 +829,7 @@ internal sealed class FdoHttpClientSession
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
             return new FdoDeviceInitializeResponse(
-                200, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
+                protocolVersion, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
         }
     }
 
@@ -841,7 +844,7 @@ internal sealed class FdoHttpClientSession
         {
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            return new FdoRendezvousResponse(200, (FdoRendezvousMessageType)response.MessageType, response.Body);
+            return new FdoRendezvousResponse(protocolVersion, (FdoRendezvousMessageType)response.MessageType, response.Body);
         }
     }
 

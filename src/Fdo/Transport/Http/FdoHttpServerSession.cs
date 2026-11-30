@@ -123,6 +123,7 @@ public sealed class FdoHttpServerResponse
 public sealed class FdoHttpServerSession : IDisposable
 {
     private readonly FdoProtocolKind _protocol;
+    private readonly ushort _protocolVersion;
     private readonly string _routePrefix;
     private readonly int _maxRequestBytes;
     private readonly Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> _process;
@@ -143,7 +144,8 @@ public sealed class FdoHttpServerSession : IDisposable
         Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> process,
         Action confirm,
         Action disposeRole,
-        FdoRendezvousServerSession? rendezvous = null)
+        FdoRendezvousServerSession? rendezvous = null,
+        ushort protocolVersion = 200)
     {
         ArgumentNullException.ThrowIfNull(pathPrefix);
         if (maxRequestBytes is <= 0 or > ushort.MaxValue)
@@ -167,7 +169,8 @@ public sealed class FdoHttpServerSession : IDisposable
         }
 
         _protocol = protocol;
-        _routePrefix = pathPrefix + "/fdo/200/msg/";
+        _protocolVersion = protocolVersion;
+        _routePrefix = pathPrefix + "/fdo/" + protocolVersion.ToString(CultureInfo.InvariantCulture) + "/msg/";
         _maxRequestBytes = maxRequestBytes;
         _process = process;
         _confirm = confirm;
@@ -207,10 +210,10 @@ public sealed class FdoHttpServerSession : IDisposable
             async (type, body, _, cancellationToken) =>
             {
                 FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
-                    200, (FdoDeviceInitializeMessageType)type, body, cancellationToken).ConfigureAwait(false);
+                    manufacturer.WireVersion, (FdoDeviceInitializeMessageType)type, body, cancellationToken).ConfigureAwait(false);
                 return new ServerMessage(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
             },
-            manufacturer.ConfirmResponseSent, manufacturer.Dispose);
+            manufacturer.ConfirmResponseSent, manufacturer.Dispose, protocolVersion: manufacturer.WireVersion);
     }
 
     /// <summary>Creates a binding that owns one TO0 or TO1 Rendezvous Server session.</summary>
@@ -228,10 +231,11 @@ public sealed class FdoHttpServerSession : IDisposable
             async (type, body, observedSource, cancellationToken) =>
             {
                 FdoRendezvousResponse response = await server.ProcessAsync(
-                    200, (FdoRendezvousMessageType)type, body, observedSource, cancellationToken).ConfigureAwait(false);
+                    server.WireVersion, (FdoRendezvousMessageType)type, body, observedSource, cancellationToken)
+                    .ConfigureAwait(false);
                 return new ServerMessage(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
             },
-            server.ConfirmResponseSent, server.Dispose, server);
+            server.ConfirmResponseSent, server.Dispose, server, protocolVersion: server.WireVersion);
     }
 
     /// <summary>Whether the final response handoff has been confirmed.</summary>
@@ -284,13 +288,13 @@ public sealed class FdoHttpServerSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (response.Version != 200 || !FdoMessageTypes.IsResponse(_protocol, response.Type) ||
+            if (response.Version != _protocolVersion || !FdoMessageTypes.IsResponse(_protocol, response.Type) ||
                 response.Body.IsEmpty || response.Body.Length > ushort.MaxValue)
             {
                 throw new InvalidOperationException("The paired role returned an invalid FDO response.");
             }
 
-            _authorization ??= "Bearer " + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            _authorization ??= "Bearer " + Convert.ToBase64String(FdoRandom.GetBytes(32));
             var result = new FdoHttpServerResponse(response.Type, _authorization, response.Body);
             _pendingResponseType = response.Type;
             _awaitingHandoff = true;

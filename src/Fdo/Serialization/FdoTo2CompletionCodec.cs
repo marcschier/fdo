@@ -81,7 +81,16 @@ internal static class FdoTo2CompletionCodec
 
     /// <summary>Reads the nonce from the plaintext DoneAck20 body.</summary>
     /// <param name="encoded">The encoded CBOR value to read or verify.</param>
-    public static ReadOnlyMemory<byte> DecodeDoneAck(ReadOnlyMemory<byte> encoded)
+    public static ReadOnlyMemory<byte> DecodeDoneAck(ReadOnlyMemory<byte> encoded) => DecodeNonceBody(encoded);
+
+    /// <summary>
+    /// Reads the single nonce in a plaintext FDO 1.1 Done or Done2 message.
+    /// The caller checks it against the challenge for that role and phase.
+    /// </summary>
+    /// <param name="encoded">The authenticated and decrypted message body.</param>
+    public static ReadOnlyMemory<byte> DecodeFdo11Completion(ReadOnlyMemory<byte> encoded) => DecodeNonceBody(encoded);
+
+    private static ReadOnlyMemory<byte> DecodeNonceBody(ReadOnlyMemory<byte> encoded)
     {
         var reader = new CborReader(Cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
         RequireArray(reader, 1);
@@ -92,7 +101,13 @@ internal static class FdoTo2CompletionCodec
 
     /// <summary>Writes the nonce in the plaintext DoneAck20 body.</summary>
     /// <param name="nonce">The nonce for this exchange.</param>
-    public static ReadOnlyMemory<byte> EncodeDoneAck(ReadOnlyMemory<byte> nonce)
+    public static ReadOnlyMemory<byte> EncodeDoneAck(ReadOnlyMemory<byte> nonce) => EncodeNonceBody(nonce);
+
+    /// <summary>Writes the nonce in a plaintext FDO 1.1 Done or Done2 message.</summary>
+    /// <param name="nonce">The proof nonce for Done or the setup nonce for Done2.</param>
+    public static ReadOnlyMemory<byte> EncodeFdo11Completion(ReadOnlyMemory<byte> nonce) => EncodeNonceBody(nonce);
+
+    private static ReadOnlyMemory<byte> EncodeNonceBody(ReadOnlyMemory<byte> nonce)
     {
         RequireNonce(nonce);
         var writer = new CborWriter(CborConformanceMode.Canonical);

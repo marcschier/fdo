@@ -20,15 +20,23 @@ internal sealed class FdoCertificateChainHash
         _codec = new FdoX5ChainCodec(maxEncodedBytes, maxItems);
     }
 
-    public FdoHashValue Compute(FdoHashAlgorithm algorithm, ReadOnlyMemory<byte> encodedChain)
+    public FdoHashValue Compute(FdoHashAlgorithm algorithm, ReadOnlyMemory<byte> encodedChain) =>
+        ComputeCertificates(algorithm, GetHashName(algorithm), _codec.Decode(encodedChain));
+
+    internal static FdoHashValue ComputeCertificates(
+        FdoHashAlgorithm algorithm, IReadOnlyList<ReadOnlyMemory<byte>> certificates) =>
+        ComputeCertificates(algorithm, GetHashName(algorithm), certificates);
+
+    private static HashAlgorithmName GetHashName(FdoHashAlgorithm algorithm) => algorithm switch
     {
-        HashAlgorithmName name = algorithm switch
-        {
-            FdoHashAlgorithm.Sha256 => HashAlgorithmName.SHA256,
-            FdoHashAlgorithm.Sha384 => HashAlgorithmName.SHA384,
-            _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "A SHA-256 or SHA-384 digest is required."),
-        };
-        IReadOnlyList<ReadOnlyMemory<byte>> certificates = _codec.Decode(encodedChain);
+        FdoHashAlgorithm.Sha256 => HashAlgorithmName.SHA256,
+        FdoHashAlgorithm.Sha384 => HashAlgorithmName.SHA384,
+        _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "A SHA-256 or SHA-384 digest is required."),
+    };
+
+    private static FdoHashValue ComputeCertificates(
+        FdoHashAlgorithm algorithm, HashAlgorithmName name, IReadOnlyList<ReadOnlyMemory<byte>> certificates)
+    {
         using IncrementalHash hash = IncrementalHash.CreateHash(name);
         foreach (ReadOnlyMemory<byte> certificate in certificates)
         {

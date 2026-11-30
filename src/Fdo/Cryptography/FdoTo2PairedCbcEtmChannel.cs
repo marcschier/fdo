@@ -95,7 +95,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
                     throw new InvalidOperationException("The paired TO2 channel is awaiting a message.");
                 }
 
-                byte[] iv = RandomNumberGenerator.GetBytes(FdoAesCbc.BlockSize);
+                byte[] iv = FdoRandom.GetBytes(FdoAesCbc.BlockSize);
                 ReserveIv(iv);
                 ReadOnlyMemory<byte> result = _codec.Encrypt(
                     _suite, _verificationKey, _encryptionKey, iv, encodedPlaintext);

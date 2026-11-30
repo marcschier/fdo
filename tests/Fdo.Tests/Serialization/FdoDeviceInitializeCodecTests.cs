@@ -16,6 +16,80 @@ public sealed class FdoDeviceInitializeCodecTests
 {
     private const string HeaderHex = "860050000102030405060708090A0B0C0D0E0F806080F6";
     private const string HeaderTagHex = "57" + HeaderHex;
+    private const string Fdo11HeaderTagHex = "582186186550000102030405060708090A0B0C0D0E0F81818203410060830A014100F6";
+
+    [Test]
+    [Arguments("8141F6")]
+    [Arguments("81F6")]
+    public async Task Fdo11AppStartWritesWrappedNullAndAcceptsPeerNull(string wireHex)
+    {
+        var codec = new FdoDeviceInitializeCodec();
+        ReadOnlyMemory<byte>? decoded = codec.DecodeFdo11AppStart(Convert.FromHexString(wireHex));
+
+        await Assert.That(decoded.HasValue).IsFalse();
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11AppStart(decoded).Span)).IsEqualTo("8141F6");
+    }
+
+    [Test]
+    public async Task Fdo11AppStartPreservesCanonicalManufacturingDataWithinTheBodyLimit()
+    {
+        const string wireHex = "8146A1616B820102";
+        var codec = new FdoDeviceInitializeCodec(maxEncodedBytes: 8);
+        ReadOnlyMemory<byte>? value = codec.DecodeFdo11AppStart(Convert.FromHexString(wireHex));
+
+        await Assert.That(Convert.ToHexString(value!.Value.Span)).IsEqualTo("A1616B820102");
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11AppStart(value).Span)).IsEqualTo(wireHex);
+        await Assert.That(Throws<CborContentException>(
+            () => new FdoDeviceInitializeCodec(maxEncodedBytes: 7).EncodeFdo11AppStart(value))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("8341048041F6")]
+    [Arguments("81421800")]
+    public async Task Fdo11AppStartRejectsModernShapeAndNonCanonicalMetadata(string wireHex)
+    {
+        var codec = new FdoDeviceInitializeCodec();
+        await Assert.That(Throws<CborContentException>(
+            () => codec.DecodeFdo11AppStart(Convert.FromHexString(wireHex)))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11SetCredentialsPreservesTheExactHeaderWithoutCapabilityFields()
+    {
+        var codec = new FdoDeviceInitializeCodec();
+        byte[] wire = Convert.FromHexString("81" + Fdo11HeaderTagHex);
+        ReadOnlyMemory<byte> header = codec.DecodeFdo11SetCredentials(wire).EncodedTag;
+        Array.Fill(wire, (byte)0);
+
+        await Assert.That(Convert.ToHexString(header.Span)).IsEqualTo(Fdo11HeaderTagHex);
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11SetCredentials(header).Span))
+            .IsEqualTo("81" + Fdo11HeaderTagHex);
+        await Assert.That(Throws<CborContentException>(() => new FdoDeviceInitializeCodec(
+            maxEncodedBytes: header.Length).EncodeFdo11SetCredentials(header))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11SetCredentialsRejectsAModernHeaderInEitherEnvelope()
+    {
+        var codec = new FdoDeviceInitializeCodec();
+        string modernHeader = Fdo11HeaderTagHex.Replace("861865", "8618C8", StringComparison.Ordinal);
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.DecodeFdo11SetCredentials(Convert.FromHexString("81" + modernHeader)))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.DecodeFdo11SetCredentials(Convert.FromHexString("83410480" + Fdo11HeaderTagHex)))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.EncodeFdo11SetCredentials(Convert.FromHexString(modernHeader)))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("818182034100", "818182204100")]
+    [Arguments("830A014100", "8320014100")]
+    public async Task Fdo11SetCredentialsRejectsMalformedHeaderFields(string original, string malformed)
+    {
+        var codec = new FdoDeviceInitializeCodec();
+        var tag = Convert.FromHexString(Fdo11HeaderTagHex.Replace(original, malformed, StringComparison.Ordinal));
+        await Assert.That(Throws<CborContentException>(() => codec.EncodeFdo11SetCredentials(tag))).IsTrue();
+    }
 
     [Test]
     [Arguments("8341048041F6")]

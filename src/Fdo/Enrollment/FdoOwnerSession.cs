@@ -448,7 +448,7 @@ public sealed class FdoOwnerSession : IDisposable
 
         _deviceMessageLimit = probe.MaxDeviceMessageSize;
         _probe = body;
-        _doneNonce = RandomNumberGenerator.GetBytes(16);
+        _doneNonce = FdoRandom.GetBytes(16);
         string exchangeName = FdoKeyExchangeSuites.GetName(_exchange);
         string[] exchanges = _additionalExchange is { } additional
             ? [exchangeName, FdoKeyExchangeSuites.GetName(additional)] : [exchangeName];
@@ -538,7 +538,7 @@ public sealed class FdoOwnerSession : IDisposable
             byte[] guid;
             do
             {
-                guid = RandomNumberGenerator.GetBytes(16);
+                guid = FdoRandom.GetBytes(16);
             }
             while (CryptographicOperations.FixedTimeEquals(guid, authenticated.Voucher.Guid.Span));
             signed = setup.SignReplacement(

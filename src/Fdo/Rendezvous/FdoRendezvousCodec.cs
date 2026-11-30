@@ -159,12 +159,13 @@ internal sealed class FdoRendezvousCodec
     public CheckedVoucher CheckVoucher(
         Voucher voucher,
         IFdoOwnerDeviceTrustPolicy trustPolicy,
-        AsymmetricAlgorithm? expectedOwner = null)
+        AsymmetricAlgorithm? expectedOwner = null,
+        FdoProtocolVersion? version = null)
     {
         ArgumentNullException.ThrowIfNull(voucher);
         ArgumentNullException.ThrowIfNull(trustPolicy);
         using var verifier = new FdoOwnershipVoucherChainVerifier(
-            voucher.Header, voucher.Hmac, voucher.Entries.Count);
+            voucher.Header, voucher.Hmac, voucher.Entries.Count, version: version);
         for (int i = 0; i < voucher.Entries.Count; i++)
         {
             verifier.AppendEntry(i, voucher.Entries[i]);
@@ -183,8 +184,17 @@ internal sealed class FdoRendezvousCodec
             }
         }
 
-        IReadOnlyList<ReadOnlyMemory<byte>> certificates =
-            new FdoX5ChainCodec().Decode(checkedVoucher.Voucher.DeviceCertificateChain);
+        IReadOnlyList<ReadOnlyMemory<byte>> certificates;
+        if (version == FdoProtocolVersion.V11)
+        {
+            FdoHashValue digest = Fdo11VoucherHeader.Decode(voucher.Header, _cbor).CertificateChainHash
+                ?? throw new CryptographicException("The selected rendezvous path requires a Device certificate chain.");
+            certificates = Fdo11VoucherCodec.VerifyCertificateChainHash(voucher.CertificateChain, digest);
+        }
+        else
+        {
+            certificates = new FdoX5ChainCodec().Decode(checkedVoucher.Voucher.DeviceCertificateChain);
+        }
         trustPolicy.Validate(new FdoOwnerDeviceTrustEvidence(
             checkedVoucher.Voucher.Guid, checkedVoucher.Voucher.ManufacturerKey, certificates));
         using X509Certificate2 leaf = FdoDerEncoding.LoadCertificate(certificates[0]);

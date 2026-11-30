@@ -4,6 +4,7 @@ using System;
 using System.Formats.Cbor;
 using System.Linq;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Serialization;
 using Entry = Fdo.Serialization.FdoServiceInfoCodec.Entry;
 
@@ -11,7 +12,57 @@ namespace Fdo.Tests.Serialization;
 
 public sealed class FdoTo2ServiceInfoCodecTests
 {
+    [Test]
+    public async Task Fdo11ReadyPreservesReplacementHmacAndDistinguishesDefaultFromExplicitLimit()
+    {
+        var codec = new FdoTo2ServiceInfoCodec();
+        var mac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]);
+        ReadOnlyMemory<byte> replacement = codec.EncodeFdo11DeviceReady(mac, ushort.MaxValue);
+        FdoTo2ServiceInfoCodec.Fdo11DeviceReady decoded = codec.DecodeFdo11DeviceReady(replacement);
+        await Assert.That(Convert.ToHexString(decoded.ReplacementHmac!.Encode().Span))
+            .IsEqualTo("82055820" + new string('0', 64));
+        await Assert.That(decoded.MaxOwnerServiceInfoSize).IsEqualTo((ushort?)ushort.MaxValue);
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11DeviceReady(null, null).Span)).IsEqualTo("82F6F6");
+        await Assert.That(codec.DecodeFdo11DeviceReady(Convert.FromHexString("82F6F6")).ReplacementHmac).IsNull();
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11OwnerReady(1300).Span)).IsEqualTo("81190514");
+        await Assert.That(codec.DecodeFdo11OwnerReady(Convert.FromHexString("81190514"))).IsEqualTo((ushort?)1300);
+        await Assert.That(codec.DecodeFdo11OwnerReady(Convert.FromHexString("81F6"))).IsNull();
+    }
+
+    [Test]
+    public async Task Fdo11ReadyRejectsModernDeviceReadyAndOversizedLimits()
+    {
+        var codec = new FdoTo2ServiceInfoCodec();
+        await Assert.That(Throws<CborContentException>(
+            () => codec.DecodeFdo11DeviceReady(codec.EncodeDeviceReady(1300, new byte[16])))).IsTrue();
+        await Assert.That(Throws<CborContentException>(
+            () => codec.DecodeFdo11OwnerReady(Convert.FromHexString("811A00010000")))).IsTrue();
+        await Assert.That(Throws<CborContentException>(
+            () => codec.DecodeFdo11DeviceReady(Convert.FromHexString("82822F5820" + new string('0', 64) + "F6"))))
+            .IsTrue();
+    }
+
     private const string NonceHex = "000102030405060708090A0B0C0D0E0F";
+
+    [Test]
+    public async Task Fdo11DeviceServiceInfoUsesTwoFieldsAndPreservesOrderedValues()
+    {
+        const string wire = "82F58282636D3A7842180082636D3A784241FF";
+        byte[] source = Convert.FromHexString(wire);
+        var codec = new FdoTo2ServiceInfoCodec(maxEncodedBytes: source.Length);
+        FdoTo2ServiceInfoCodec.DeviceServiceInfo data = codec.DecodeFdo11Device(source);
+        Array.Fill(source, (byte)0);
+
+        await Assert.That(data.IsMoreServiceInfo).IsTrue();
+        await Assert.That(data.ServiceInfo.Select(entry => entry.Key).SequenceEqual(["m:x", "m:x"])).IsTrue();
+        await Assert.That(Convert.ToHexString(codec.EncodeFdo11Device(true, data.ServiceInfo).Span)).IsEqualTo(wire);
+        await Assert.That(Throws<CborContentException>(
+            () => new FdoTo2ServiceInfoCodec(maxEncodedBytes: source.Length - 1).EncodeFdo11Device(true, data.ServiceInfo)))
+            .IsTrue();
+        await Assert.That(Throws<CborContentException>(() => codec.DecodeDevice(Convert.FromHexString(wire)))).IsTrue();
+        await Assert.That(Throws<CborContentException>(
+            () => codec.DecodeFdo11Device(codec.EncodeDevice(false, Array.Empty<Entry>())))).IsTrue();
+    }
 
     [Test]
     [Arguments(-1, "F6")]

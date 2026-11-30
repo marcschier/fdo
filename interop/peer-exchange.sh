@@ -26,4 +26,4 @@ if [[ ${ready:-false} != true ]]; then
     exit 2
 fi
 
-timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/
+timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/ "$@"

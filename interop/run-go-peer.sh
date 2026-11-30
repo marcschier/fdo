@@ -3,12 +3,13 @@
 
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-    echo "Usage: run-go-peer.sh <directory containing fdo-go-peer and probe/>" >&2
+if [[ $# < 1 || $# > 2 || ( $# == 2 && $2 != --fdo11-di ) ]]; then
+    echo "Usage: run-go-peer.sh <directory containing fdo-go-peer and probe/> [--fdo11-di]" >&2
     exit 2
 fi
 
 inputs="$(realpath "$1")"
+shift
 scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
 if [[ ! -x "$inputs/fdo-go-peer" || ! -f "$inputs/probe/Fdo.PeerProbe.dll" ]]; then
     echo "The prepared peer or .NET probe is missing." >&2
@@ -21,4 +22,4 @@ runtime=mcr.microsoft.com/dotnet/runtime@sha256:f4ee1b92a00425ca1fabc7fb25c9819a
     --user 65534:65534 --tmpfs /scratch:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
     --mount "type=bind,source=$inputs,target=/inputs,readonly" \
     --mount "type=bind,source=$scripts/peer-exchange.sh,target=/peer-exchange.sh,readonly" \
-    --entrypoint /usr/bin/timeout "$runtime" --kill-after=5s 70s /bin/bash /peer-exchange.sh
+    --entrypoint /usr/bin/timeout "$runtime" --kill-after=5s 70s /bin/bash /peer-exchange.sh "$@"

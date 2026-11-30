@@ -4,6 +4,7 @@ using System;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Cryptography;
 
@@ -43,6 +44,7 @@ internal sealed class FdoCoseSignature
     /// <param name="privateKey">The private key used by the corresponding operation.</param>
     /// <param name="protectedHeader">The encoded COSE protected headers.</param>
     /// <param name="payload">The payload of the FDO message.</param>
+    /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
     /// <exception cref="ArgumentOutOfRangeException">The COSE signature algorithm is not supported.</exception>
     /// <exception cref="CryptographicException">
     /// The signing provider returned a signature of the wrong length.
@@ -52,12 +54,13 @@ internal sealed class FdoCoseSignature
         FdoCoseSignatureAlgorithm algorithm,
         AsymmetricAlgorithm privateKey,
         ReadOnlyMemory<byte> protectedHeader,
-        ReadOnlyMemory<byte> payload)
+        ReadOnlyMemory<byte> payload,
+        FdoProtocolVersion? protocolVersion = null)
     {
         ArgumentNullException.ThrowIfNull(privateKey);
         int signatureLength = GetSignatureLength(algorithm);
         byte[] toBeSigned = PrepareSignedInput(
-            operation, algorithm, protectedHeader, payload, signatureLength, out _);
+            operation, algorithm, protectedHeader, payload, signatureLength, out _, protocolVersion);
         byte[] signature = algorithm switch
         {
             FdoCoseSignatureAlgorithm.ES256 => RequireEcdsaKey(privateKey, P256Oid)
@@ -92,6 +95,7 @@ internal sealed class FdoCoseSignature
     /// <param name="payload">The payload of the FDO message.</param>
     /// <param name="signature">The signature to verify.</param>
     /// <param name="verifiedPayload">The payload whose signature has been verified.</param>
+    /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
     /// <exception cref="ArgumentOutOfRangeException">The COSE signature algorithm is not supported.</exception>
     public bool TryVerify(
         FdoSignatureOperation operation,
@@ -100,12 +104,13 @@ internal sealed class FdoCoseSignature
         ReadOnlyMemory<byte> protectedHeader,
         ReadOnlyMemory<byte> payload,
         ReadOnlyMemory<byte> signature,
-        out ReadOnlyMemory<byte> verifiedPayload)
+        out ReadOnlyMemory<byte> verifiedPayload,
+        FdoProtocolVersion? protocolVersion = null)
     {
         ArgumentNullException.ThrowIfNull(publicKey);
         verifiedPayload = default;
         byte[] toBeSigned = PrepareSignedInput(
-            operation, expectedAlgorithm, protectedHeader, payload, signature.Length, out byte[] payloadCopy);
+            operation, expectedAlgorithm, protectedHeader, payload, signature.Length, out byte[] payloadCopy, protocolVersion);
 
         bool valid = expectedAlgorithm switch
         {
@@ -134,7 +139,8 @@ internal sealed class FdoCoseSignature
         ReadOnlyMemory<byte> protectedHeader,
         ReadOnlyMemory<byte> payload,
         int signatureLength,
-        out byte[] payloadCopy)
+        out byte[] payloadCopy,
+        FdoProtocolVersion? protocolVersion)
     {
         if ((long)protectedHeader.Length + payload.Length + signatureLength > _maxSignedBytes)
         {
@@ -144,7 +150,7 @@ internal sealed class FdoCoseSignature
         ReadOnlyMemory<byte> headerCopy = _cbor.ValidateAndCopy(protectedHeader);
         RequireProtectedAlgorithm(headerCopy, algorithm);
         payloadCopy = payload.ToArray();
-        return FdoCoseSigningInput.CreateToBeSigned(operation, headerCopy.Span, payloadCopy);
+        return FdoCoseSigningInput.CreateToBeSigned(operation, headerCopy.Span, payloadCopy, protocolVersion);
     }
 
     private static int GetSignatureLength(FdoCoseSignatureAlgorithm algorithm) => algorithm switch

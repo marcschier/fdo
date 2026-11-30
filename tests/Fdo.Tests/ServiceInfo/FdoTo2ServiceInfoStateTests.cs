@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
+using Fdo.Transport;
 using Entry = Fdo.Serialization.FdoServiceInfoCodec.Entry;
 
 namespace Fdo.Tests.ServiceInfo;
@@ -17,6 +18,45 @@ public sealed class FdoTo2ServiceInfoStateTests
 {
     private static readonly byte[] Nonce = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
     private static readonly Entry Data = new("test:value", new byte[] { 0x01 });
+
+    [Test]
+    public async Task Fdo11RetainsTurnRulesThroughKeepaliveAndNonceOnlyCompletion()
+    {
+        var codec = new FdoTo2ServiceInfoCodec();
+        var state = new FdoTo2ServiceInfoState(Nonce, protocolVersion: FdoProtocolVersion.V11);
+        state.RecordDevice(codec.EncodeFdo11Device(true, [Data]));
+        state.RecordOwner(Owner(false, false));
+        state.RecordDevice(codec.EncodeFdo11Device(false, [Data]));
+        state.RecordOwner(Owner(true, false, Data));
+        state.RecordDevice(codec.EncodeFdo11Device(false, []));
+        state.RecordOwner(Owner(false, true));
+        state.RecordDevice(codec.EncodeFdo11Device(false, []));
+        state.RecordOwner(Owner(false, true));
+        ReadOnlyMemory<byte> done = FdoTo2CompletionCodec.EncodeFdo11Completion(Nonce);
+
+        await Assert.That(state.RecordDone(done)).IsNull();
+        await Assert.That(Throws<InvalidOperationException>(() => state.RecordDone(done))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11RejectsModernBodiesAndTheWrongCompletionNonce()
+    {
+        var codec = new FdoTo2ServiceInfoCodec();
+        var mixedDevice = new FdoTo2ServiceInfoState(Nonce, protocolVersion: FdoProtocolVersion.V11);
+        await Assert.That(Throws<CborContentException>(() => mixedDevice.RecordDevice(Device(false)))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => Ready().RecordDone(
+            FdoTo2CompletionCodec.EncodeDone(Nonce, null)))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() => Ready().RecordDone(
+            FdoTo2CompletionCodec.EncodeFdo11Completion(new byte[16])))).IsTrue();
+
+        FdoTo2ServiceInfoState Ready()
+        {
+            var state = new FdoTo2ServiceInfoState(Nonce, protocolVersion: FdoProtocolVersion.V11);
+            state.RecordDevice(codec.EncodeFdo11Device(false, []));
+            state.RecordOwner(Owner(false, true));
+            return state;
+        }
+    }
 
     [Test]
     public async Task TracksAProtectedPairedExchangeWithMoreMessagesAndKeepalive()

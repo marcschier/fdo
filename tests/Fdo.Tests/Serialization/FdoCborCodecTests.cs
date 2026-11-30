@@ -206,6 +206,53 @@ public sealed class FdoCborCodecTests
     }
 
     [Test]
+    public async Task Fdo11StreamMessagePreservesTheExactTokenAndBody()
+    {
+        const string expected = "851118211865A165746F6B656E4200FF80";
+        var codec = new FdoCborCodec();
+        ReadOnlyMemory<byte> frame = codec.EncodeStreamMessageWithEncodedToken(
+            33, FdoProtocolVersion.V11, Convert.FromHexString("4200FF"), Convert.FromHexString("80"));
+        FdoCborCodec.StreamMessage decoded = codec.DecodeFdo11StreamMessage(Convert.FromHexString(expected));
+
+        await Assert.That(Convert.ToHexString(frame.Span)).IsEqualTo(expected);
+        await Assert.That(decoded.MessageType).IsEqualTo((ushort)33);
+        await Assert.That(decoded.Version.Value).IsEqualTo((ushort)101);
+        await Assert.That(Convert.ToHexString(decoded.EncodedToken!.Value.Span)).IsEqualTo("4200FF");
+        await Assert.That(Convert.ToHexString(decoded.Body.Span)).IsEqualTo("80");
+    }
+
+    [Test]
+    [Arguments("8508181E18C8A080")]
+    [Arguments("8508181E1864A080")]
+    [Arguments("851809181E1865A080")]
+    public async Task Fdo11StreamRejectsOtherVersionsAndNonCanonicalLength(string hex)
+    {
+        var codec = new FdoCborCodec();
+        await Assert.That(Rejects(() => codec.DecodeFdo11StreamMessage(Convert.FromHexString(hex)))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11StreamLengthLimitsTheFrameEvenWithALargerCodecBudget()
+    {
+        var codec = new FdoCborCodec(maxEncodedBytes: 100000);
+        var body = new CborWriter(CborConformanceMode.Canonical);
+        body.WriteByteString(new byte[65523]);
+        ReadOnlyMemory<byte> frame = codec.EncodeStreamMessage(30, FdoProtocolVersion.V11, null, body.Encode());
+        await Assert.That(frame.Length).IsEqualTo(65535);
+        await Assert.That(codec.DecodeFdo11StreamMessage(frame).Body.Length).IsEqualTo(body.BytesWritten);
+
+        body.Reset();
+        body.WriteByteString(new byte[65524]);
+        await Assert.That(Rejects(() => codec.EncodeStreamMessage(
+            30, FdoProtocolVersion.V11, null, body.Encode()))).IsTrue();
+
+        byte[] oversized = codec.EncodeStreamMessage(30, FdoProtocolVersion.V20, null, body.Encode()).ToArray();
+        oversized[9] = 101;
+        await Assert.That(codec.DecodeStreamMessage(oversized).Version.Value).IsEqualTo((ushort)101);
+        await Assert.That(Rejects(() => codec.DecodeFdo11StreamMessage(oversized))).IsTrue();
+    }
+
+    [Test]
     public async Task StreamMessageRetainsTokenAndExactSignedBodyAfterSourceMutation()
     {
         var codec = new FdoCborCodec();

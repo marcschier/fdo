@@ -35,8 +35,8 @@ public sealed class FdoDelegateRevocationTarget
         _certificate = certificate.ToArray();
         _issuerKey = issuerKey.ToArray();
         _issuerCertificate = issuerCertificate?.ToArray();
-        CertificateSha256 = Convert.ToHexString(SHA256.HashData(_certificate));
-        IssuerKeySha256 = Convert.ToHexString(SHA256.HashData(_issuerKey));
+        CertificateSha256 = FdoHashValue.ComputeSha256Hex(_certificate);
+        IssuerKeySha256 = FdoHashValue.ComputeSha256Hex(_issuerKey);
     }
 
     /// <summary>The exact DER certificate to check.</summary>

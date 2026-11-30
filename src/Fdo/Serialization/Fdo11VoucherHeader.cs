@@ -1,0 +1,118 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Formats.Cbor;
+using Fdo.Cryptography;
+using Fdo.Transport;
+
+namespace Fdo.Serialization;
+
+/// <summary>Reads an FDO 1.1 voucher header without authenticating its contents.</summary>
+internal sealed record Fdo11VoucherHeader(
+    ReadOnlyMemory<byte> EncodedTag,
+    ReadOnlyMemory<byte> Contents,
+    ReadOnlyMemory<byte> DeviceGuid,
+    ReadOnlyMemory<byte> RendezvousInfo,
+    string DeviceInfo,
+    ReadOnlyMemory<byte> ManufacturerKey,
+    FdoHashValue? CertificateChainHash)
+{
+    public static Fdo11VoucherHeader Decode(ReadOnlyMemory<byte> encodedTag, FdoCborCodec cbor)
+    {
+        ReadOnlyMemory<byte> tag = cbor.ValidateAndCopy(encodedTag);
+        ReadOnlyMemory<byte> contents = cbor.ValidateAndCopy(cbor.ReadByteStringPayload(tag));
+        var reader = new CborReader(contents, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 6 ||
+            reader.PeekState() != CborReaderState.UnsignedInteger || reader.ReadUInt64() != FdoProtocolVersion.V11.Value)
+        {
+            throw new CborContentException("The Ownership Voucher header must contain six FDO 1.1 fields.");
+        }
+
+        if (reader.PeekState() != CborReaderState.ByteString)
+        {
+            throw new CborContentException("The Ownership Voucher GUID must be a byte string.");
+        }
+
+        ReadOnlyMemory<byte> guid = reader.ReadDefiniteLengthByteString();
+        if (guid.Length != 16)
+        {
+            throw new CborContentException("The Ownership Voucher GUID must contain 16 bytes.");
+        }
+
+        ReadOnlyMemory<byte> rendezvousInfo = reader.ReadEncodedValue();
+        ValidateRendezvousInfo(rendezvousInfo);
+        if (reader.PeekState() != CborReaderState.TextString)
+        {
+            throw new CborContentException("The Ownership Voucher DeviceInfo must be a text string.");
+        }
+
+        string deviceInfo = reader.ReadTextString();
+        ReadOnlyMemory<byte> key = reader.ReadEncodedValue();
+        ValidateKeyEnvelope(key);
+        FdoHashValue? chainHash = null;
+        if (reader.PeekState() == CborReaderState.Null)
+        {
+            reader.ReadNull();
+        }
+        else
+        {
+            chainHash = FdoHashValue.Decode(reader.ReadEncodedValue());
+            if (chainHash.IsHmac)
+            {
+                throw new CborContentException("The Device certificate-chain hash must be an unkeyed digest.");
+            }
+        }
+
+        reader.ReadEndArray();
+        return new Fdo11VoucherHeader(tag, contents, guid, rendezvousInfo, deviceInfo, key, chainHash);
+    }
+
+    private static void ValidateRendezvousInfo(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(encoded, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int count || count == 0)
+        {
+            throw new CborContentException("The Ownership Voucher RendezvousInfo must contain a directive.");
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int length || length == 0)
+            {
+                throw new CborContentException("An FDO 1.1 rendezvous directive must contain an instruction.");
+            }
+
+            for (int j = 0; j < length; j++)
+            {
+                if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 2 ||
+                    !ReadByteNumber(reader))
+                {
+                    throw new CborContentException("An FDO 1.1 rendezvous instruction must contain a uint8 and a value.");
+                }
+
+                reader.SkipValue();
+                reader.ReadEndArray();
+            }
+
+            reader.ReadEndArray();
+        }
+
+        reader.ReadEndArray();
+    }
+
+    private static void ValidateKeyEnvelope(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(encoded, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 3 ||
+            !ReadByteNumber(reader) || !ReadByteNumber(reader))
+        {
+            throw new CborContentException("An FDO 1.1 manufacturer key must contain a type, encoding, and body.");
+        }
+
+        reader.SkipValue();
+        reader.ReadEndArray();
+    }
+
+    private static bool ReadByteNumber(CborReader reader) =>
+        reader.PeekState() == CborReaderState.UnsignedInteger && reader.ReadUInt64() <= byte.MaxValue;
+}

@@ -81,7 +81,7 @@ internal sealed class FdoAsymKeyExchange : IFdoPairedKeyExchange
         }
 
         int ciphertextLength = keyBits / 8;
-        byte[] random = RandomNumberGenerator.GetBytes(randomLength);
+        byte[] random = FdoRandom.GetBytes(randomLength);
         if (party == FdoAsymParty.Owner)
         {
             return new FdoAsymKeyExchange(party, randomLength, ciphertextLength, random, ownerKey, null);

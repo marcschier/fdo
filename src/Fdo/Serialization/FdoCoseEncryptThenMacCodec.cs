@@ -326,9 +326,11 @@ internal sealed class FdoCoseEncryptThenMacCodec
         writer.WriteByteString(payload);
         writer.WriteEndArray();
         byte[] macInput = writer.Encode();
-        return parameters.Hash == HashAlgorithmName.SHA384
-            ? HMACSHA384.HashData(verificationKey, macInput)
-            : HMACSHA256.HashData(verificationKey, macInput);
+        bool sha384 = parameters.Hash == HashAlgorithmName.SHA384;
+        var tag = new byte[sha384 ? FdoHashValue.Sha384SizeInBytes : FdoHashValue.Sha256SizeInBytes];
+        _ = FdoHashValue.ComputeHmacBytes(
+            sha384 ? FdoHashAlgorithm.HmacSha384 : FdoHashAlgorithm.HmacSha256, verificationKey, macInput, tag);
+        return tag;
     }
 
     private static byte[] EncodeProtectedAlgorithm(int algorithm)

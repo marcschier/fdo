@@ -4,6 +4,7 @@ using System;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
 using Fdo.Cryptography;
+using Fdo.Transport;
 
 namespace Fdo.Serialization;
 
@@ -35,16 +36,18 @@ internal sealed class FdoCoseSign1Codec
     /// <param name="algorithm">The algorithm to use for this operation.</param>
     /// <param name="privateKey">The private key used by the corresponding operation.</param>
     /// <param name="encodedPayload">The exact encoded payload of the message.</param>
+    /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
     public ReadOnlyMemory<byte> Sign(
         FdoSignatureOperation operation,
         FdoCoseSignatureAlgorithm algorithm,
         AsymmetricAlgorithm privateKey,
-        ReadOnlyMemory<byte> encodedPayload)
+        ReadOnlyMemory<byte> encodedPayload,
+        FdoProtocolVersion? protocolVersion = null)
     {
         ArgumentNullException.ThrowIfNull(privateKey);
         ReadOnlyMemory<byte> payload = _cbor.ValidateEmbeddedValueAndCopy(encodedPayload);
         byte[] protectedHeader = EncodeProtectedAlgorithm(algorithm);
-        byte[] signature = _signature.Sign(operation, algorithm, privateKey, protectedHeader, payload);
+        byte[] signature = _signature.Sign(operation, algorithm, privateKey, protectedHeader, payload, protocolVersion);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteTag(Sign1Tag);
@@ -68,6 +71,7 @@ internal sealed class FdoCoseSign1Codec
     /// <param name="expectedAlgorithm">The required algorithm for the verified value.</param>
     /// <param name="trustedPublicKey">The trusted public key against which to verify the proof.</param>
     /// <param name="encoded">The encoded CBOR value to read or verify.</param>
+    /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
     /// <exception cref="CborContentException">
     /// An FDO COSE_Sign1 must contain four fields. An FDO COSE_Sign1 requires tag 18. The COSE unprotected header must
     /// be a map.
@@ -78,7 +82,8 @@ internal sealed class FdoCoseSign1Codec
         FdoSignatureOperation expectedOperation,
         FdoCoseSignatureAlgorithm expectedAlgorithm,
         AsymmetricAlgorithm trustedPublicKey,
-        ReadOnlyMemory<byte> encoded)
+        ReadOnlyMemory<byte> encoded,
+        FdoProtocolVersion? protocolVersion = null)
     {
         ArgumentNullException.ThrowIfNull(trustedPublicKey);
         var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
@@ -110,7 +115,7 @@ internal sealed class FdoCoseSign1Codec
 
         if (!_signature.TryVerify(
             expectedOperation, expectedAlgorithm, trustedPublicKey,
-            protectedHeader, payload, signature, out ReadOnlyMemory<byte> verifiedPayload))
+            protectedHeader, payload, signature, out ReadOnlyMemory<byte> verifiedPayload, protocolVersion))
         {
             throw new CryptographicException("The COSE signature did not verify.");
         }

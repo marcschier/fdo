@@ -11,6 +11,23 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoTo2CompletionCodecTests
 {
     private const string NonceHex = "000102030405060708090A0B0C0D0E0F";
+
+    [Test]
+    public async Task Fdo11CompletionUsesOneNonceAndRejectsDone20()
+    {
+        byte[] nonce = Convert.FromHexString(NonceHex);
+        const string wire = "8150" + NonceHex;
+        ReadOnlyMemory<byte> body = FdoTo2CompletionCodec.EncodeFdo11Completion(nonce);
+
+        await Assert.That(Convert.ToHexString(body.Span)).IsEqualTo(wire);
+        await Assert.That(Convert.ToHexString(
+            FdoTo2CompletionCodec.DecodeFdo11Completion(Convert.FromHexString(wire)).Span)).IsEqualTo(NonceHex);
+        ReadOnlyMemory<byte> done20 = FdoTo2CompletionCodec.EncodeDone(nonce, replacementHmac: null);
+        await Assert.That(Throws<CborContentException>(
+            () => FdoTo2CompletionCodec.DecodeFdo11Completion(done20))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => FdoTo2CompletionCodec.DecodeDone(body))).IsTrue();
+    }
+
     private const string Hmac256Hex = "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F";
     private const string Hmac384Hex =
         "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F";

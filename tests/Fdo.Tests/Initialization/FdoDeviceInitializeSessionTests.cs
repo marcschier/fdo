@@ -25,9 +25,46 @@ namespace Fdo.Tests.Initialization;
 public sealed class FdoDeviceInitializeSessionTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InitializesOverHttpWithHostAuthorizationAndSeparateHandoff(bool hasManufacturingInfo)
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task Fdo11CertificateBackedDiPersistsVoucherBeforeInstallingCredential(int keySize)
+    {
+        using var fixture = new Fixture(
+            deviceCurve: keySize, manufacturerCurve: keySize, protocolVersion: 101);
+        FdoDeviceInitializeCredential credential = await fixture.RunAsync();
+        FdoManufacturerInitializeVoucher persisted = fixture.HostVoucher!;
+        FdoManufacturerInitializeRequest request = fixture.ManufacturerRequest!;
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(persisted.EncodedVoucher, 0, 0);
+
+        await Assert.That(credential.ProtocolVersion).IsEqualTo((ushort)101);
+        await Assert.That(request.ProtocolVersion).IsEqualTo((ushort)101);
+        await Assert.That(request.CapabilityFlags.IsEmpty).IsTrue();
+        await Assert.That(credential.DeviceGuid.Span.SequenceEqual(voucher.Header.DeviceGuid.Span)).IsTrue();
+        await Assert.That(fixture.LastHmacInput!.AsSpan().SequenceEqual(voucher.Header.Contents.Span)).IsTrue();
+        await Assert.That(fixture.Events.IndexOf("persist") < fixture.Events.IndexOf("install")).IsTrue();
+        Fdo11VoucherCodec.VerifyCertificateChainHash(voucher);
+    }
+
+    [Test]
+    public async Task Fdo11DeviceDoesNotInstallWhenDoneUsesTheWrongVersion()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        fixture.RewriteDone = response =>
+            new FdoDeviceInitializeResponse(200, response.MessageType, response.EncodedBody);
+
+        await CatchAsync<CborContentException>(() => fixture.RunAsync());
+
+        await Assert.That(fixture.HostVoucher).IsNotNull();
+        await Assert.That(fixture.Device.DoneReceived).IsFalse();
+        await Assert.That(fixture.HostInstalled).IsNull();
+    }
+
+    [Test]
+    [Arguments(false, 200)]
+    [Arguments(true, 200)]
+    [Arguments(false, 101)]
+    [Arguments(true, 101)]
+    public async Task InitializesOverHttpWithHostAuthorizationAndSeparateHandoff(bool hasManufacturingInfo, int version)
     {
         byte[] encodedInfo = Convert.FromHexString("6673657269616C");
         ReadOnlyMemory<byte>? manufacturingInfo = null;
@@ -36,7 +73,7 @@ public sealed class FdoDeviceInitializeSessionTests
             manufacturingInfo = encodedInfo;
         }
 
-        using var fixture = new Fixture(manufacturingInfo: manufacturingInfo);
+        using var fixture = new Fixture(manufacturingInfo: manufacturingInfo, protocolVersion: (ushort)version);
         using var listener = new LoopbackHttpServer();
         Uri address = new(listener.Address, "manufacturing/");
         fixture.AuthorizedHttpAddress = address;
@@ -49,8 +86,10 @@ public sealed class FdoDeviceInitializeSessionTests
         IReadOnlyList<RecordedRequest> requests = await serving;
 
         await Assert.That(requests.Count).IsEqualTo(2);
-        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/manufacturing/fdo/200/msg/10");
-        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/manufacturing/fdo/200/msg/12");
+        string versionPath = version == 101 ? "/manufacturing/fdo/101/msg/" : "/manufacturing/fdo/200/msg/";
+        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo(versionPath + "10");
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo(versionPath + "12");
+        await Assert.That(credential.ProtocolVersion).IsEqualTo((ushort)version);
         await Assert.That(requests[0].Authorization).IsNull();
         await Assert.That(requests[1].Authorization!.StartsWith("Bearer ", StringComparison.Ordinal)).IsTrue();
         await Assert.That(fixture.Events.IndexOf("device-authorize") < fixture.Events.IndexOf("stage")).IsTrue();
@@ -813,14 +852,17 @@ public sealed class FdoDeviceInitializeSessionTests
     {
         private readonly X509Certificate2 _certificate;
         private readonly bool _ownsKeys;
+        private readonly ushort _protocolVersion;
         private bool _deviceReserved;
 
         public Fixture(
             int deviceCurve = 256,
             int manufacturerCurve = 256,
             ReadOnlyMemory<byte>? manufacturingInfo = null,
-            (ECDsa Device, ECDsa Manufacturer)? borrowedKeys = null)
+            (ECDsa Device, ECDsa Manufacturer)? borrowedKeys = null,
+            ushort protocolVersion = 200)
         {
+            _protocolVersion = protocolVersion;
             _ownsKeys = borrowedKeys is null;
             DeviceKey = borrowedKeys?.Device ??
                 ECDsa.Create(deviceCurve == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
@@ -881,6 +923,7 @@ public sealed class FdoDeviceInitializeSessionTests
         public FdoManufacturerInitializeSession CreateManufacturer() => new(new FdoManufacturerInitializeOptions
         {
             Handler = this,
+            ProtocolVersion = _protocolVersion,
             UseVoucherHeaderHmac = true,
         });
 
@@ -888,6 +931,7 @@ public sealed class FdoDeviceInitializeSessionTests
         {
             AttestationKey = DeviceKey,
             Handler = this,
+            ProtocolVersion = _protocolVersion,
             EncodedDeviceMfgInfo = ManufacturingInfo,
             UseVoucherHeaderHmac = true,
             MaxMessageSize = maxMessageSize,
@@ -974,11 +1018,14 @@ public sealed class FdoDeviceInitializeSessionTests
 
             ManufacturerReserved = true;
             ProposalCount++;
-            FdoManufacturerInitializeProposal proposal = RsaManufacturerKey is RSA rsa
-                ? FdoManufacturerInitializeProposal.CreateRsa(
-                    "test-device", rsa, Certificates, RestrictedRsa, ProposalRendezvous)
-                : FdoManufacturerInitializeProposal.Create(
-                    "test-device", ManufacturerKey, Certificates, ProposalRendezvous);
+            FdoManufacturerInitializeProposal proposal = _protocolVersion == 101
+                ? FdoManufacturerInitializeProposal.CreateFdo11(
+                    "test-device", ManufacturerKey, Certificates, Convert.FromHexString("818182054A696C6F63616C686F7374"))
+                : RsaManufacturerKey is RSA rsa
+                    ? FdoManufacturerInitializeProposal.CreateRsa(
+                        "test-device", rsa, Certificates, RestrictedRsa, ProposalRendezvous)
+                    : FdoManufacturerInitializeProposal.Create(
+                        "test-device", ManufacturerKey, Certificates, ProposalRendezvous);
             return ValueTask.FromResult(proposal);
         }
 

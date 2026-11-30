@@ -1,0 +1,402 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Formats.Cbor;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
+using Fdo.Cryptography;
+using Fdo.Initialization;
+using Fdo.Rendezvous;
+using Fdo.Serialization;
+using Fdo.Transport;
+using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
+
+namespace Fdo.Tests.Rendezvous;
+
+[UnsupportedOSPlatform("browser")]
+public sealed class Fdo11To0CodecTests
+{
+    private const string Header = "582186186550000102030405060708090A0B0C0D0E0F81818203410060830A014100F6";
+    private const string HmacBytes = "58200000000000000000000000000000000000000000000000000000000000000000";
+    private const string VoucherFields = Header + "8205" + HmacBytes + "F6";
+    private const string VoucherPrefix = "851865" + VoucherFields;
+    private const string Sign1 = "D28440A041804101";
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CertificateBackedTo0PersistsOnlyWhenTheOwnerBindsTheServerNonce(bool replaceChallenge)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "device", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        var cbor = new FdoCborCodec();
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, cbor);
+        ReadOnlyMemory<byte> hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]).Encode();
+        var link = new byte[header.Contents.Length + hmac.Length];
+        header.Contents.Span.CopyTo(link);
+        hmac.Span.CopyTo(link.AsSpan(header.Contents.Length));
+        var headerInfo = new byte[22];
+        header.DeviceGuid.Span.CopyTo(headerInfo);
+        "device"u8.CopyTo(headerInfo.AsSpan(16));
+        var writer = new CborWriter();
+        writer.WriteStartArray(4);
+        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, link).Encode().Span);
+        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, headerInfo).Encode().Span);
+        writer.WriteNull();
+        writer.WriteEncodedValue(new FdoPublicKeyCodec().Encode(keys.Voucher.FinalOwner).Span);
+        writer.WriteEndArray();
+        ReadOnlyMemory<byte> entry = new FdoCoseSign1Codec().Sign(
+            FdoSignatureOperation.OVEntry, FdoCoseSignatureAlgorithm.ES256,
+            keys.Voucher.Manufacturer, writer.Encode(), FdoProtocolVersion.V11);
+        using var server = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+        var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            UseProvisionalPairedProfile = false,
+            EncodedVoucherHeaderTag = proposal.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = hmac,
+            EncodedVoucherEntries = [entry],
+            EncodedDeviceCertificateChain = proposal.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = header.ManufacturerKey,
+            DeviceTrustAnchor = keys.RootCertificate.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = keys.Voucher.FinalOwner,
+            OwnerAddress = fixture.Address,
+            WaitSeconds = 300,
+        });
+        RendezvousFixture.TestTransport transport = fixture.CreateTransport(server);
+        if (replaceChallenge)
+        {
+            transport.Change = message =>
+            {
+                if (message.Type != FdoRendezvousMessageType.OwnerHelloAck)
+                {
+                    return message;
+                }
+
+                byte[] nonce = Fdo11To0Codec.ReadHelloAck(message.Body).ToArray();
+                nonce[0] ^= 1;
+                return message with { Body = Fdo11To0Codec.EncodeHelloAck(nonce) };
+            };
+        }
+
+        uint? accepted = null;
+        try
+        {
+            accepted = await owner.RunAsync(transport);
+        }
+        catch (CryptographicException) when (replaceChallenge)
+        {
+        }
+
+        await Assert.That(accepted).IsEqualTo(replaceChallenge ? (uint?)null : 120u);
+        await Assert.That(fixture.Store.Writes).IsEqualTo(replaceChallenge ? 0 : 1);
+        if (!replaceChallenge)
+        {
+            await Assert.That(fixture.Store.LastWritten!.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task HelloHasNoCapabilityFieldsAndRejectsModernHello()
+    {
+        await Assert.That(Convert.ToHexString(Fdo11To0Codec.EncodeHello().Span)).IsEqualTo("80");
+        Fdo11To0Codec.ReadHello(Convert.FromHexString("80"));
+        await Assert.That(Rejects(() => Fdo11To0Codec.ReadHello(Convert.FromHexString("82410480")))).IsTrue();
+    }
+
+    [Test]
+    public async Task HelloAckPreservesTheExactNonceInAOneFieldBody()
+    {
+        const string nonceHex = "000102030405060708090A0B0C0D0E0F";
+        const string ackHex = "8150" + nonceHex;
+        var nonce = Convert.FromHexString(nonceHex);
+        await Assert.That(Convert.ToHexString(Fdo11To0Codec.EncodeHelloAck(nonce).Span)).IsEqualTo(ackHex);
+        await Assert.That(Convert.ToHexString(Fdo11To0Codec.ReadHelloAck(Convert.FromHexString(ackHex)).Span))
+            .IsEqualTo(nonceHex);
+        await Assert.That(Rejects(() => Fdo11To0Codec.ReadHelloAck(Convert.FromHexString("814100")))).IsTrue();
+        await Assert.That(Rejects(() =>
+            Fdo11To0Codec.ReadHelloAck(Convert.FromHexString("8341048050" + nonceHex)))).IsTrue();
+    }
+
+    [Test]
+    public async Task AcceptOwnerUsesUint32AndCannotExceedTheRequestedWait()
+    {
+        await Assert.That(Convert.ToHexString(Fdo11To0Codec.EncodeAcceptOwner(uint.MaxValue).Span))
+            .IsEqualTo("811AFFFFFFFF");
+        await Assert.That(Fdo11To0Codec.ReadAcceptOwner(Convert.FromHexString("811AFFFFFFFF"), uint.MaxValue))
+            .IsEqualTo(uint.MaxValue);
+        await Assert.That(Fdo11To0Codec.ReadAcceptOwner(Convert.FromHexString("8100"), 1)).IsEqualTo(0u);
+        await Assert.That(Rejects(() => Fdo11To0Codec.ReadAcceptOwner(Convert.FromHexString("8102"), 1))).IsTrue();
+        await Assert.That(Rejects(() =>
+            Fdo11To0Codec.ReadAcceptOwner(Convert.FromHexString("811B0000000100000000"), uint.MaxValue))).IsTrue();
+    }
+
+    [Test]
+    public async Task OwnerSignRetainsTheExactBoundDataAndSignedRedirect()
+    {
+        const string voucher = VoucherPrefix + "81" + Sign1;
+        const string data = "83" + voucher + "185A50000102030405060708090A0B0C0D0E0F";
+        const string redirect = Sign1;
+        const string nonce = "000102030405060708090A0B0C0D0E0F";
+        ReadOnlyMemory<byte> encodedData = Fdo11To0Codec.EncodeOwnerSignData(
+            Convert.FromHexString(voucher), 90, Convert.FromHexString(nonce), maxVoucherEntries: 1);
+        await Assert.That(Convert.ToHexString(encodedData.Span)).IsEqualTo(data);
+        byte[] wire = CreateOwnerSign(data, redirect);
+        ReadOnlyMemory<byte> encoded = Fdo11To0Codec.EncodeOwnerSign(
+            encodedData, Convert.FromHexString(redirect), maxVoucherEntries: 1);
+        await Assert.That(encoded.Span.SequenceEqual(wire)).IsTrue();
+        Fdo11To0Codec.OwnerSign result = Fdo11To0Codec.ReadOwnerSign(wire, maxVoucherEntries: 1);
+        Array.Fill(wire, (byte)0);
+
+        await Assert.That(Convert.ToHexString(result.EncodedData.Span)).IsEqualTo(data);
+        await Assert.That(Convert.ToHexString(result.EncodedVoucher.Span)).IsEqualTo(voucher);
+        await Assert.That(Convert.ToHexString(result.EncodedRedirect.Span)).IsEqualTo(redirect);
+        await Assert.That(Convert.ToHexString(result.Nonce.Span)).IsEqualTo(nonce);
+        await Assert.That(result.WaitSeconds).IsEqualTo(90u);
+    }
+
+    [Test]
+    [Arguments("8518C8" + VoucherFields + "81" + Sign1, Sign1)]
+    [Arguments(VoucherPrefix + "80", Sign1)]
+    [Arguments(VoucherPrefix + "82" + Sign1 + Sign1, Sign1)]
+    [Arguments(VoucherPrefix + "81" + Sign1, "8440A041804101")]
+    [Arguments(VoucherPrefix + "81" + Sign1, "D284408041804101")]
+    public async Task OwnerSignRejectsOtherVoucherVersionsEntryBoundsAndMalformedRedirects(string voucher, string redirect)
+    {
+        byte[] wire = CreateOwnerSign("83" + voucher + "015000000000000000000000000000000000", redirect);
+        await Assert.That(Rejects(() => Fdo11To0Codec.ReadOwnerSign(wire, maxVoucherEntries: 1))).IsTrue();
+    }
+
+    [Test]
+    public async Task PersistedVoucherAllowsZeroEntriesButRequiresAKeyedHmacAndMatchingChainPresence()
+    {
+        ReadOnlyMemory<byte> encoded = Fdo11VoucherCodec.EncodeNew(
+            Convert.FromHexString(Header),
+            new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]),
+            Convert.FromHexString("F6"));
+        await Assert.That(Convert.ToHexString(encoded.Span)).IsEqualTo(VoucherPrefix + "80");
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(
+            Convert.FromHexString(VoucherPrefix + "80"), minEntries: 0, maxEntries: 0);
+        await Assert.That(voucher.Entries.Count).IsEqualTo(0);
+        await Assert.That(Convert.ToHexString(voucher.Header.EncodedTag.Span)).IsEqualTo(Header);
+        await Assert.That(Convert.ToHexString(voucher.EncodedCertificateChain.Span)).IsEqualTo("F6");
+        await Assert.That(Rejects(() => Fdo11VoucherCodec.Decode(
+            Convert.FromHexString("851865" + Header + "822F" + HmacBytes + "F680"), 0, 0))).IsTrue();
+        await Assert.That(Rejects(() => Fdo11VoucherCodec.Decode(
+            Convert.FromHexString("851865" + Header + "8205" + HmacBytes + "81410180"), 0, 0))).IsTrue();
+        await Assert.That(Rejects(() => Fdo11VoucherCodec.EncodeNew(
+            Convert.FromHexString(Header),
+            new FdoHashValue(FdoHashAlgorithm.Sha256, new byte[32]),
+            Convert.FromHexString("F6")))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(-16, "039058C6F2C0CB492C533B0A4D14EF77CC0F78ABCCCED5287D84A1A2011CFB81")]
+    [Arguments(-43, "86229DC6D2FFBEAC7380744154AA700291C064352A0DBDC77B9ED3F2C8E1DAC4DC325867D39DDFF1D2629B7A393D47F6")]
+    public async Task VoucherChainDigestUsesCertificateContentsInTheirWireOrder(int algorithm, string digest)
+    {
+        byte[] header = Convert.FromHexString(Header);
+        var digestValue = new FdoHashValue((FdoHashAlgorithm)algorithm, Convert.FromHexString(digest));
+        var writer = new CborWriter();
+        byte[] contents = new byte[header[1] - 1 + digestValue.Encode().Length];
+        header.AsSpan(2, header[1] - 1).CopyTo(contents);
+        digestValue.Encode().Span.CopyTo(contents.AsSpan(header[1] - 1));
+        writer.WriteByteString(contents);
+        byte[] wrappedHeader = writer.Encode();
+        var hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]);
+        Fdo11VoucherCodec.Voucher VoucherWithChain(string chain) => Fdo11VoucherCodec.Decode(
+            Fdo11VoucherCodec.EncodeNew(wrappedHeader, hmac, Convert.FromHexString(chain)), 0, 0);
+
+        Fdo11VoucherCodec.VerifyCertificateChainHash(VoucherWithChain("824101420203"));
+        Fdo11VoucherCodec.VerifyCertificateChainHash(VoucherWithChain("8143010203"));
+        bool rejected = false;
+        try
+        {
+            Fdo11VoucherCodec.VerifyCertificateChainHash(VoucherWithChain("824202034101"));
+        }
+        catch (CryptographicException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+    }
+
+    [Test]
+    public async Task RedirectVerificationUsesEmptyAadAndBindsTheExactTo0Data()
+    {
+        const string dataHex = "83" + VoucherPrefix + "81" + Sign1 + "015000000000000000000000000000000000";
+        byte[] data = Convert.FromHexString(dataHex);
+        ReadOnlyMemory<byte> addresses = Fdo11To0Codec.EncodeAddress(
+            new FdoRendezvousAddress(null, "localhost", 80, FdoRendezvousTransportProtocol.Http));
+        const string httpAddressesHex = "8184F6696C6F63616C686F7374185003";
+        await Assert.That(Convert.ToHexString(addresses.Span)).IsEqualTo(httpAddressesHex);
+        byte[] payload = EncodeRedirectPayload(addresses.Span, data);
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var codec = new FdoCoseSign1Codec();
+        ReadOnlyMemory<byte> signed = Fdo11To0Codec.SignRedirect(
+            addresses, data, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256);
+        ReadOnlyMemory<byte> verifiedPayload = codec.Verify(
+            FdoSignatureOperation.TO0OwnerSign, FdoCoseSignatureAlgorithm.ES256, owner, signed, FdoProtocolVersion.V11);
+        await Assert.That(verifiedPayload.Span.SequenceEqual(payload)).IsTrue();
+        Fdo11To0Codec.OwnerSign message = Fdo11To0Codec.ReadOwnerSign(
+            Fdo11To0Codec.EncodeOwnerSign(data, signed, maxVoucherEntries: 1), maxVoucherEntries: 1);
+        await Assert.That(Convert.ToHexString(Fdo11To0Codec.VerifyRedirect(
+            message, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256).Span)).IsEqualTo(httpAddressesHex);
+        await Assert.That(Convert.ToHexString(FdoCoseSigningInput.CreateToBeSigned(
+            FdoSignatureOperation.TO0OwnerSign, Convert.FromHexString("A10126"), Convert.FromHexString("80"),
+            FdoProtocolVersion.V11))).IsEqualTo("846A5369676E61747572653143A10126404180");
+
+        data[^1] = 1;
+        var altered = message with { EncodedData = data };
+        await Assert.That(RejectsCrypto(() => Fdo11To0Codec.VerifyRedirect(
+            altered, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256))).IsTrue();
+        await Assert.That(RejectsCrypto(() => codec.Verify(
+            FdoSignatureOperation.TO0OwnerSign, FdoCoseSignatureAlgorithm.ES256, owner, signed))).IsTrue();
+        ReadOnlyMemory<byte> modernSignature = codec.Sign(
+            FdoSignatureOperation.TO0OwnerSign, FdoCoseSignatureAlgorithm.ES256, owner, payload);
+        await Assert.That(RejectsCrypto(() => Fdo11To0Codec.VerifyRedirect(
+            message with { EncodedRedirect = modernSignature }, owner,
+            FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11VoucherChainBindsTheExactPreviousEntryAndNeverAcceptsModernAad()
+    {
+        using ECDsa manufacturer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa intermediate = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var keys = new FdoPublicKeyCodec();
+        var signatures = new FdoCoseSign1Codec();
+        byte[] guid = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
+        var writer = new CborWriter();
+        writer.WriteStartArray(6);
+        writer.WriteInt32(101);
+        writer.WriteByteString(guid);
+        writer.WriteEncodedValue(Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        writer.WriteTextString("device");
+        writer.WriteEncodedValue(keys.Encode(manufacturer).Span);
+        writer.WriteNull();
+        writer.WriteEndArray();
+        byte[] header = writer.Encode();
+        writer.Reset();
+        writer.WriteByteString(header);
+        byte[] tag = writer.Encode();
+        ReadOnlyMemory<byte> hmac = new FdoHashValue(FdoHashAlgorithm.HmacSha256, new byte[32]).Encode();
+        byte[] firstLink = new byte[header.Length + hmac.Length];
+        header.CopyTo(firstLink, 0);
+        hmac.Span.CopyTo(firstLink.AsSpan(header.Length));
+        byte[] headerInfo = new byte[guid.Length + 6];
+        guid.CopyTo(headerInfo, 0);
+        "device"u8.CopyTo(headerInfo.AsSpan(guid.Length));
+
+        ReadOnlyMemory<byte> firstPayload = EntryPayload(firstLink, intermediate);
+        ReadOnlyMemory<byte> first = Sign(firstPayload, manufacturer, FdoProtocolVersion.V11);
+        ReadOnlyMemory<byte> second = Sign(EntryPayload(first.Span, owner), intermediate, FdoProtocolVersion.V11);
+        using var verifier = new FdoOwnershipVoucherChainVerifier(tag, hmac, 2, version: FdoProtocolVersion.V11);
+        verifier.AppendEntry(0, first);
+        verifier.AppendEntry(1, second);
+        await Assert.That(verifier.CompleteInternalConsistency(keys.Encode(owner)))
+            .IsEqualTo((FdoHashAlgorithm?)FdoHashAlgorithm.Sha256);
+
+        using var mixed = new FdoOwnershipVoucherChainVerifier(tag, hmac, 2, version: FdoProtocolVersion.V11);
+        await Assert.That(RejectsCrypto(() =>
+            mixed.AppendEntry(0, Sign(firstPayload, manufacturer, FdoProtocolVersion.V20)))).IsTrue();
+
+        using var wrongLink = new FdoOwnershipVoucherChainVerifier(tag, hmac, 2, version: FdoProtocolVersion.V11);
+        wrongLink.AppendEntry(0, first);
+        await Assert.That(RejectsCrypto(() =>
+            wrongLink.AppendEntry(1, Sign(EntryPayload(firstPayload.Span, owner), intermediate, FdoProtocolVersion.V11))))
+            .IsTrue();
+
+        ReadOnlyMemory<byte> EntryPayload(ReadOnlySpan<byte> link, ECDsa nextKey)
+        {
+            var entry = new CborWriter();
+            entry.WriteStartArray(4);
+            entry.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, link).Encode().Span);
+            entry.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, headerInfo).Encode().Span);
+            entry.WriteNull();
+            entry.WriteEncodedValue(keys.Encode(nextKey).Span);
+            entry.WriteEndArray();
+            return entry.Encode();
+        }
+
+        ReadOnlyMemory<byte> Sign(ReadOnlyMemory<byte> payload, ECDsa key, FdoProtocolVersion version) =>
+            signatures.Sign(FdoSignatureOperation.OVEntry, FdoCoseSignatureAlgorithm.ES256, key, payload, version);
+    }
+
+    [Test]
+    [Arguments("80")]
+    [Arguments("8184F6F6185001")]
+    [Arguments("81844101F6185001")]
+    [Arguments("8184F6696C6F63616C686F73740001")]
+    [Arguments("8184F6696C6F63616C686F7374F607")]
+    [Arguments("8185F6696C6F63616C686F7374F603F6")]
+    public async Task RedirectRejectsInvalidAddressesEvenWithAValidOwnerSignature(string addresses)
+    {
+        const string dataHex = "83" + VoucherPrefix + "81" + Sign1 + "015000000000000000000000000000000000";
+        byte[] data = Convert.FromHexString(dataHex);
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var codec = new FdoCoseSign1Codec();
+        ReadOnlyMemory<byte> signed = codec.Sign(
+            FdoSignatureOperation.TO0OwnerSign, FdoCoseSignatureAlgorithm.ES256, owner,
+            EncodeRedirectPayload(Convert.FromHexString(addresses), data), FdoProtocolVersion.V11);
+        Fdo11To0Codec.OwnerSign message = Fdo11To0Codec.ReadOwnerSign(
+            Fdo11To0Codec.EncodeOwnerSign(data, signed, maxVoucherEntries: 1), maxVoucherEntries: 1);
+
+        await Assert.That(Rejects(() => Fdo11To0Codec.VerifyRedirect(
+            message, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256))).IsTrue();
+    }
+
+    private static byte[] EncodeRedirectPayload(ReadOnlySpan<byte> addresses, ReadOnlySpan<byte> data)
+    {
+        var writer = new CborWriter();
+        writer.WriteStartArray(2);
+        writer.WriteEncodedValue(addresses);
+        writer.WriteEncodedValue(FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, data).Encode().Span);
+        writer.WriteEndArray();
+        return writer.Encode();
+    }
+
+    private static bool RejectsCrypto(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (CryptographicException)
+        {
+            return true;
+        }
+    }
+
+    private static byte[] CreateOwnerSign(string data, string redirect)
+    {
+        var writer = new CborWriter();
+        writer.WriteStartArray(2);
+        writer.WriteByteString(Convert.FromHexString(data));
+        writer.WriteEncodedValue(Convert.FromHexString(redirect));
+        writer.WriteEndArray();
+        return writer.Encode();
+    }
+
+    private static bool Rejects(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (CborContentException)
+        {
+            return true;
+        }
+    }
+}

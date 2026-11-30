@@ -4,14 +4,16 @@ using System;
 using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Cryptography;
 
 /// <summary>
-/// Checks a 2.0 voucher header and its ordered ownership entries.
+/// Checks a version-selected voucher header and its ordered ownership entries.
 /// Internal consistency does not establish supply-chain trust or verify the
 /// Owner's separate proof. Only the supported X.509-encoded EC and RSA keys are accepted.
 /// </summary>
@@ -31,7 +33,8 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
     private readonly ReadOnlyMemory<byte> _manufacturerKey;
     private readonly byte[] _headerInfo;
     private readonly FdoHashValue _headerHmac;
-    private readonly FdoHashValue _deviceCertificateChainHash;
+    private readonly FdoHashValue? _deviceCertificateChainHash;
+    private readonly FdoProtocolVersion _version;
     private ReadOnlyMemory<byte> _previousHashInput;
     private FdoPublicKeyCodec.DecodedKey? _currentKey;
     private FdoHashAlgorithm? _previousHashAlgorithm;
@@ -49,13 +52,15 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
     /// <param name="maxEncodedBytes">The maximum size of the encoded value, in bytes.</param>
     /// <param name="maxDepth">The maximum permitted CBOR nesting depth.</param>
     /// <param name="maxItems">The maximum number of CBOR items to process.</param>
+    /// <param name="version">The expected voucher version. Defaults to FDO 2.0.</param>
     public FdoOwnershipVoucherChainVerifier(
         ReadOnlyMemory<byte> encodedHeaderTag,
         ReadOnlyMemory<byte> encodedHeaderHmac,
         int entryCount,
         int maxEncodedBytes = ushort.MaxValue,
         int maxDepth = 32,
-        int maxItems = ushort.MaxValue)
+        int maxItems = ushort.MaxValue,
+        FdoProtocolVersion? version = null)
     {
         if (entryCount is < 0 or > byte.MaxValue)
         {
@@ -67,39 +72,48 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         _signatures = new FdoCoseSign1Codec(maxEncodedBytes, maxDepth, maxItems);
         _certificateChains = new FdoCertificateChainHash(maxEncodedBytes, maxItems);
         _entryCount = entryCount;
-        FdoOwnershipVoucherHeader parsed = FdoOwnershipVoucherHeader.Decode(encodedHeaderTag, _cbor);
-        ReadOnlyMemory<byte> header = parsed.Contents;
+        _version = version ?? FdoProtocolVersion.V20;
+        if (_version == FdoProtocolVersion.V11)
+        {
+            Fdo11VoucherHeader parsed = Fdo11VoucherHeader.Decode(encodedHeaderTag, _cbor);
+            _header = parsed.Contents;
+            _guid = parsed.DeviceGuid;
+            _manufacturerKey = parsed.ManufacturerKey;
+            _deviceCertificateChainHash = parsed.CertificateChainHash;
+            _headerInfo = new byte[checked(_guid.Length + Encoding.UTF8.GetByteCount(parsed.DeviceInfo))];
+            _guid.Span.CopyTo(_headerInfo);
+            Encoding.UTF8.GetBytes(parsed.DeviceInfo, _headerInfo.AsSpan(_guid.Length));
+        }
+        else if (_version == FdoProtocolVersion.V20)
+        {
+            FdoOwnershipVoucherHeader parsed = FdoOwnershipVoucherHeader.Decode(encodedHeaderTag, _cbor);
+            _header = parsed.Contents;
+            _guid = parsed.Guid;
+            _manufacturerKey = parsed.ManufacturerKey;
+            _deviceCertificateChainHash = parsed.CertificateChainHash;
+            _headerInfo = parsed.CreateHeaderInfo();
+        }
+        else
+        {
+            throw new ArgumentOutOfRangeException(nameof(version), "The Ownership Voucher version is not supported.");
+        }
+
         ReadOnlyMemory<byte> encodedHmac = _cbor.ValidateAndCopy(encodedHeaderHmac);
-        FdoHashValue hmac = FdoHashValue.Decode(encodedHmac);
-        if (!hmac.IsHmac)
+        _headerHmac = FdoHashValue.Decode(encodedHmac);
+        if (!_headerHmac.IsHmac)
         {
             throw new CborContentException("An ownership voucher header requires an HMAC.");
         }
 
-        ReadOnlyMemory<byte> guid = parsed.Guid;
-        FdoPublicKeyCodec.DecodedKey manufacturer = _keys.Decode(parsed.ManufacturerKey);
-        bool completed = false;
-        try
-        {
-            _header = header;
-            _guid = guid;
-            _manufacturerKey = manufacturer.Encoded;
-            _keyType = manufacturer.KeyType;
-            _keyAlgorithm = manufacturer.Algorithm;
-            _currentKey = manufacturer;
-            _headerInfo = parsed.CreateHeaderInfo();
-            _headerHmac = hmac;
-            _deviceCertificateChainHash = parsed.CertificateChainHash;
-            _previousHashInput = parsed.CreateInitialEntryHashInput(encodedHmac.Span);
-            completed = true;
-        }
-        finally
-        {
-            if (!completed)
-            {
-                manufacturer.Dispose();
-            }
-        }
+        byte[] previousHashInput = new byte[checked(_header.Length + encodedHmac.Length)];
+        _header.Span.CopyTo(previousHashInput);
+        encodedHmac.Span.CopyTo(previousHashInput.AsSpan(_header.Length));
+        _previousHashInput = previousHashInput;
+        FdoPublicKeyCodec.DecodedKey manufacturer = _keys.Decode(_manufacturerKey);
+        _manufacturerKey = manufacturer.Encoded;
+        _keyType = manufacturer.KeyType;
+        _keyAlgorithm = manufacturer.Algorithm;
+        _currentKey = manufacturer;
     }
 
     /// <summary>
@@ -119,8 +133,13 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         try
         {
             ReadOnlyMemory<byte> owned = _cbor.ValidateAndCopy(encodedChain);
-            if (!_certificateChains.Verify(
-                _deviceCertificateChainHash.Algorithm, owned, _deviceCertificateChainHash))
+            FdoHashValue expected = _deviceCertificateChainHash ??
+                throw new CryptographicException("The Ownership Voucher has no Device certificate-chain digest.");
+            if (_version == FdoProtocolVersion.V11)
+            {
+                Fdo11VoucherCodec.VerifyCertificateChainHash(owned, expected);
+            }
+            else if (!_certificateChains.Verify(expected.Algorithm, owned, expected))
             {
                 throw new CryptographicException("The Device certificate chain does not match the voucher header.");
             }
@@ -211,7 +230,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
                 _header.ToArray(), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             int expectedLength = expectedHmacAlgorithm == FdoHashAlgorithm.HmacSha256
-                ? HMACSHA256.HashSizeInBytes : HMACSHA384.HashSizeInBytes;
+                ? FdoHashValue.Sha256SizeInBytes : FdoHashValue.Sha384SizeInBytes;
             if (result.Length != expectedLength)
             {
                 throw new CryptographicException("The ownership voucher header HMAC did not verify.");
@@ -268,7 +287,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
 
             ReadOnlyMemory<byte> entry = _cbor.ValidateAndCopy(encodedEntry);
             ReadOnlyMemory<byte> payload = _currentKey!.VerifySignature(
-                _signatures, FdoSignatureOperation.OVEntry, entry);
+                _signatures, FdoSignatureOperation.OVEntry, entry, _version);
             var reader = new CborReader(payload, CborConformanceMode.Strict);
             RequireArray(reader, 4);
             FdoHashValue previousHash = FdoHashValue.Decode(reader.ReadEncodedValue());

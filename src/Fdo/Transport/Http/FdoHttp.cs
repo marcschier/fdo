@@ -95,7 +95,8 @@ public static class FdoHttp
         ArgumentNullException.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoDeviceInitializeTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.DeviceInitialize, maxResponseBytes).CreateInitializeTransport();
+            client, baseAddress, FdoProtocolKind.DeviceInitialize, maxResponseBytes,
+            device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateInitializeTransport();
         return await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 
@@ -125,7 +126,8 @@ public static class FdoHttp
         ArgumentNullException.ThrowIfNull(owner);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoRendezvousTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes).CreateRendezvousTransport();
+            client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes,
+            owner.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
         return await owner.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 
@@ -438,7 +440,8 @@ public static class FdoHttp
     }
 
     private static FdoHttpClientSession CreateSession(
-        FdoHttpClient client, Uri baseAddress, FdoProtocolKind protocol, int maxResponseBytes)
+        FdoHttpClient client, Uri baseAddress, FdoProtocolKind protocol, int maxResponseBytes,
+        FdoProtocolVersion? version = null)
     {
         ArgumentNullException.ThrowIfNull(baseAddress);
         if (baseAddress.IsAbsoluteUri && baseAddress.UserInfo.Length != 0)
@@ -452,7 +455,7 @@ public static class FdoHttp
         }
 
         return new FdoHttpClientSession(
-            client, baseAddress, protocol, FdoProtocolVersion.V20, maxResponseBytes);
+            client, baseAddress, protocol, version ?? FdoProtocolVersion.V20, maxResponseBytes);
     }
 
 }

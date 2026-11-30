@@ -28,6 +28,56 @@ internal sealed class FdoDeviceInitializeCodec
         _maxItems = maxItems;
     }
 
+    public ReadOnlyMemory<byte>? DecodeFdo11AppStart(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
+        RequireArray(reader, 1);
+        ReadOnlyMemory<byte>? deviceMfgInfo = ReadDeviceMfgInfo(reader);
+        reader.ReadEndArray();
+        return deviceMfgInfo;
+    }
+
+    public ReadOnlyMemory<byte> EncodeFdo11AppStart(ReadOnlyMemory<byte>? encodedDeviceMfgInfo)
+    {
+        ReadOnlyMemory<byte> value = encodedDeviceMfgInfo is ReadOnlyMemory<byte> info
+            ? _cbor.ValidateAndCopy(info)
+            : EncodedNull;
+        if (1L + FdoCborCodec.GetHeaderSize((ulong)value.Length) + value.Length > _maxEncodedBytes)
+        {
+            throw new CborContentException("DI.AppStart exceeds the encoded byte limit.");
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(1);
+        writer.WriteByteString(value.Span);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    public Fdo11VoucherHeader DecodeFdo11SetCredentials(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
+        RequireArray(reader, 1);
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(reader.ReadEncodedValue(), _cbor);
+        reader.ReadEndArray();
+        return header;
+    }
+
+    public ReadOnlyMemory<byte> EncodeFdo11SetCredentials(ReadOnlyMemory<byte> encodedHeaderTag)
+    {
+        ReadOnlyMemory<byte> headerTag = Fdo11VoucherHeader.Decode(encodedHeaderTag, _cbor).EncodedTag;
+        if (headerTag.Length >= _maxEncodedBytes)
+        {
+            throw new CborContentException("DI.SetCredentials exceeds the encoded byte limit.");
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(1);
+        writer.WriteEncodedValue(headerTag.Span);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
     public AppStart DecodeAppStart(ReadOnlyMemory<byte> encoded)
     {
         var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);

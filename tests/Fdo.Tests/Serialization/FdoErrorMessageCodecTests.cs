@@ -76,6 +76,34 @@ public sealed class FdoErrorMessageCodecTests
     }
 
     [Test]
+    [Arguments("C100")]
+    [Arguments("C11BFFFFFFFFFFFFFFFF")]
+    [Arguments("C074313937302D30312D30315430303A30303A30305A")]
+    public async Task Fdo11RetainsTaggedTimestampWithoutChangingModernDecoding(string timestamp)
+    {
+        var codec = new FdoErrorMessageCodec();
+        byte[] body = Convert.FromHexString("85011560" + timestamp + "182A");
+        FdoErrorMessageCodec.ErrorMessage decoded = codec.DecodeFdo11(body);
+        await Assert.That(Throws<NotSupportedException>(() => codec.Decode(body))).IsTrue();
+        Array.Fill(body, (byte)0);
+
+        await Assert.That(Convert.ToHexString(decoded.EncodedTimestamp!.Value.Span)).IsEqualTo(timestamp);
+        await Assert.That(decoded.CorrelationId).IsEqualTo(42UL);
+    }
+
+    [Test]
+    [Arguments("00")]
+    [Arguments("C000")]
+    [Arguments("C120")]
+    [Arguments("C200")]
+    public async Task Fdo11RejectsInvalidTimestampEncodings(string timestamp)
+    {
+        var codec = new FdoErrorMessageCodec();
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.DecodeFdo11(Convert.FromHexString("85011560" + timestamp + "00")))).IsTrue();
+    }
+
+    [Test]
     public async Task AppliesTheEncodedByteLimit()
     {
         var codec = new FdoErrorMessageCodec();

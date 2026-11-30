@@ -8,6 +8,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Fdo.Cryptography;
+using Fdo.Transport;
 
 namespace Fdo.Serialization;
 
@@ -387,10 +388,11 @@ public sealed class FdoPublicKeyCodec
         public ReadOnlyMemory<byte> VerifySignature(
             FdoCoseSign1Codec codec,
             FdoSignatureOperation operation,
-            ReadOnlyMemory<byte> encodedSignature)
+            ReadOnlyMemory<byte> encodedSignature,
+            FdoProtocolVersion? protocolVersion = null)
         {
             ArgumentNullException.ThrowIfNull(codec);
-            return codec.Verify(operation, Algorithm, _key, encodedSignature);
+            return codec.Verify(operation, Algorithm, _key, encodedSignature, protocolVersion);
         }
 
         /// <summary>

@@ -20,6 +20,49 @@ public sealed class FdoTo2InitialCodecTests
         "8841048050000102030405060708090A0B0C0D0E0F19FFFF826745434448323536674543444833383482010350202122232425262728292A2B2C2D2E2F822F582043F7EC2CFA7686EF378707BFBA98A1C2DF78101B3A4039DDD121F060444C9277";
 
     private static readonly string[] Ecdh256Only = ["ECDH256"];
+    private const string Fdo11Guid = "000102030405060708090A0B0C0D0E0F";
+    private const string Fdo11Nonce = "101112131415161718191A1B1C1D1E1F";
+    private const string Fdo11TranscriptFields = "50" + Fdo11Guid + "50" + Fdo11Nonce + "6745434448323536";
+
+    [Test]
+    [Arguments(1, "01")]
+    [Arguments(-17760704, "3A010F01BF")]
+    public async Task Fdo11HelloDeviceKeepsTheSingleSelectedSuitesAndDefaultSize(int cipher, string cipherHex)
+    {
+        string expected = "8600" + Fdo11TranscriptFields + cipherHex + "822640";
+        var hello = new Fdo11To2HelloCodec.Hello(
+            0, Convert.FromHexString(Fdo11Guid), Convert.FromHexString(Fdo11Nonce),
+            FdoKeyExchangeSuite.Ecdh256, cipher, new Fdo11SignatureInfo(-7, default));
+        byte[] source = Convert.FromHexString(expected);
+        Fdo11To2HelloCodec.Hello decoded = Fdo11To2HelloCodec.Decode(source);
+        Array.Fill(source, (byte)0);
+        await Assert.That(Convert.ToHexString(Fdo11To2HelloCodec.Encode(hello).Span)).IsEqualTo(expected);
+        await Assert.That(Convert.ToHexString(decoded.DeviceGuid.Span)).IsEqualTo(Fdo11Guid);
+        await Assert.That(Convert.ToHexString(decoded.Nonce.Span)).IsEqualTo(Fdo11Nonce);
+        await Assert.That(decoded.MaxDeviceMessageSize).IsEqualTo((ushort)0);
+        await Assert.That(decoded.KeyExchangeSuite).IsEqualTo(FdoKeyExchangeSuite.Ecdh256);
+        await Assert.That(decoded.CipherSuite).IsEqualTo(cipher);
+        await Assert.That(decoded.SignatureInfo.Type).IsEqualTo(-7);
+    }
+
+    [Test]
+    [Arguments(ProbeHex)]
+    [Arguments("861A00010000" + Fdo11TranscriptFields + "01822640")]
+    [Arguments("8600" + Fdo11TranscriptFields + "811882822640")]
+    public async Task Fdo11HelloDeviceRejectsModernFieldsSizeOverflowAndCipherArrays(string hex)
+    {
+        bool rejected = false;
+        try
+        {
+            _ = Fdo11To2HelloCodec.Decode(Convert.FromHexString(hex));
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+    }
 
     [Test]
     public async Task InitialMessagesMatchTheSpecifiedFieldOrder()

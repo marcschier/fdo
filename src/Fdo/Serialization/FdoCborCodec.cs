@@ -177,6 +177,21 @@ internal sealed class FdoCborCodec
         return new StreamMessage(copy.Length, messageType, version, ReadTextToken(encodedToken), body, encodedToken);
     }
 
+    /// <summary>Reads one complete FDO 1.1 StreamMsg, without accepting another protocol version.</summary>
+    /// <param name="encoded">The encoded FDO 1.1 stream frame.</param>
+    /// <exception cref="CborContentException">The frame is not an FDO 1.1 StreamMsg.</exception>
+    public StreamMessage DecodeFdo11StreamMessage(ReadOnlyMemory<byte> encoded)
+    {
+        RequireFdo11FrameLength(encoded.Length);
+        StreamMessage message = DecodeStreamMessage(encoded);
+        if (message.Version != FdoProtocolVersion.V11)
+        {
+            throw new CborContentException("The stream frame does not use FDO 1.1.");
+        }
+
+        return message;
+    }
+
     /// <summary>
     /// Encodes a StreamMsg with a shortest-form length field that includes its
     /// own encoded width. The body must already be deterministic CBOR. This
@@ -213,6 +228,11 @@ internal sealed class FdoCborCodec
     {
         StreamMessage message = CreateStreamMessageWithEncodedToken(messageType, version, encodedToken, encodedBody);
         int length = message.Length;
+        if (version == FdoProtocolVersion.V11)
+        {
+            RequireFdo11FrameLength(length);
+        }
+
         if (length > _maxEncodedBytes)
         {
             throw new CborContentException("StreamMsg exceeds the encoded byte limit.");
@@ -287,6 +307,14 @@ internal sealed class FdoCborCodec
         if (version.Value == 0)
         {
             throw new ArgumentException("The protocol version must be initialized.", nameof(version));
+        }
+    }
+
+    private static void RequireFdo11FrameLength(int length)
+    {
+        if (length > ushort.MaxValue)
+        {
+            throw new CborContentException("An FDO 1.1 stream frame cannot exceed 65535 bytes.");
         }
     }
 
@@ -476,7 +504,14 @@ internal sealed class FdoCborCodec
             var hash = new HashCode();
             hash.Add(obj.Kind);
             hash.Add(obj.Value);
+#if NETSTANDARD2_1
+            foreach (byte value in obj.Bytes.Span)
+            {
+                hash.Add(value);
+            }
+#else
             hash.AddBytes(obj.Bytes.Span);
+#endif
             return hash.ToHashCode();
         }
     }

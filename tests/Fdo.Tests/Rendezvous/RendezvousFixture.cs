@@ -80,9 +80,10 @@ internal sealed class RendezvousFixture
     public FdoRendezvousServerSession CreateServer(
         FdoRendezvousProtocol protocol, IFdoAtomicRendezvousRegistrationStore? atomic = null,
         IFdoRendezvousRegistrationAdmission? admission = null, FdoDelegateOfflineRevocationPolicy? offlineRevocation = null,
-        bool multiple = false) =>
+        bool multiple = false, ushort version = 200) =>
         new(new FdoRendezvousServerOptions
         {
+            ProtocolVersion = version,
             TrustedManufacturerKey = TrustedManufacturerKey ?? Authentication.Voucher.ManufacturerKey,
             DeviceTrustAnchor = DeviceTrustAnchor ?? Authentication.RootCertificate.RawData,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
