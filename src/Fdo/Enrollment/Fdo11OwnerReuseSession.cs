@@ -304,13 +304,13 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     private enum Phase
     {
-        Hello,
-        Entries,
-        Proof,
-        Ready,
-        ServiceInfo,
-        Done,
-        Complete,
-        Closed,
+        Hello = 0,
+        Entries = 1,
+        Proof = 2,
+        Ready = 3,
+        ServiceInfo = 4,
+        Done = 5,
+        Complete = 6,
+        Closed = 7,
     }
 }

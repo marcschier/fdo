@@ -169,10 +169,10 @@ public sealed class Fdo11To0CodecTests
         public int KeySizeInBytes => Bytes.Length;
 
         public ValueTask<ReadOnlyMemory<byte>> ComputeAsync(
-            ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+            ReadOnlyMemory<byte> encodedHeaderContents, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(Bytes, data.Span));
+            return ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(Bytes, encodedHeaderContents.Span));
         }
     }
 
