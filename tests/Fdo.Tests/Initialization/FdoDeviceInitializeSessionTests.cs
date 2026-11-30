@@ -95,7 +95,7 @@ public sealed class FdoDeviceInitializeSessionTests
         static async Task<FdoHttpServerResponse> SendAsync(
             FdoHttpServerSession binding, byte type, ReadOnlyMemory<byte> body, string? authorization)
         {
-            using var stream = new MemoryStream(body.ToArray(), writable: false);
+            await using var stream = new MemoryStream(body.ToArray(), writable: false);
             return await binding.ProcessAsync(new FdoHttpServerRequest
             {
                 Method = "POST",

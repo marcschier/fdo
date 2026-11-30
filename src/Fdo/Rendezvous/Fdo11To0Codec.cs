@@ -223,15 +223,11 @@ internal static class Fdo11To0Codec
         return VerifyRedirectPayload(message, digestAlgorithm, payload);
     }
 
-    internal static ReadOnlyMemory<byte> VerifyRedirect(
-        OwnerSign message, FdoPublicKeyCodec.DecodedKey ownerKey, FdoHashAlgorithm digestAlgorithm)
-    {
-        ReadOnlyMemory<byte> payload = ownerKey.VerifySignature(
-            Signatures, FdoSignatureOperation.TO0OwnerSign, message.EncodedRedirect, FdoProtocolVersion.V11);
-        return VerifyRedirectPayload(message, digestAlgorithm, payload);
-    }
+    internal static ReadOnlyMemory<byte> VerifyRedirectSignature(
+        ReadOnlyMemory<byte> redirect, FdoPublicKeyCodec.DecodedKey ownerKey) =>
+        ownerKey.VerifySignature(Signatures, FdoSignatureOperation.TO0OwnerSign, redirect, FdoProtocolVersion.V11);
 
-    private static ReadOnlyMemory<byte> VerifyRedirectPayload(
+    internal static ReadOnlyMemory<byte> VerifyRedirectPayload(
         OwnerSign message, FdoHashAlgorithm digestAlgorithm, ReadOnlyMemory<byte> payload)
     {
         (ReadOnlyMemory<byte> addresses, FdoHashValue hash) = ReadRedirectPayload(payload);
@@ -246,8 +242,7 @@ internal static class Fdo11To0Codec
     internal static void VerifyStoredRedirect(
         ReadOnlyMemory<byte> redirect, FdoPublicKeyCodec.DecodedKey ownerKey)
     {
-        ReadOnlyMemory<byte> payload = ownerKey.VerifySignature(
-            Signatures, FdoSignatureOperation.TO0OwnerSign, redirect, FdoProtocolVersion.V11);
+        ReadOnlyMemory<byte> payload = VerifyRedirectSignature(redirect, ownerKey);
         _ = ReadRedirectPayload(payload);
     }
 

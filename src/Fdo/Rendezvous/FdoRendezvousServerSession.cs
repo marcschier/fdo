@@ -417,22 +417,66 @@ public sealed class FdoRendezvousServerSession : IDisposable
     private async ValueTask<FdoRendezvousResponse> ProcessFdo11OwnerSignAsync(
         ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
-        Fdo11To0Codec.OwnerSign submission = Fdo11To0Codec.ReadOwnerSign(body, _maxVoucherEntries);
-        if (!CryptographicOperations.FixedTimeEquals(submission.Nonce.Span, _nonce.Span))
+        const FdoRendezvousMessageType previous = FdoRendezvousMessageType.OwnerSign;
+        Fdo11To0Codec.OwnerSign submission;
+        try
         {
-            throw new CryptographicException("The TO0 registration nonce does not match this session.");
+            submission = Fdo11To0Codec.ReadOwnerSign(body, _maxVoucherEntries);
+        }
+        catch (CborContentException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.MessageBodyError);
         }
 
-        Fdo11VoucherCodec.Voucher parsed = Fdo11VoucherCodec.Decode(submission.EncodedVoucher, 1, _maxVoucherEntries);
-        FdoRendezvousCodec.CheckedVoucher voucher = _codec.CheckVoucher(new FdoRendezvousCodec.Voucher(
-            parsed.Header.EncodedTag, parsed.EncodedHeaderHmac, parsed.EncodedCertificateChain, parsed.Entries),
-            _trustPolicy, version: FdoProtocolVersion.V11);
+        if (!CryptographicOperations.FixedTimeEquals(submission.Nonce.Span, _nonce.Span))
+        {
+            return RejectFdo11(previous, FdoErrorCodes.InvalidMessageError);
+        }
+
+        FdoRendezvousCodec.CheckedVoucher voucher;
+        try
+        {
+            Fdo11VoucherCodec.Voucher parsed =
+                Fdo11VoucherCodec.Decode(submission.EncodedVoucher, 1, _maxVoucherEntries);
+            voucher = _codec.CheckVoucher(new FdoRendezvousCodec.Voucher(
+                parsed.Header.EncodedTag, parsed.EncodedHeaderHmac, parsed.EncodedCertificateChain, parsed.Entries),
+                _trustPolicy, version: FdoProtocolVersion.V11);
+        }
+        catch (Exception exception) when (
+            exception is CborContentException or CryptographicException or NotSupportedException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.InvalidOwnershipVoucher);
+        }
+
         using FdoPublicKeyCodec.DecodedKey key = new FdoPublicKeyCodec().Decode(voucher.OwnerKey);
-        Fdo11To0Codec.VerifyRedirect(submission, key, voucher.HashAlgorithm);
+        ReadOnlyMemory<byte> payload;
+        try
+        {
+            payload = Fdo11To0Codec.VerifyRedirectSignature(submission.EncodedRedirect, key);
+        }
+        catch (CryptographicException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.InvalidOwnerSignBody);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.MessageBodyError);
+        }
+
+        try
+        {
+            Fdo11To0Codec.VerifyRedirectPayload(submission, voucher.HashAlgorithm, payload);
+        }
+        catch (Exception exception) when (
+            exception is CborContentException or CryptographicException or NotSupportedException)
+        {
+            return RejectFdo11(previous, FdoErrorCodes.Classify(exception));
+        }
+
         uint lifetime = Math.Min(submission.WaitSeconds, _maxWaitSeconds);
         if (lifetime == 0)
         {
-            throw new CborContentException("A TO0 registration must have a positive lifetime.");
+            return RejectFdo11(previous, FdoErrorCodes.MessageBodyError);
         }
 
         RequireBodySize(Fdo11To0Codec.EncodeAcceptOwner(lifetime));
@@ -522,7 +566,15 @@ public sealed class FdoRendezvousServerSession : IDisposable
             ?? throw new CryptographicException("The Device certificate must contain an ECDSA public key.");
         if (WireVersion == 101)
         {
-            Fdo11To1Codec.VerifyEcdsaProof(body, guid.Span, _nonce.Span, deviceKey, _fdo11AttestationAlgorithm);
+            try
+            {
+                Fdo11To1Codec.VerifyEcdsaProof(body, guid.Span, _nonce.Span, deviceKey, _fdo11AttestationAlgorithm);
+            }
+            catch (Exception exception) when (
+                exception is CborContentException or CryptographicException or NotSupportedException)
+            {
+                return RejectFdo11(FdoRendezvousMessageType.ProveToRendezvous, FdoErrorCodes.Classify(exception));
+            }
         }
         else
         {

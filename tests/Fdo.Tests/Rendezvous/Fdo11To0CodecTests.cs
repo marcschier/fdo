@@ -257,7 +257,7 @@ public sealed class Fdo11To0CodecTests
         using var binding = FdoHttpServerSession.ForRendezvous(resolver);
         ReadOnlyMemory<byte> hello = Fdo11To1Codec.EncodeHello(
             keys.Voucher.Guid, new Fdo11SignatureInfo(-7, default));
-        using var body = new MemoryStream(hello.ToArray(), writable: false);
+        await using var body = new MemoryStream(hello.ToArray(), writable: false);
         FdoHttpServerResponse response = await binding.ProcessAsync(new FdoHttpServerRequest
         {
             Method = "POST",
@@ -943,8 +943,13 @@ public sealed class Fdo11To0CodecTests
         {
             accepted = await owner.RunAsync(transport);
         }
-        catch (CryptographicException) when (replaceChallenge)
+        catch (CborContentException) when (replaceChallenge)
         {
+            RendezvousFixture.TestMessage rejection = transport.Messages[^1];
+            await Assert.That(rejection.Type).IsEqualTo(FdoRendezvousMessageType.Error);
+            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(rejection.Body);
+            await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidMessageError);
+            await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoRendezvousMessageType.OwnerSign);
         }
 
         await Assert.That(accepted).IsEqualTo(replaceChallenge ? (uint?)null : 120u);
@@ -982,9 +987,33 @@ public sealed class Fdo11To0CodecTests
             await Assert.That(result.CandidateAddress.DnsName).IsEqualTo(fixture.Address.DnsName);
             await Assert.That(result.CandidateAddress.Port).IsEqualTo(fixture.Address.Port);
             await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
+            await CheckRejectedProofAsync(fixture, storedGuid, keys.DeviceSigningKey);
             await CheckProtectedExchangeAsync(keys, transferred, header, result, secret, tamperDone2,
                 replaceCredential, splitInventory, cipher);
         }
+    }
+
+    private static async Task CheckRejectedProofAsync(
+        RendezvousFixture fixture, ReadOnlyMemory<byte> guid, ECDsa deviceKey)
+    {
+        using var lookup = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+        FdoRendezvousResponse ack = await lookup.ProcessAsync(101, FdoRendezvousMessageType.DeviceHello,
+            Fdo11To1Codec.EncodeHello(guid.Span, new Fdo11SignatureInfo(-7, default)));
+        lookup.ConfirmResponseSent();
+        byte[] nonce = Fdo11To1Codec.ReadHelloAck(ack.EncodedBody).Nonce.ToArray();
+        nonce[0] ^= 1;
+        ReadOnlyMemory<byte> proof = Fdo11To1Codec.EncodeEcdsaProof(
+            guid.Span, nonce, deviceKey, FdoCoseSignatureAlgorithm.ES256);
+
+        FdoRendezvousResponse rejection = await lookup.ProcessAsync(
+            101, FdoRendezvousMessageType.ProveToRendezvous, proof);
+        lookup.ConfirmResponseSent();
+
+        await Assert.That(rejection.MessageType).IsEqualTo(FdoRendezvousMessageType.Error);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(rejection.EncodedBody);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidMessageError);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoRendezvousMessageType.ProveToRendezvous);
+        await Assert.That(lookup.FinalResponseHandoffConfirmed).IsFalse();
     }
 
     private static async Task CheckProtectedExchangeAsync(

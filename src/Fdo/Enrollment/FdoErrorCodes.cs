@@ -12,6 +12,8 @@ namespace Fdo.Enrollment;
 /// <summary>Defines wire Error codes and classifies local TO2 failures.</summary>
 internal static class FdoErrorCodes
 {
+    public const ushort InvalidOwnershipVoucher = 2;
+    public const ushort InvalidOwnerSignBody = 3;
     public const ushort ResourceNotFound = 6;
     public const ushort MessageBodyError = 100;
     public const ushort InvalidMessageError = 101;
