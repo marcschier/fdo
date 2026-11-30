@@ -109,6 +109,32 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
+    public async Task Fdo11DeviceReportsMalformedSetCredentialsBeforeStaging()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new LoopbackHttpServer();
+        fixture.AuthorizedHttpAddress = listener.Address;
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+                response.MessageType == 11 ? new byte[] { 0x80 } : response.EncodedBody);
+
+        await CatchAsync<CborContentException>(() =>
+            FdoHttp.RunDeviceInitializeAsync(fixture.Device, listener.Address, 8192, timeout.Token).AsTask());
+        IReadOnlyList<RecordedRequest> requests = await serving;
+
+        await Assert.That(requests.Count).IsEqualTo(2);
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(requests[1].Authorization).IsNotNull();
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(requests[1].Body);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)11);
+        await Assert.That(fixture.Device.StagingStarted).IsFalse();
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+    }
+
+    [Test]
     [Arguments(false, 200)]
     [Arguments(true, 200)]
     [Arguments(false, 101)]

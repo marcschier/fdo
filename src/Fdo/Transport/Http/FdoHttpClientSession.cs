@@ -292,13 +292,19 @@ internal sealed class FdoHttpClientSession
 
             if (paired && result.Kind != FdoHttpResponseKind.Message)
             {
-                if (result.Kind == FdoHttpResponseKind.Error &&
-                    Protocol == FdoProtocolKind.TransferOwnership2 &&
-                    (Version == FdoProtocolVersion.V11 || _authorization is not null))
+                if (result.Kind == FdoHttpResponseKind.Error)
                 {
-                    // The Device role decides whether this turn requires the
-                    // Error to be protected. The HTTP session has already ended.
-                    return result;
+                    if (Protocol == FdoProtocolKind.TransferOwnership2 &&
+                        (Version == FdoProtocolVersion.V11 || _authorization is not null))
+                    {
+                        // The Device role decides whether the Error requires protection.
+                        return result;
+                    }
+
+                    if (Version == FdoProtocolVersion.V11)
+                    {
+                        throw ReadClearFdo11Error(result.Body, messageType, response.StatusCode);
+                    }
                 }
 
                 throw new FdoTransportException(
@@ -329,6 +335,28 @@ internal sealed class FdoHttpClientSession
 
             ExitExchange();
         }
+    }
+
+    private FdoTransportException ReadClearFdo11Error(
+        ReadOnlyMemory<byte> body, ushort previousMessageType, HttpStatusCode status)
+    {
+        FdoErrorMessageCodec.ErrorMessage error;
+        try
+        {
+            error = new FdoErrorMessageCodec(MaxResponseBytes).DecodeFdo11(body);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            return new FdoTransportException(
+                FdoTransportFailure.InvalidResponse, "The FDO 1.1 HTTP Error body is invalid.", status, exception);
+        }
+
+        return error.PreviousMessageId == previousMessageType
+            ? new FdoTransportException(
+                FdoTransportFailure.PeerError, "The peer ended the FDO 1.1 HTTP exchange with an Error.", status)
+            : new FdoTransportException(
+                FdoTransportFailure.InvalidResponse,
+                "The FDO 1.1 HTTP Error names the wrong preceding message.", status);
     }
 
     /// <summary>
@@ -858,8 +886,10 @@ internal sealed class FdoHttpClientSession
     }
 
     private sealed class InitializeTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoDeviceInitializeTransport
+        : PairedTransport(session), IFdoDeviceInitializeTransport, IFdo11ClearErrorTransport
     {
+        private readonly FdoHttpClientSession _session = session;
+
         public async ValueTask<FdoDeviceInitializeResponse> SendAsync(
             ushort protocolVersion,
             FdoDeviceInitializeMessageType messageType,
@@ -871,6 +901,9 @@ internal sealed class FdoHttpClientSession
             return new FdoDeviceInitializeResponse(
                 protocolVersion, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendErrorAsync(body, cancellationToken));
     }
 
     private sealed class RendezvousTransport(FdoHttpClientSession session)

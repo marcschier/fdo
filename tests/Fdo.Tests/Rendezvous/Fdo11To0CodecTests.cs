@@ -279,6 +279,43 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
+    [Arguments(false, FdoTransportFailure.PeerError)]
+    [Arguments(true, FdoTransportFailure.InvalidResponse)]
+    public async Task Fdo11HttpDeviceLookupChecksErrorCorrelation(
+        bool wrongPrevious, FdoTransportFailure expectedFailure)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        using var listener = new LoopbackHttpServer();
+        using var binding = FdoHttpServerSession.ForRendezvous(
+            fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var serving = listener.ServeSessionAsync(binding, timeout.Token, transformResponse: response =>
+            wrongPrevious
+                ? new FdoErrorMessageCodec().Encode(6, (byte)FdoMessageTypes.TO1ProveToRV, correlationId: 7)
+                : response.EncodedBody);
+        var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            DeviceGuid = keys.Voucher.Guid,
+            AttestationKey = keys.DeviceSigningKey,
+            UseProvisionalPairedProfile = false,
+        });
+        FdoTransportFailure? failure = null;
+        try
+        {
+            await FdoHttp.RunDeviceRendezvousAsync(device, listener.Address, 8192, timeout.Token);
+        }
+        catch (FdoTransportException exception)
+        {
+            failure = exception.Failure;
+        }
+
+        await Assert.That(failure).IsEqualTo((FdoTransportFailure?)expectedFailure);
+        await Assert.That((await serving).Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task DeviceStreamLookupReportsThePeerErrorWithoutSendingAnotherMessage()
     {
         using var keys = new AuthenticationFixture();

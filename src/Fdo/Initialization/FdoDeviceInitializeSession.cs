@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Initialization;
 
@@ -352,13 +353,32 @@ public sealed class FdoDeviceInitializeSession
 
         FdoDeviceInitializeResponse response = await transport.SendAsync(
             WireVersion, FdoDeviceInitializeMessageType.AppStart, _appStart, cancellationToken).ConfigureAwait(false);
-        ReadOnlyMemory<byte> body = RequireResponse(response, FdoDeviceInitializeMessageType.SetCredentials);
-        InitializeHeader header = ReadHeader(body);
-        int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
-        FdoDeviceHmacAlgorithm expected = FdoInitializationFields.SelectHmac(_deviceKeyType, manufacturerKeyType);
-        if (algorithm != expected)
+        const FdoDeviceInitializeMessageType previous = FdoDeviceInitializeMessageType.SetCredentials;
+        InitializeHeader header;
+        FdoDeviceHmacAlgorithm expected;
+        try
         {
-            throw new CryptographicException("The Device and manufacturer key sizes require a different HMAC algorithm.");
+            header = ReadHeader(RequireResponse(response, previous));
+            int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
+            expected = FdoInitializationFields.SelectHmac(_deviceKeyType, manufacturerKeyType);
+            if (algorithm != expected)
+            {
+                throw new CryptographicException(
+                    "The Device and manufacturer key sizes require a different HMAC algorithm.");
+            }
+        }
+        catch (Exception exception) when (WireVersion == 101 && response is
+            { ProtocolVersion: 101, MessageType: previous } && transport is IFdo11ClearErrorTransport errorTransport &&
+            exception is CborContentException or CryptographicException or NotSupportedException)
+        {
+            ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+                FdoErrorCodes.Classify(exception), (byte)previous, FdoErrorCodes.NewCorrelationId());
+            if (error.Length <= _maxMessageSize)
+            {
+                await errorTransport.SendClearErrorAsync(error, cancellationToken).ConfigureAwait(false);
+            }
+
+            throw;
         }
 
         FdoHashValue manufacturerHash = FdoHashValue.ComputeDigest(
@@ -381,7 +401,7 @@ public sealed class FdoDeviceInitializeSession
         SetHmacSendStarted = true;
         response = await transport.SendAsync(
             WireVersion, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
-        body = RequireResponse(response, FdoDeviceInitializeMessageType.Done);
+        ReadOnlyMemory<byte> body = RequireResponse(response, FdoDeviceInitializeMessageType.Done);
         _codec.DecodeDone(body);
         DoneReceived = true;
         cancellationToken.ThrowIfCancellationRequested();
