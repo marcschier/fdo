@@ -302,10 +302,21 @@ public sealed class FdoDeviceRendezvousSession
         ReadOnlyMemory<byte> ack = await FdoRendezvousExchange.SendAsync(
             101, transport, FdoRendezvousMessageType.DeviceHello, hello,
             FdoRendezvousMessageType.DeviceHelloAck, _maxMessageSize, cancellationToken).ConfigureAwait(false);
-        Fdo11To1Codec.HelloAck challenge = Fdo11To1Codec.ReadHelloAck(ack);
-        if (challenge.Response.Type != offer.Type)
+        Fdo11To1Codec.HelloAck challenge;
+        try
         {
-            throw new CryptographicException("The Rendezvous Server changed the FDO 1.1 attestation type.");
+            challenge = Fdo11To1Codec.ReadHelloAck(ack);
+            if (challenge.Response.Type != offer.Type)
+            {
+                throw new CryptographicException("The Rendezvous Server changed the FDO 1.1 attestation type.");
+            }
+        }
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
+        {
+            await FdoRendezvousExchange.ReportFdo11HelloAckErrorAsync(
+                transport, FdoRendezvousMessageType.DeviceHelloAck, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
 
         ReadOnlyMemory<byte> proof = Fdo11To1Codec.EncodeEcdsaProof(

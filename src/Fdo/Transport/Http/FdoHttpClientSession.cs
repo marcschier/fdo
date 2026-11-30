@@ -907,8 +907,10 @@ internal sealed class FdoHttpClientSession
     }
 
     private sealed class RendezvousTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoRendezvousTransport
+        : PairedTransport(session), IFdoRendezvousTransport, IFdo11ClearErrorTransport
     {
+        private readonly FdoHttpClientSession _session = session;
+
         public async ValueTask<FdoRendezvousResponse> SendAsync(
             ushort protocolVersion,
             FdoRendezvousMessageType messageType,
@@ -920,6 +922,9 @@ internal sealed class FdoHttpClientSession
             return new FdoRendezvousResponse(
                 protocolVersion, (FdoRendezvousMessageType)response.MessageType, response.Body);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendErrorAsync(body, cancellationToken));
     }
 
     private sealed class SingleUseContent(ReadOnlyMemory<byte> body) : HttpContent

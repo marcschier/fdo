@@ -9,6 +9,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
 
@@ -291,7 +292,18 @@ public sealed class FdoOwnerRendezvousSession
         ReadOnlyMemory<byte> ack = await FdoRendezvousExchange.SendAsync(
             101, transport, FdoRendezvousMessageType.OwnerHello, Fdo11To0Codec.EncodeHello(),
             FdoRendezvousMessageType.OwnerHelloAck, _maxMessageSize, cancellationToken).ConfigureAwait(false);
-        ReadOnlyMemory<byte> nonce = Fdo11To0Codec.ReadHelloAck(ack);
+        ReadOnlyMemory<byte> nonce;
+        try
+        {
+            nonce = Fdo11To0Codec.ReadHelloAck(ack);
+        }
+        catch (CborContentException exception)
+        {
+            await FdoRendezvousExchange.ReportFdo11HelloAckErrorAsync(
+                transport, FdoRendezvousMessageType.OwnerHelloAck, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
         ReadOnlyMemory<byte> data = Fdo11To0Codec.EncodeOwnerSignData(
             _voucher, _waitSeconds, nonce.Span, byte.MaxValue);
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(_checkedVoucher.OwnerKey);
@@ -308,6 +320,21 @@ public sealed class FdoOwnerRendezvousSession
 
 internal static class FdoRendezvousExchange
 {
+    public static ValueTask ReportFdo11HelloAckErrorAsync(
+        IFdoRendezvousTransport transport, FdoRendezvousMessageType previous, Exception failure,
+        ushort maxMessageSize, CancellationToken cancellationToken)
+    {
+        if (transport is not IFdo11ClearErrorTransport errorTransport)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        return error.Length <= maxMessageSize
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
+    }
+
     public static ValueTask<ReadOnlyMemory<byte>> SendAsync(
         IFdoRendezvousTransport transport,
         FdoRendezvousMessageType requestType,

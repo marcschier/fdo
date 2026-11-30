@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.IO;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
@@ -314,6 +316,50 @@ public sealed class Fdo11To0CodecTests
 
         await Assert.That(failure).IsEqualTo((FdoTransportFailure?)expectedFailure);
         await Assert.That((await serving).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Fdo11DeviceReportsMalformedRendezvousHelloAckWithTheNegotiatedToken()
+    {
+        using var keys = new AuthenticationFixture();
+        const string token = "Bearer fixture";
+        var handler = new ScriptedHandler()
+            .Respond(_ =>
+            {
+                HttpResponseMessage response = ScriptedHandler.Message(31, [0x80], token);
+                response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/cbor");
+                return response;
+            })
+            .Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+        using var client = new FdoHttpClient(handler);
+        var session = new FdoHttpClientSession(
+            client, new Uri("http://127.0.0.1:8080/"), FdoProtocolKind.TransferOwnership1, FdoProtocolVersion.V11);
+        var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            DeviceGuid = keys.Voucher.Guid,
+            AttestationKey = keys.DeviceSigningKey,
+            UseProvisionalPairedProfile = false,
+        });
+        bool rejected = false;
+        try
+        {
+            await device.RunAsync(session.CreateRendezvousTransport());
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        RecordedRequest report = handler.Requests[1];
+        await Assert.That(report.Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(report.Authorization).IsEqualTo(token);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(report.Body);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)31);
+        await Assert.That(session.IsTerminated).IsTrue();
     }
 
     [Test]
