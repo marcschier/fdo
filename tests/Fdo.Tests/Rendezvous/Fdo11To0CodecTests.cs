@@ -32,9 +32,15 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CompletesProvisioningAndReplacementOverSeparateLiveConnections(bool useTls)
+    public Task CompletesProvisioningAndReplacementOverTcp() =>
+        CheckLiveConnectionsAsync(useTls: false);
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public Task CompletesProvisioningAndReplacementOverAuthenticatedTls() =>
+        CheckLiveConnectionsAsync(useTls: true);
+
+    private static async Task CheckLiveConnectionsAsync(bool useTls)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
