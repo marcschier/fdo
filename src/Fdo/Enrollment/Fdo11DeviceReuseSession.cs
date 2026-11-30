@@ -71,6 +71,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="transport">A transport bound to the same Owner for the whole run.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     /// <exception cref="InvalidOperationException">The session has already been used.</exception>
+    /// <exception cref="CborContentException">Rendezvous returned a voucher with no ownership entries.</exception>
     public async ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transport);
@@ -279,8 +280,17 @@ public sealed class Fdo11DeviceReuseSession
             throw new CborContentException("The FDO 1.1 request exceeds the Owner's message limit or is empty.");
         }
 
-        FdoOwnerResponse response = await transport.SendAsync(
-            Version, requestType, request, cancellationToken).ConfigureAwait(false);
+        FdoOwnerResponse response;
+        try
+        {
+            response = await transport.SendAsync(
+                Version, requestType, request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (FdoTransportException ex)
+        {
+            throw new FdoTransportException(
+                ex.Failure, $"FDO 1.1 {requestType}: {ex.Message}", ex.StatusCode, ex);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> body = response.EncodedBody;
         if (response.ProtocolVersion != Version || response.MessageType != expectedType || body.IsEmpty)

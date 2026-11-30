@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
+using Fdo.Transport;
 using Fdo.Transport.Http;
 
 namespace Fdo.PeerProbe;
@@ -148,6 +149,13 @@ internal static class Program
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             Console.Error.WriteLine($"phase={phase} outcome=rejected reason={exception.GetType().Name}");
+            if (fdo11Reuse && exception is FdoTransportException transportFailure)
+            {
+                Console.Error.WriteLine(
+                    $"failure={transportFailure.Failure} status={(int?)transportFailure.StatusCode} " +
+                    $"detail={transportFailure.Message}");
+            }
+
             Console.Error.WriteLine(
                 $"di-staged={di.CredentialStaged} di-set-hmac={di.SetHmacSendStarted} di-done={di.DoneReceived}");
             return 1;
