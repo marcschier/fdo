@@ -111,8 +111,21 @@ internal static class FdoInitializationFields
         bool restrictedRsa = false,
         ushort protocolVersion = 200)
     {
-        ArgumentNullException.ThrowIfNull(deviceInfo);
         ArgumentNullException.ThrowIfNull(manufacturerKey);
+        ReadOnlyMemory<byte> encodedKey = manufacturerKey switch
+        {
+            ECDsa ec => Keys.Encode(ec),
+            RSA rsa => Keys.EncodeRsa(rsa, restrictedRsa),
+            _ => throw new NotSupportedException("The manufacturer key must be a supported ECDSA or RSA key."),
+        };
+        return CreateProposal(deviceInfo, encodedKey, deviceCertificates, encodedRendezvousInfo, protocolVersion);
+    }
+
+    public static (ReadOnlyMemory<byte> HeaderTag, ReadOnlyMemory<byte> EncodedChain) CreateProposal(
+        string deviceInfo, ReadOnlyMemory<byte> encodedKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte>? encodedRendezvousInfo, ushort protocolVersion)
+    {
+        ArgumentNullException.ThrowIfNull(deviceInfo);
         ArgumentNullException.ThrowIfNull(deviceCertificates);
         if (Encoding.UTF8.GetByteCount(deviceInfo) > ushort.MaxValue)
         {
@@ -124,12 +137,6 @@ internal static class FdoInitializationFields
             : CreateLocalRendezvous();
         ReadOnlyMemory<byte> chain = new FdoX5ChainCodec().Encode(deviceCertificates);
         int deviceKeyType = GetDeviceKeyType(chain);
-        ReadOnlyMemory<byte> encodedKey = manufacturerKey switch
-        {
-            ECDsa ec => Keys.Encode(ec),
-            RSA rsa => Keys.EncodeRsa(rsa, restrictedRsa),
-            _ => throw new NotSupportedException("The manufacturer key must be a supported ECDSA or RSA key."),
-        };
         int manufacturerKeyType = GetKeyType(encodedKey);
         FdoDeviceHmacAlgorithm hmac = SelectHmac(deviceKeyType, manufacturerKeyType);
         FdoHashValue chainHash = new FdoCertificateChainHash().Compute(DigestAlgorithm(hmac), chain);

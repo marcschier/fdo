@@ -119,6 +119,25 @@ public sealed class FdoManufacturerInitializeProposal
         return new FdoManufacturerInitializeProposal(header, chain);
     }
 
+    /// <summary>Creates a version-101 proposal with an ECDSA initial Owner key encoded as X5CHAIN.</summary>
+    /// <remarks>
+    /// The manufacturer authorizes the leaf key and any use of attached certificates. The library does
+    /// not establish their trust. The Owner chain is separate from the Device attestation chain.
+    /// </remarks>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="initialOwnerCertificates">The DER Owner chain, starting with the P-256 or P-384 leaf.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithOwnerCertificateChain(
+        string deviceInfo, IReadOnlyList<ReadOnlyMemory<byte>> initialOwnerCertificates,
+        IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates, ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeCertificateChain(initialOwnerCertificates);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
     /// <summary>Creates a certificate-backed FDO 1.1 proposal with an RSA initial Owner key.</summary>
     /// <remarks>The host must independently validate and authorize the Device and its certificates.</remarks>
     /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>

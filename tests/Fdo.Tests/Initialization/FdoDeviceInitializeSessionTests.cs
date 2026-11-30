@@ -46,6 +46,35 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task Fdo11InstallsTheHashOfTheExactInitialOwnerCertificateChain(int keySize)
+    {
+        using var fixture = new Fixture(
+            deviceCurve: keySize, manufacturerCurve: keySize, protocolVersion: 101);
+        var request = new CertificateRequest("CN=FDO initial Owner", fixture.ManufacturerKey,
+            keySize == 256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+        IReadOnlyList<ReadOnlyMemory<byte>> ownerChain = [certificate.RawData];
+        fixture.InitialOwnerCertificates = ownerChain;
+
+        FdoDeviceInitializeCredential installed = await fixture.RunAsync();
+
+        Fdo11VoucherCodec.Voucher retained = Fdo11VoucherCodec.Decode(fixture.HostVoucher!.EncodedVoucher, 0, 0);
+        var keys = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> exactKey = keys.EncodeCertificateChain(ownerChain);
+        var digest = keySize == 256 ? FdoHashAlgorithm.Sha256 : FdoHashAlgorithm.Sha384;
+        ReadOnlyMemory<byte> expectedHash = FdoHashValue.ComputeDigest(digest, exactKey.Span).Encode();
+        ReadOnlyMemory<byte> spkiHash = FdoHashValue.ComputeDigest(
+            digest, keys.Encode(fixture.ManufacturerKey).Span).Encode();
+        await Assert.That(retained.Header.ManufacturerKey.Span.SequenceEqual(exactKey.Span)).IsTrue();
+        await Assert.That(installed.EncodedManufacturerKeyHash.Span.SequenceEqual(expectedHash.Span)).IsTrue();
+        await Assert.That(installed.EncodedManufacturerKeyHash.Span.SequenceEqual(spkiHash.Span)).IsFalse();
+        Fdo11VoucherCodec.VerifyCertificateChainHash(retained);
+    }
+
+    [Test]
     public async Task Fdo11DeviceDoesNotInstallWhenDoneUsesTheWrongVersion()
     {
         using var fixture = new Fixture(protocolVersion: 101);
@@ -962,6 +991,7 @@ public sealed class FdoDeviceInitializeSessionTests
         public List<string> Events { get; } = [];
         public ECDsa DeviceKey { get; }
         public ECDsa ManufacturerKey { get; }
+        public IReadOnlyList<ReadOnlyMemory<byte>>? InitialOwnerCertificates { get; set; }
         public RSA? RsaManufacturerKey { get; set; }
         public bool RestrictedRsa { get; set; }
         public IReadOnlyList<ReadOnlyMemory<byte>> Certificates { get; }
@@ -1101,9 +1131,13 @@ public sealed class FdoDeviceInitializeSessionTests
             ProposalCount++;
             if (_protocolVersion == 101)
             {
-                return ValueTask.FromResult(FdoManufacturerInitializeProposal.CreateFdo11(
-                    "test-device", ManufacturerKey, Certificates,
-                    Convert.FromHexString("818182054A696C6F63616C686F7374")));
+                byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
+                FdoManufacturerInitializeProposal fdo11 = InitialOwnerCertificates is { } ownerChain
+                    ? FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
+                        "test-device", ownerChain, Certificates, routes)
+                    : FdoManufacturerInitializeProposal.CreateFdo11(
+                        "test-device", ManufacturerKey, Certificates, routes);
+                return ValueTask.FromResult(fdo11);
             }
 
             FdoManufacturerInitializeProposal proposal = RsaManufacturerKey is RSA rsa

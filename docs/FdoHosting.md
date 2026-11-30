@@ -103,7 +103,9 @@ The methods accept Owner keys encoded as X.509 SubjectPublicKeyInfo (SPKI)
 for ECDSA P-256, ECDSA P-384, RSA2048RESTR, or RSAPKCS. Use
 `ExtendWithCertificateChain` to encode an ECDSA Owner key as X5CHAIN. The
 first certificate supplies the public key; the other certificates don't
-establish trust. The key type and signature algorithm must match throughout
+establish trust. In FDO 1.1 DI, `CreateFdo11WithOwnerCertificateChain`
+accepts a separate initial Owner chain. The Device binds its credential
+to the exact encoded Owner key, including that chain. The key type and signature algorithm must match throughout
 the voucher. The method selects the
 SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result

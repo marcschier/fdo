@@ -305,9 +305,12 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective(bool zeroEntries)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task HostAuthorizedBypassCompletesOnlyWithAnInstalledBypassDirective(
+        bool zeroEntries, bool ownerCertificate)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -315,10 +318,22 @@ public sealed class Fdo11To0CodecTests
         }
 
         using var keys = new AuthenticationFixture();
-        const string rendezvous = "828182054A696C6F63616C686F737482810E82054A696C6F63616C686F7374";
-        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
-            "bypass-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
-            Convert.FromHexString(rendezvous));
+        byte[] routes = Convert.FromHexString("828182054A696C6F63616C686F737482810E82054A696C6F63616C686F7374");
+        FdoManufacturerInitializeProposal proposal;
+        if (ownerCertificate)
+        {
+            var request = new CertificateRequest("CN=FDO bypass Owner", keys.Voucher.Manufacturer,
+                HashAlgorithmName.SHA256);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+            proposal = FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
+                "bypass-fixture", [certificate.RawData], [keys.DeviceCertificate.RawData], routes);
+        }
+        else
+        {
+            proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+                "bypass-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData], routes);
+        }
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var secret = new FixtureHmac();
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
