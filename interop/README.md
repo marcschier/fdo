@@ -61,6 +61,11 @@ TO1 exchange must retrieve the exact stored signed redirect. It checks the
 advertised destination without following it. This fixture uses an in-memory
 registration store and does not qualify persistence, a Go Device, or TO2.
 
+Pass `--fdo11-to0-rsa-reverse` to run the same registration and lookup
+with a voucher extended to the Go Owner's RSA2048RESTR key. The Device
+attestation certificate remains P-256. This mode exercises the .NET
+Rendezvous role's RSA voucher and redirect checks, not RSA TO2.
+
 The **Go peer interoperability** workflow runs each mode as a separate job.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential

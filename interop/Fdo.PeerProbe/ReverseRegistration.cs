@@ -21,8 +21,8 @@ internal static partial class Program
 {
     private static async Task RunReverseRegistrationAsync(
         Uri address, FdoTransferredOwnershipVoucher voucher, ReadOnlyMemory<byte> deviceGuid, ECDsa deviceKey,
-        ECDsa ownerKey, ReadOnlyMemory<byte> trustedManufacturerKey, ReadOnlyMemory<byte> trustAnchor,
-        DateTimeOffset now, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte> encodedOwnerKey, ReadOnlyMemory<byte> trustedManufacturerKey,
+        ReadOnlyMemory<byte> trustAnchor, DateTimeOffset now, CancellationToken cancellationToken)
     {
         const string voucherPath = "reverse-voucher.pem";
         const string ownerDns = "go-to0-owner.local";
@@ -69,7 +69,7 @@ internal static partial class Program
             stored is null || !ReferenceEquals(stored, registration.StoredRegistration) ||
             !stored.DeviceGuid.Span.SequenceEqual(deviceGuid.Span) ||
             !stored.EncodedManufacturerKey.Span.SequenceEqual(trustedManufacturerKey.Span) ||
-            !stored.EncodedOwnerKey.Span.SequenceEqual(new FdoPublicKeyCodec().Encode(ownerKey).Span) ||
+            !stored.EncodedOwnerKey.Span.SequenceEqual(encodedOwnerKey.Span) ||
             !stored.EncodedDeviceCertificateChain.Span.SequenceEqual(voucher.EncodedDeviceCertificateChain.Span) ||
             stored.ExpiresAt != now.AddSeconds(lifetime))
         {

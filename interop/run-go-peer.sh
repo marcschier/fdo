@@ -4,11 +4,11 @@
 set -euo pipefail
 
 if [[ $# < 1 || $# > 2 ]]; then
-    echo "Usage: run-go-peer.sh <artifact directory> [--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-to1-reverse|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|--fdo11-replace-reverse]" >&2
+    echo "Usage: run-go-peer.sh <artifact directory> [--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to0-rsa-reverse|--fdo11-to1|--fdo11-to1-reverse|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|--fdo11-replace-reverse]" >&2
     exit 2
 fi
 case "${2:-}" in
-    ''|--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to1|--fdo11-to1-reverse|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|--fdo11-replace-reverse) ;;
+    ''|--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|--fdo11-to0-rsa-reverse|--fdo11-to1|--fdo11-to1-reverse|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|--fdo11-replace-reverse) ;;
     *) echo "Unsupported peer fixture mode." >&2; exit 2 ;;
 esac
 
