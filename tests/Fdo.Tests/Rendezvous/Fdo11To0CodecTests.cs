@@ -110,6 +110,88 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
+    [Arguments(21, FdoTransportFailure.PeerError)]
+    [Arguments(20, FdoTransportFailure.InvalidRequest)]
+    public async Task StreamRegistrationClosesWithoutAnsweringAnError(
+        int previousMessage, FdoTransportFailure expectedFailure)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+        FdoTransportFailure? failure = null;
+
+        ushort? reply = await RunConnectionAsync(null,
+            async (stream, token) =>
+            {
+                try
+                {
+                    await Fdo11Stream.ServeRendezvousAsync(registrar, stream, token);
+                }
+                catch (FdoTransportException exception)
+                {
+                    failure = exception.Failure;
+                }
+            },
+            async (stream, token) =>
+            {
+                await Fdo11StreamFraming.WriteAsync(
+                    stream, FdoMessageTypes.TO0Hello, null, Fdo11To0Codec.EncodeHello(), token);
+                FdoCborCodec.StreamMessage? ack = await Fdo11StreamFraming.ReadAsync(stream, token);
+                await Assert.That(ack?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.TO0HelloAck);
+                ReadOnlyMemory<byte> body = new FdoErrorMessageCodec().Encode(
+                    100, (byte)previousMessage, correlationId: 7);
+                await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.Error, null, body, token);
+                return (await Fdo11StreamFraming.ReadAsync(stream, token))?.MessageType;
+            }, timeout.Token);
+
+        await Assert.That(failure).IsEqualTo((FdoTransportFailure?)expectedFailure);
+        await Assert.That(reply).IsNull();
+        await Assert.That(fixture.Store.Writes).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DeviceStreamLookupReportsThePeerErrorWithoutSendingAnotherMessage()
+    {
+        using var keys = new AuthenticationFixture();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            DeviceGuid = keys.Voucher.Guid,
+            AttestationKey = keys.DeviceSigningKey,
+            UseProvisionalPairedProfile = false,
+        });
+        ushort? reply = null;
+
+        FdoTransportFailure? failure = await RunConnectionAsync(null,
+            async (stream, token) =>
+            {
+                FdoCborCodec.StreamMessage? hello = await Fdo11StreamFraming.ReadAsync(stream, token);
+                await Assert.That(hello?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.TO1HelloRV);
+                ReadOnlyMemory<byte> body = new FdoErrorMessageCodec().Encode(
+                    6, (byte)FdoMessageTypes.TO1HelloRV, correlationId: 7);
+                await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.Error, null, body, token);
+                reply = (await Fdo11StreamFraming.ReadAsync(stream, token))?.MessageType;
+            },
+            async (stream, token) =>
+            {
+                try
+                {
+                    await Fdo11Stream.RunDeviceRendezvousAsync(device, stream, token);
+                    return (FdoTransportFailure?)null;
+                }
+                catch (FdoTransportException exception)
+                {
+                    return exception.Failure;
+                }
+            }, timeout.Token);
+
+        await Assert.That(failure).IsEqualTo((FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(reply).IsNull();
+    }
+
+    [Test]
     public async Task HttpErrorAcknowledgmentEndsTheVersion101RegistrationWithoutWriting()
     {
         using var keys = new AuthenticationFixture();

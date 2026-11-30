@@ -73,7 +73,7 @@ public static class Fdo11Stream
                 bool final = response.MessageType is FdoRendezvousMessageType.AcceptOwner or
                     FdoRendezvousMessageType.Redirect;
                 return new StreamResponse((ushort)response.MessageType, response.EncodedBody, final);
-            }, cancellationToken);
+            }, allowPlainError: true, cancellationToken);
     }
 
     /// <summary>Runs Device Initialize on a stream already authorized for manufacturing by the host.</summary>
@@ -111,7 +111,7 @@ public static class Fdo11Stream
                     .ConfigureAwait(false);
                 return new StreamResponse((ushort)response.MessageType, response.EncodedBody,
                     response.MessageType == FdoDeviceInitializeMessageType.Done);
-            }, cancellationToken);
+            }, allowPlainError: true, cancellationToken);
     }
 
     /// <summary>Runs the Device side of TO2 credential reuse.</summary>
@@ -153,7 +153,7 @@ public static class Fdo11Stream
                 token.ThrowIfCancellationRequested();
                 return ValueTask.FromResult(To2Response(owner.Process(
                     Version, (FdoTo2MessageType)request.MessageType, request.Body)));
-            }, cancellationToken);
+            }, allowPlainError: false, cancellationToken);
     }
 
     /// <summary>Serves the Owner side of TO2 replacement and disposes its role session.</summary>
@@ -168,7 +168,7 @@ public static class Fdo11Stream
         return ServeAsync(stream, owner, null,
             async (request, token) => To2Response(await owner.ProcessAsync(
                 Version, (FdoTo2MessageType)request.MessageType, request.Body, token).ConfigureAwait(false)),
-            cancellationToken);
+            allowPlainError: false, cancellationToken);
     }
 
     private static StreamResponse To2Response(FdoOwnerResponse response) =>
@@ -177,20 +177,50 @@ public static class Fdo11Stream
     private static async ValueTask ServeAsync(
         Stream stream, IDisposable role, Action? confirm,
         Func<FdoCborCodec.StreamMessage, CancellationToken, ValueTask<StreamResponse>> handle,
-        CancellationToken cancellationToken)
+        bool allowPlainError, CancellationToken cancellationToken)
     {
         using (role)
         {
+            ushort? previousResponse = null;
             StreamResponse response;
             do
             {
                 FdoCborCodec.StreamMessage request = await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+                if (allowPlainError && request.MessageType == FdoMessageTypes.Error)
+                {
+                    throw ReadPeerError(request.Body, previousResponse, FdoTransportFailure.InvalidRequest);
+                }
+
                 response = await handle(request, cancellationToken).ConfigureAwait(false);
                 await WriteAsync(stream, response.Type, response.Body, cancellationToken).ConfigureAwait(false);
                 confirm?.Invoke();
+                previousResponse = response.Type;
             }
             while (!response.IsFinal);
         }
+    }
+
+    private static FdoTransportException ReadPeerError(
+        ReadOnlyMemory<byte> body, ushort? previous, FdoTransportFailure invalid)
+    {
+        FdoErrorMessageCodec.ErrorMessage error;
+        try
+        {
+            error = new FdoErrorMessageCodec().DecodeFdo11(body);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            return new FdoTransportException(invalid, "The FDO 1.1 stream Error body is invalid.",
+                innerException: exception);
+        }
+
+        if (error.PreviousMessageId != previous)
+        {
+            return new FdoTransportException(invalid, "The FDO 1.1 stream Error names the wrong preceding message.");
+        }
+
+        return new FdoTransportException(FdoTransportFailure.PeerError,
+            "The peer ended the FDO 1.1 stream exchange with an Error.");
     }
 
     private static void RequireConnection(Stream stream, ushort version)
@@ -237,7 +267,8 @@ public static class Fdo11Stream
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             FdoCborCodec.StreamMessage response = await ExchangeAsync(
-                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+                protocolVersion, (ushort)messageType, encodedBody, allowPlainError: true, cancellationToken)
+                .ConfigureAwait(false);
             return new FdoRendezvousResponse(Version, (FdoRendezvousMessageType)response.MessageType, response.Body);
         }
 
@@ -246,7 +277,8 @@ public static class Fdo11Stream
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             FdoCborCodec.StreamMessage response = await ExchangeAsync(
-                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+                protocolVersion, (ushort)messageType, encodedBody, allowPlainError: true, cancellationToken)
+                .ConfigureAwait(false);
             return new FdoDeviceInitializeResponse(
                 Version, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
         }
@@ -256,16 +288,24 @@ public static class Fdo11Stream
             ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
         {
             FdoCborCodec.StreamMessage response = await ExchangeAsync(
-                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+                protocolVersion, (ushort)messageType, encodedBody, allowPlainError: false, cancellationToken)
+                .ConfigureAwait(false);
             return new FdoOwnerResponse(Version, (FdoTo2MessageType)response.MessageType, response.Body);
         }
 
         private async ValueTask<FdoCborCodec.StreamMessage> ExchangeAsync(
-            ushort version, ushort messageType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+            ushort version, ushort messageType, ReadOnlyMemory<byte> body, bool allowPlainError,
+            CancellationToken cancellationToken)
         {
             RequireConnection(stream, version);
             await WriteAsync(stream, messageType, body, cancellationToken).ConfigureAwait(false);
-            return await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+            FdoCborCodec.StreamMessage response = await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+            if (allowPlainError && response.MessageType == FdoMessageTypes.Error)
+            {
+                throw ReadPeerError(response.Body, messageType, FdoTransportFailure.InvalidResponse);
+            }
+
+            return response;
         }
     }
 }

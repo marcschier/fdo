@@ -49,10 +49,13 @@ public enum FdoTransportFailure
 
     /// <summary>The Rendezvous Server redirected the initial TO1 request.</summary>
     RendezvousRedirect = 7,
+
+    /// <summary>The peer ended the exchange with an FDO Error for the preceding message.</summary>
+    PeerError = 8,
 }
 
 /// <summary>
-/// Raised when an FDO HTTP exchange fails below the message layer.
+/// Raised when an FDO transport exchange fails or the peer ends it with an Error message.
 /// </summary>
 [SuppressMessage("Roslynator", "RCS1194", Justification = "A transport failure classification is required.")]
 public sealed class FdoTransportException : Exception
