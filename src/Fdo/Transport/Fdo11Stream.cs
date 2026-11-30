@@ -172,7 +172,8 @@ public static class Fdo11Stream
     }
 
     private static StreamResponse To2Response(FdoOwnerResponse response) =>
-        new((ushort)response.MessageType, response.EncodedBody, response.MessageType == FdoTo2MessageType.Done2);
+        new((ushort)response.MessageType, response.EncodedBody,
+            response.MessageType is FdoTo2MessageType.Done2 or FdoTo2MessageType.Error);
 
     private static async ValueTask ServeAsync(
         Stream stream, IDisposable role, Action? confirm,
@@ -192,6 +193,12 @@ public static class Fdo11Stream
                 }
 
                 response = await handle(request, cancellationToken).ConfigureAwait(false);
+                if (response.Type == FdoMessageTypes.Error && response.Body.IsEmpty)
+                {
+                    throw new FdoTransportException(FdoTransportFailure.PeerError,
+                        "The peer ended the FDO 1.1 stream exchange with an Error.");
+                }
+
                 await WriteAsync(stream, response.Type, response.Body, cancellationToken).ConfigureAwait(false);
                 confirm?.Invoke();
                 previousResponse = response.Type;

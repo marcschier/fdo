@@ -314,7 +314,8 @@ public sealed class FdoHttpServerSession : IDisposable
             admitted = true;
             cancellationToken.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> body = await ReadBodyAsync(request, cancellationToken).ConfigureAwait(false);
-            if (messageType == FdoMessageTypes.Error && _version == FdoProtocolVersion.V11)
+            if (messageType == FdoMessageTypes.Error && _version == FdoProtocolVersion.V11 &&
+                _protocol != FdoProtocolKind.TransferOwnership2)
             {
                 FdoHttpServerResponse acknowledgement = AcknowledgeFdo11Error(body);
                 completed = true;
@@ -436,7 +437,7 @@ public sealed class FdoHttpServerSession : IDisposable
         // to an authenticated request carries the Error body with status 500.
         string authorization = _authorization
             ?? throw new InvalidOperationException("The paired role returned an FDO Error before a session existed.");
-        if (response.Version != 200)
+        if (response.Version != _version.Value)
         {
             throw new InvalidOperationException("The paired role returned an invalid FDO Error.");
         }
@@ -460,9 +461,7 @@ public sealed class FdoHttpServerSession : IDisposable
     }
 
     private bool AcceptsErrorRequest => _authorization is not null &&
-        (_version == FdoProtocolVersion.V11
-            ? _protocol != FdoProtocolKind.TransferOwnership2
-            : _protocol == FdoProtocolKind.TransferOwnership2);
+        (_version == FdoProtocolVersion.V11 || _protocol == FdoProtocolKind.TransferOwnership2);
 
     private FdoHttpServerResponse AcknowledgeFdo11Error(ReadOnlyMemory<byte> body)
     {

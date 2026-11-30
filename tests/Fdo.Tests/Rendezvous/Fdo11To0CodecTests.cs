@@ -128,6 +128,14 @@ public sealed class Fdo11To0CodecTests
 
         await Assert.That(rejected).IsTrue();
         await Assert.That(unprotected.DeviceServiceInfoRequests).IsEqualTo(0);
+
+        ReadOnlyMemory<byte> deviceError = new FdoErrorMessageCodec().Encode(
+            100, (byte)FdoTo2MessageType.ProveOVHdr11, correlationId: 7);
+        FdoOwnerResponse acknowledgment = owner.Process(101, FdoTo2MessageType.Error, deviceError);
+        await Assert.That(acknowledgment.MessageType).IsEqualTo(FdoTo2MessageType.Error);
+        await Assert.That(acknowledgment.EncodedBody.IsEmpty).IsTrue();
+        await Assert.That(Rejects<InvalidOperationException>(() =>
+            owner.Process(101, FdoTo2MessageType.Error, deviceError))).IsTrue();
     }
 
     private static FdoOwnerResponse PlainError(ushort version, FdoTo2MessageType previous) =>

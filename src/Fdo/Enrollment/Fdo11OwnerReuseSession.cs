@@ -37,6 +37,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
     private readonly FdoServiceInfoBatches.Assembler _inventory = new();
     private Phase _phase;
+    private FdoTo2MessageType? _lastResponseType;
     private int _nextEntry;
     private ushort _deviceMessageLimit = ushort.MaxValue;
     private byte[] _ownerNonce = [];
@@ -152,8 +153,21 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             bool completed = false;
             try
             {
+                if (protocolVersion != Version)
+                {
+                    throw new CborContentException("The request does not match the FDO 1.1 Owner turn.");
+                }
+
+                if (messageType == FdoTo2MessageType.Error)
+                {
+                    FdoOwnerResponse acknowledgment = AcceptDeviceError(body);
+                    Close();
+                    completed = true;
+                    return acknowledgment;
+                }
+
                 bool keepalive = _phase == Phase.Done && messageType == FdoTo2MessageType.DeviceServiceInfo11;
-                if (protocolVersion != Version || (messageType != ExpectedRequest() && !keepalive))
+                if (messageType != ExpectedRequest() && !keepalive)
                 {
                     throw new CborContentException("The request does not match the FDO 1.1 Owner turn.");
                 }
@@ -173,6 +187,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                     throw new CborContentException("The Owner response exceeds the Device's message limit.");
                 }
 
+                _lastResponseType = response.MessageType;
                 completed = true;
                 return response;
             }
@@ -182,6 +197,34 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
                 {
                     Close();
                 }
+            }
+        }
+    }
+
+    private FdoOwnerResponse AcceptDeviceError(ReadOnlyMemory<byte> body)
+    {
+        if (_lastResponseType is not { } previous || body.IsEmpty || body.Length > ushort.MaxValue)
+        {
+            throw new CborContentException("The FDO 1.1 Device Error has no preceding response or valid body.");
+        }
+
+        byte[]? opened = _channel?.Open(body);
+        try
+        {
+            FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(
+                opened is null ? body : opened);
+            if (error.PreviousMessageId != (ushort)previous)
+            {
+                throw new CborContentException("The FDO 1.1 Device Error does not name the preceding response.");
+            }
+
+            return Respond(FdoTo2MessageType.Error, ReadOnlyMemory<byte>.Empty);
+        }
+        finally
+        {
+            if (opened is not null)
+            {
+                CryptographicOperations.ZeroMemory(opened);
             }
         }
     }
