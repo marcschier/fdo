@@ -279,7 +279,8 @@ public sealed class Fdo11DeviceReuseSession
         catch (Exception exception) when (exception is CborContentException or CryptographicException or
             FdoCredentialReuseDeniedException or NotSupportedException)
         {
-            await ReportSetupErrorAsync(transport, channel, exception, ownerLimit, cancellationToken)
+            await ReportProtectedErrorAsync(
+                transport, channel, FdoTo2MessageType.SetupDevice11, exception, ownerLimit, cancellationToken)
                 .ConfigureAwait(false);
             throw;
         }
@@ -304,6 +305,17 @@ public sealed class Fdo11DeviceReuseSession
         try
         {
             deviceLimit = codec.DecodeFdo11OwnerReady(ready);
+            if (deviceLimit is < 3)
+            {
+                throw new CborContentException("The Owner's Device ServiceInfo limit is too small.");
+            }
+        }
+        catch (CborContentException exception)
+        {
+            await ReportProtectedErrorAsync(
+                transport, channel, FdoTo2MessageType.OwnerServiceInfoReady11, exception, ownerLimit, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
         finally
         {
@@ -340,9 +352,9 @@ public sealed class Fdo11DeviceReuseSession
         }
     }
 
-    private static async ValueTask ReportSetupErrorAsync(
-        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, Exception failure, int ownerLimit,
-        CancellationToken cancellationToken)
+    private static async ValueTask ReportProtectedErrorAsync(
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, FdoTo2MessageType previous,
+        Exception failure, int ownerLimit, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (transport is not IFdoDeviceErrorTransport errorTransport)
@@ -351,7 +363,7 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
-            FdoErrorCodes.Classify(failure), (byte)FdoTo2MessageType.SetupDevice11, FdoErrorCodes.NewCorrelationId());
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
         if (channel.GetSealedLength(error.Length) <= ownerLimit)
         {
             await errorTransport.SendErrorAsync(Version, channel.Seal(error), cancellationToken).ConfigureAwait(false);
@@ -414,6 +426,13 @@ public sealed class Fdo11DeviceReuseSession
             try
             {
                 exchange.ReceiveOwner(plaintext);
+            }
+            catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+            {
+                await ReportProtectedErrorAsync(
+                    transport, channel, FdoTo2MessageType.OwnerServiceInfo11, exception, ownerLimit, cancellationToken)
+                    .ConfigureAwait(false);
+                throw;
             }
             finally
             {

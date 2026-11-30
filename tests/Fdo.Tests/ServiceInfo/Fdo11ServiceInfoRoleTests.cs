@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Cbor;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -60,6 +61,40 @@ public sealed class Fdo11ServiceInfoRoleTests
         await Assert.That(optIn
             ? owner.ReceivedServiceInfoMetadata?.SequenceEqual(Fields) == true
             : owner.ReceivedServiceInfoMetadata is null).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeviceReportsAuthenticatedMalformedOwnerServiceInfo(bool rejectReady)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        (FdoDeviceInitializeCredential credential, _, ReadOnlyMemory<byte> voucher) = Provision(keys);
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod);
+        using var peer = new ServiceInfoErrorPeer(keys, Fdo11VoucherCodec.Decode(voucher, 0, 0), rejectReady);
+        bool rejected = false;
+        try
+        {
+            await device.RunAsync(peer);
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        FdoTo2MessageType previous = rejectReady
+            ? FdoTo2MessageType.OwnerServiceInfoReady11 : FdoTo2MessageType.OwnerServiceInfo11;
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(peer.ErrorCount).IsEqualTo(1);
+        await Assert.That(peer.Error?.PreviousMessageId).IsEqualTo((byte?)previous);
+        await Assert.That(peer.Error?.ErrorCode).IsEqualTo((ushort?)FdoErrorCodes.MessageBodyError);
+        await Assert.That(device.Done2Authenticated).IsFalse();
     }
 
     [Test]
@@ -133,6 +168,90 @@ public sealed class Fdo11ServiceInfoRoleTests
         public ValueTask<ReadOnlyMemory<byte>> ComputeAsync(
             ReadOnlyMemory<byte> encodedHeaderContents, CancellationToken cancellationToken) =>
             ValueTask.FromResult<ReadOnlyMemory<byte>>(HMACSHA256.HashData(bytes, encodedHeaderContents.Span));
+    }
+
+    private sealed class ServiceInfoErrorPeer(
+        AuthenticationFixture keys, Fdo11VoucherCodec.Voucher voucher, bool rejectReady) :
+        IFdoDeviceTransport, IFdoDeviceErrorTransport, IDisposable
+    {
+        private readonly FdoEcdhKeyExchange _exchange =
+            FdoEcdhKeyExchange.Create(FdoKeyExchangeSuite.Ecdh256, FdoEcdhParty.Owner);
+        private readonly byte[] _nonce = RandomNumberGenerator.GetBytes(16);
+        private IFdoTo2PairedChannel? _channel;
+        public FdoErrorMessageCodec.ErrorMessage? Error { get; private set; }
+        public int ErrorCount { get; private set; }
+
+        public ValueTask<FdoOwnerResponse> SendAsync(
+            ushort protocolVersion, FdoTo2MessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Fdo11VoucherHeader header = voucher.Header;
+            FdoOwnerResponse response = messageType switch
+            {
+                FdoTo2MessageType.HelloDevice11 => Respond(FdoTo2MessageType.ProveOVHdr11,
+                    Fdo11To2OwnerProofCodec.Encode(voucher, encodedBody, _nonce,
+                        Fdo11To2HelloCodec.Decode(encodedBody).SignatureInfo, _exchange.ExportParameter(),
+                        ushort.MaxValue, FdoHashAlgorithm.Sha256, keys.Voucher.Manufacturer)),
+                FdoTo2MessageType.ProveDevice11 => Respond(FdoTo2MessageType.SetupDevice11, Setup(encodedBody)),
+                FdoTo2MessageType.DeviceServiceInfoReady11 => Respond(FdoTo2MessageType.OwnerServiceInfoReady11,
+                    ProtectedReply(encodedBody, rejectReady
+                        ? new byte[] { 0x80 } : new FdoTo2ServiceInfoCodec().EncodeFdo11OwnerReady(1300))),
+                FdoTo2MessageType.DeviceServiceInfo11 when !rejectReady => Respond(
+                    FdoTo2MessageType.OwnerServiceInfo11, ProtectedReply(encodedBody, new byte[] { 0x80 })),
+                _ => throw new InvalidOperationException("The Device continued after the malformed response.")
+            };
+            return ValueTask.FromResult(response);
+
+            FdoOwnerResponse Respond(FdoTo2MessageType type, ReadOnlyMemory<byte> body) =>
+                new(protocolVersion, type, body);
+
+            ReadOnlyMemory<byte> Setup(ReadOnlyMemory<byte> body)
+            {
+                Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
+                    body, header.DeviceGuid.Span, _nonce, keys.DeviceSigningKey, FdoCoseSignatureAlgorithm.ES256);
+                _channel = Fdo11To2Protection.Create(
+                    FdoTo2PairedRole.Owner, FdoCoseAeadAlgorithm.A128Gcm, _exchange, proof.KeyExchange.Span);
+                return _channel.Seal(Fdo11To2SetupCodec.Sign(header.RendezvousInfo, header.DeviceGuid.Span,
+                    proof.SetupNonce.Span, keys.Voucher.Manufacturer));
+            }
+        }
+
+        private ReadOnlyMemory<byte> ProtectedReply(ReadOnlyMemory<byte> request, ReadOnlyMemory<byte> body)
+        {
+            IFdoTo2PairedChannel channel = _channel ?? throw new InvalidOperationException("No protected channel.");
+            CryptographicOperations.ZeroMemory(channel.Open(request));
+            return channel.Seal(body);
+        }
+
+        public ValueTask SendErrorAsync(
+            ushort protocolVersion, ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (protocolVersion != 101)
+            {
+                throw new InvalidOperationException("The Device sent an Error with the wrong version.");
+            }
+
+            IFdoTo2PairedChannel channel = _channel ?? throw new InvalidOperationException("No protected channel.");
+            byte[] plaintext = channel.Open(encodedBody);
+            try
+            {
+                Error = new FdoErrorMessageCodec().DecodeFdo11(plaintext);
+                ErrorCount++;
+                return ValueTask.CompletedTask;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
+        }
+
+        public void Dispose()
+        {
+            _channel?.Dispose();
+            _exchange.Dispose();
+        }
     }
 
     private sealed class ReplacementHost(bool rejectCommit) :
