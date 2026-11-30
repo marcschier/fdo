@@ -105,14 +105,16 @@ public sealed class Fdo11ServiceInfoExchangeTests
     }
 
     [Test]
-    public async Task UnconfiguredDeviceRejectsOwnerApplicationModules()
+    public async Task UnconfiguredDeviceAcknowledgesThatApplicationModulesAreUnavailable()
     {
         using var device = new Exchange.Device(Nonce, Limits, DeviceMetadata);
         _ = device.CreateDeviceMessage();
 
-        await Assert.That(Throws<NotSupportedException>(() =>
-            device.ReceiveOwner(OwnerMessage([Activation("status", true)])))).IsTrue();
-        await Assert.That(Throws<InvalidOperationException>(() => _ = device.CreateDeviceMessage())).IsTrue();
+        device.ReceiveOwner(OwnerMessage([Activation("status", true)]));
+        var response = Codec.DecodeFdo11Device(device.CreateDeviceMessage());
+
+        await AssertActivation(response.ServiceInfo.Single(), "status", false);
+        await Assert.That(device.IsDone).IsFalse();
     }
 
     [Test]

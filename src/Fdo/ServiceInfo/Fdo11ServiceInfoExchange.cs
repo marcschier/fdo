@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Formats.Cbor;
 using System.Text;
-using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
@@ -83,10 +82,11 @@ internal static class Fdo11ServiceInfoExchange
                 names.Add(_module);
             }
 
-            if (modules is not null)
+            if (_module is null)
             {
-                _dispatch = new Fdo11ServiceInfoDispatch.Device(modules);
-                foreach (KeyValuePair<string, IFdo11DeviceServiceInfoModule> entry in modules)
+                IReadOnlyList<KeyValuePair<string, IFdo11DeviceServiceInfoModule>> configured = modules ?? [];
+                _dispatch = new Fdo11ServiceInfoDispatch.Device(configured);
+                foreach (KeyValuePair<string, IFdo11DeviceServiceInfoModule> entry in configured)
                 {
                     names.Add(entry.Key);
                 }
@@ -126,11 +126,6 @@ internal static class Fdo11ServiceInfoExchange
         {
             FdoTo2ServiceInfoCodec.OwnerServiceInfo message = _wire.State.RecordOwner(plaintext);
             _wire.Append(message.ServiceInfo);
-            if (_module is null && _dispatch is null && message.ServiceInfo.Count != 0)
-            {
-                throw new NotSupportedException("This FDO 1.1 Device session accepts no Owner modules.");
-            }
-
             if (!message.IsMoreServiceInfo && _wire.Inbound.Count != 0)
             {
                 _wire.Consume(entries =>
