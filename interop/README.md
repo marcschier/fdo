@@ -16,8 +16,10 @@ bash interop/run-go-peer.sh "$PWD/bin/interop-v11" --fdo11-di
 
 The probe reports `version=101 phase=DI outcome=complete` only after it
 installs the fixture credential. It does not follow the voucher's
-rendezvous instructions in this mode. This fixture has not been run;
-the [coverage matrix](../docs/Fdo11Coverage.md) tracks the evidence still needed.
+rendezvous instructions in this mode. The **Go peer interoperability**
+workflow runs this DI fixture and the adapted 2.0 exchange as separate jobs
+with separate logs. The [coverage matrix](../docs/Fdo11Coverage.md) tracks
+the evidence still needed.
 
 ## FDO 2.0 adapted fixture
 

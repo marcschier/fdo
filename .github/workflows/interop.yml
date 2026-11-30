@@ -14,8 +14,21 @@ concurrency:
 
 jobs:
   peer:
+    name: ${{ matrix.fixture.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture:
+          - name: FDO 2.0 adapted peer
+            id: fdo20
+            builder: build-go-peer.sh
+            mode: ''
+          - name: FDO 1.1 upstream peer (DI)
+            id: fdo11-di
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-di
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,15 +44,24 @@ jobs:
           go-version: '1.26.10'
           cache: false
       - name: Build pinned peer and probe
+        env:
+          PEER_BUILDER: ${{ matrix.fixture.builder }}
         run: |
-          bash interop/build-go-peer.sh "$PWD/bin/interop/fdo-go-peer"
+          bash "interop/$PEER_BUILDER" "$PWD/bin/interop/fdo-go-peer"
           dotnet publish interop/Fdo.PeerProbe -c Release -o bin/interop/probe
       - name: Run isolated peer exchange
-        run: bash interop/run-go-peer.sh "$PWD/bin/interop" 2>&1 | tee interop-result.log
         shell: bash
+        env:
+          PEER_MODE: ${{ matrix.fixture.mode }}
+        run: |
+          args=("$PWD/bin/interop")
+          if [[ -n "$PEER_MODE" ]]; then
+            args+=("$PEER_MODE")
+          fi
+          bash interop/run-go-peer.sh "${args[@]}" 2>&1 | tee interop-result.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && hashFiles('interop-result.log') != ''
         with:
-          name: interop-result
+          name: interop-result-${{ matrix.fixture.id }}
           path: interop-result.log
           retention-days: 7
