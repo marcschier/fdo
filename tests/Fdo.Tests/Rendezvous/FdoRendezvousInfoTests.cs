@@ -41,6 +41,26 @@ public sealed class FdoRendezvousInfoTests
     }
 
     [Test]
+    [Arguments(3, "tcp")]
+    [Arguments(4, "tls")]
+    public async Task Fdo11BareStreamDiscoveryRequiresAnExplicitDevicePort(int protocol, string scheme)
+    {
+        byte[] encoded = Info([Dns("stream.example"), Unsigned(12, (ulong)protocol), Unsigned(3, 8123)]);
+        FdoRendezvousDirectiveSet device =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        FdoRendezvousDirectiveSet owner =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        await Assert.That(device.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo($"{scheme}://stream.example:8123/");
+        await Assert.That(owner.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://stream.example/");
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ParseFdo11Directives(
+            Info([Dns("stream.example"), Unsigned(12, (ulong)protocol)]),
+            FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
     public async Task Fdo11DoesNotTreatAnUnsupportedBypassAsRegularDeviceDiscovery()
     {
         byte[] encoded = WriteInfo(true, [new Instruction(14, []), Dns("device.example")]);

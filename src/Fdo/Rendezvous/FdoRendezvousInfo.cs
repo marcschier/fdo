@@ -23,7 +23,7 @@ public sealed class FdoRendezvousServerCandidate
     /// <summary>The zero-based position of the directive in RendezvousInfo.</summary>
     public int DirectiveIndex { get; }
 
-    /// <summary>The HTTP or HTTPS base address to consider under host policy.</summary>
+    /// <summary>The base address to consider under host policy.</summary>
     public Uri BaseAddress { get; }
 }
 
@@ -150,11 +150,13 @@ public static class FdoRendezvousInfo
         FdoRendezvousProtocol protocol) =>
         new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true));
 
-    /// <summary>Reads version-101 HTTP and HTTPS rendezvous directives in wire order.</summary>
+    /// <summary>Reads version-101 HTTP, HTTPS, TCP and TLS rendezvous directives in wire order.</summary>
     /// <remarks>
     /// The endpoints are untrusted and do not authorize a connection. Device-only
     /// and Owner-only markers select the role, and explicit delays are retained for
     /// the host. This parser does not require the FDO 2.0 local DNS directive.
+    /// Bare streams use the <c>tcp</c> or <c>tls</c> URI scheme and require an
+    /// explicit port; open them using the host's stream transport, not HTTP.
     /// Unsupported applicable instructions, including certificate pins and bypass,
     /// are rejected rather than ignored.
     /// </remarks>
@@ -321,9 +323,9 @@ public static class FdoRendezvousInfo
                         break;
                     case 12 when protocol == FdoRendezvousProtocol.DeviceLookup:
                         ulong selected = ReadUnsigned(value);
-                        if (selected > 2)
+                        if (selected > (fdo11 ? 4u : 2u))
                         {
-                            throw new NotSupportedException("The Device rendezvous protocol is not HTTP or HTTPS.");
+                            throw new NotSupportedException("The Device rendezvous protocol is unsupported.");
                         }
 
                         deviceProtocol = (byte)selected;
@@ -358,12 +360,9 @@ public static class FdoRendezvousInfo
                 hasLocal = true;
             }
 
-            bool https = protocol == FdoRendezvousProtocol.OwnerRegistration ||
-                SelectDeviceHttps(deviceProtocol, devicePort, fdo11);
-            ushort port = protocol == FdoRendezvousProtocol.OwnerRegistration
-                ? ownerPort ?? 443
-                : devicePort ?? (https ? (ushort)443 : (ushort)80);
-            string scheme = https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
+            (string scheme, ushort port) = protocol == FdoRendezvousProtocol.OwnerRegistration
+                ? (Uri.UriSchemeHttps, ownerPort ?? 443)
+                : SelectDeviceEndpoint(deviceProtocol, devicePort, fdo11);
             var candidates = new List<FdoRendezvousServerCandidate>(2);
             if (dns is not null)
             {
@@ -433,16 +432,27 @@ public static class FdoRendezvousInfo
         return Parse(header.RendezvousInfo, protocol);
     }
 
-    private static bool SelectDeviceHttps(byte? protocol, ushort? port, bool fdo11) => protocol switch
+    private static (string Scheme, ushort Port) SelectDeviceEndpoint(byte? protocol, ushort? port, bool fdo11)
     {
-        0 or 2 => true,
-        1 => false,
-        null when fdo11 => true,
-        null when port is null or 443 => true,
-        null when port == 80 => false,
-        null => throw new NotSupportedException("A nonstandard Device port requires an explicit HTTP or HTTPS protocol."),
-        _ => throw new NotSupportedException("The Device rendezvous protocol is not HTTP or HTTPS."),
-    };
+        if (fdo11 && protocol is 3 or 4)
+        {
+            return (protocol == 3 ? "tcp" : "tls",
+                port ?? throw new CborContentException("A bare stream rendezvous directive requires a Device port."));
+        }
+
+        bool https = protocol switch
+        {
+            0 or 2 => true,
+            1 => false,
+            null when fdo11 => true,
+            null when port is null or 443 => true,
+            null when port == 80 => false,
+            null => throw new NotSupportedException(
+                "A nonstandard Device port requires an explicit HTTP or HTTPS protocol."),
+            _ => throw new NotSupportedException("The Device rendezvous protocol is not HTTP or HTTPS."),
+        };
+        return (https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp, port ?? (https ? (ushort)443 : (ushort)80));
+    }
 
     private static int ReadArray(CborReader reader, int maxCount)
     {
