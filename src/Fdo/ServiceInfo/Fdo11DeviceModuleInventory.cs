@@ -12,7 +12,7 @@ namespace Fdo.ServiceInfo;
 internal static class Fdo11DeviceModuleInventory
 {
     /// <summary>
-    /// Writes the required metadata and module count. The caller follows it
+    /// Writes the metadata and module count. The caller follows it
     /// with ranges from <see cref="EncodeModuleRange"/> and applies the wire-size limit.
     /// </summary>
     /// <param name="metadata">The host's Device inventory metadata.</param>
@@ -21,10 +21,11 @@ internal static class Fdo11DeviceModuleInventory
     public static IReadOnlyList<Entry> EncodeMetadata(FdoDeviceMetadata metadata, int moduleCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(moduleCount);
+        RequireOneSerialNumber(metadata);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteUInt32((uint)moduleCount);
-        return
+        var entries = new List<Entry>
         [
             new Entry("devmod:active", new byte[] { 0xF5 }),
             TextEntry("devmod:os", metadata.Os),
@@ -35,6 +36,37 @@ internal static class Fdo11DeviceModuleInventory
             TextEntry("devmod:bin", metadata.BinaryFormats),
             new Entry("devmod:nummodules", writer.Encode()),
         ];
+        if (metadata.BinarySerialNumber is { } serial)
+        {
+            writer.Reset();
+            writer.WriteByteString(serial.Span);
+            entries.Add(new Entry("devmod:sn", writer.Encode()));
+        }
+
+        AddText("devmod:sn", metadata.SerialNumber);
+        AddText("devmod:pathsep", metadata.PathSeparator);
+        AddText("devmod:nl", metadata.Newline);
+        AddText("devmod:tmp", metadata.TemporaryDirectory);
+        AddText("devmod:dir", metadata.InstallationDirectory);
+        AddText("devmod:progenv", metadata.ProgrammingEnvironments);
+        AddText("devmod:mudurl", metadata.MudUrl);
+        return entries;
+
+        void AddText(string key, string? value)
+        {
+            if (value is not null)
+            {
+                entries.Add(TextEntry(key, value));
+            }
+        }
+    }
+
+    public static void RequireOneSerialNumber(FdoDeviceMetadata metadata)
+    {
+        if (metadata.SerialNumber is not null && metadata.BinarySerialNumber is not null)
+        {
+            throw new ArgumentException("Specify either a text or a binary devmod serial number.", nameof(metadata));
+        }
     }
 
     /// <summary>Writes one indexed range of module names for an initial ServiceInfo message.</summary>

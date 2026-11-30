@@ -32,6 +32,62 @@ public sealed class Fdo11DeviceModuleInventoryTests
     }
 
     [Test]
+    [Arguments(false, "63534E31")]
+    [Arguments(true, "4200FF")]
+    public async Task InitialInventoryWritesStandardOptionalFieldsWithTheSelectedSerialType(
+        bool binary, string encodedSerial)
+    {
+        var metadata = new FdoDeviceMetadata("Linux", "arm64", "1", "test", ":", "arm64")
+        {
+            SerialNumber = binary ? null : "SN1",
+            BinarySerialNumber = binary ? new ReadOnlyMemory<byte>(new byte[] { 0x00, 0xFF }) : null,
+            PathSeparator = "/",
+            Newline = "\r\n",
+            TemporaryDirectory = "/tmp/",
+            InstallationDirectory = "/opt/device/",
+            ProgrammingEnvironments = "bin:py3",
+            MudUrl = "https://device.example/mud.json",
+        };
+        var entries = new List<Entry>(Fdo11DeviceModuleInventory.EncodeMetadata(metadata, 1));
+        entries.Add(Fdo11DeviceModuleInventory.EncodeModuleRange(["devmod"], 0, 1));
+
+        await Assert.That(Convert.ToHexString(entries.Single(entry => entry.Key == "devmod:sn").EncodedValue.Span))
+            .IsEqualTo(encodedSerial);
+        await Assert.That(ReadText("pathsep")).IsEqualTo("/");
+        await Assert.That(ReadText("nl")).IsEqualTo("\r\n");
+        await Assert.That(ReadText("tmp")).IsEqualTo("/tmp/");
+        await Assert.That(ReadText("dir")).IsEqualTo("/opt/device/");
+        await Assert.That(ReadText("progenv")).IsEqualTo("bin:py3");
+        await Assert.That(ReadText("mudurl")).IsEqualTo("https://device.example/mud.json");
+        await Assert.That(Fdo11DeviceModuleInventory.Read(entries, 1).Single()).IsEqualTo("devmod");
+
+        string ReadText(string name) =>
+            new CborReader(entries.Single(entry => entry.Key == "devmod:" + name).EncodedValue).ReadTextString();
+    }
+
+    [Test]
+    public async Task InitialInventoryRejectsSimultaneousTextAndBinarySerialNumbers()
+    {
+        var metadata = new FdoDeviceMetadata("Linux", "arm64", "1", "test", ":", "arm64")
+        {
+            SerialNumber = "SN1",
+            BinarySerialNumber = new byte[] { 1 },
+        };
+
+        bool rejected = false;
+        try
+        {
+            _ = Fdo11DeviceModuleInventory.EncodeMetadata(metadata, 1);
+        }
+        catch (ArgumentException exception) when (exception.ParamName == nameof(metadata))
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+    }
+
+    [Test]
     public async Task InitialInventoryAssemblesRangesInIndexOrderAndAcceptsAnOptionalBinarySerial()
     {
         List<Entry> entries = Metadata();

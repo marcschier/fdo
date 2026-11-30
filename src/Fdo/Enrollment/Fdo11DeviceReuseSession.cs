@@ -92,6 +92,7 @@ public sealed class Fdo11DeviceReuseSession
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(attestationKey);
         ArgumentNullException.ThrowIfNull(metadata);
+        Fdo11DeviceModuleInventory.RequireOneSerialNumber(metadata);
         if (bypassDirectiveIndex is null)
         {
             ArgumentNullException.ThrowIfNull(redirect);
@@ -134,7 +135,9 @@ public sealed class Fdo11DeviceReuseSession
         _credential = credential;
         _redirect = redirect;
         _attestationKey = attestationKey;
-        _metadata = metadata;
+        _metadata = metadata.BinarySerialNumber is { } serial
+            ? metadata with { BinarySerialNumber = new ReadOnlyMemory<byte>(serial.ToArray()) }
+            : metadata;
         _replacementHandler = replacementHandler;
     }
 

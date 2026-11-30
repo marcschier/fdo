@@ -18,6 +18,7 @@ using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
+using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
@@ -1104,7 +1105,11 @@ public sealed class Fdo11To0CodecTests
         Fdo11CipherSuite cipher)
     {
         using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var host = new ReplacementFixture();
+        using var deviceJournal = new DurableRoleJournal();
+        using var ownerJournal = new DurableRoleJournal();
+        DurableRoleJournal.Writer deviceWriter = deviceJournal.FenceAndOpen();
+        DurableRoleJournal.Writer ownerWriter = ownerJournal.FenceAndOpen();
+        var host = new ReplacementFixture(deviceWriter, ownerWriter);
         using var owner = new Fdo11OwnerReplacementSession(
             transferred.EncodedVoucher, keys.Voucher.FinalOwner, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host);
@@ -1131,13 +1136,39 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(voucher.Header.DeviceGuid.Span.SequenceEqual(header.DeviceGuid.Span)).IsFalse();
         bool available = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? completed);
         await Assert.That(available).IsEqualTo(!tamperDone2);
-        FdoDeviceInitializeCredential? recovered = await host.RehydrateAsync(completed);
+        if (completed is not null)
+        {
+            deviceWriter.Record(
+                completed.RunId, "done2", Convert.ToHexString(completed.EncodedVoucherHeaderTag.Span), 2);
+        }
+
+        deviceJournal.FenceAndOpen();
+        ownerJournal.FenceAndOpen();
+        await Assert.That(Rejects<InvalidOperationException>(() =>
+            deviceWriter.Record(device.RunId, "done2", Convert.ToHexString(stagedTag.Span), 2))).IsTrue();
+        await Assert.That(Rejects<InvalidOperationException>(() =>
+            ownerWriter.Record(
+                committed.RunId, "commit", Convert.ToHexString(committed.EncodedVoucher.Span), 0))).IsTrue();
+        DurableRoleJournal.Effect[] deviceRecords = deviceJournal.ReadEffects();
+        DurableRoleJournal.Effect[] ownerRecords = ownerJournal.ReadEffects();
+        await Assert.That(deviceRecords.Length).IsEqualTo(tamperDone2 ? 2 : 3);
+        await Assert.That(ownerRecords.Length).IsEqualTo(1);
+        await Assert.That(Array.TrueForAll(deviceRecords, record => record.RunId == device.RunId)).IsTrue();
+        await Assert.That(ownerRecords[0].RunId).IsEqualTo(owner.RunId);
+        byte[] retainedVoucher = ReadEffect(ownerRecords, "commit");
+        FdoDeviceInitializeCredential? recovered = await Fdo11ReplacementRecovery.RehydrateAuthorizedAsync(
+            deviceRecords[0].RunId, ReadEffect(deviceRecords, "stage"), ReadEffect(deviceRecords, "activate"),
+            ReadEffect(deviceRecords, "done2"), retainedVoucher, host.ReopenSecret());
         await Assert.That(recovered is not null).IsEqualTo(!tamperDone2);
         if (recovered is not null)
         {
             await Assert.That(ReferenceEquals(recovered.VoucherHmacSecret, completed!.VoucherHmacSecret)).IsFalse();
-            await CheckResaleAsync(keys, owner2, committed.EncodedVoucher, voucher.Header, recovered);
+            await CheckResaleAsync(keys, owner2, retainedVoucher, voucher.Header, recovered);
         }
+
+        static byte[] ReadEffect(DurableRoleJournal.Effect[] records, string operation) =>
+            Array.Find(records, record => record.Operation == operation) is { } effect
+                ? Convert.FromHexString(effect.Input) : [];
     }
 
     private static CborTag? ExpectedSetupTag(Fdo11CipherSuite cipher) =>
@@ -1240,12 +1271,12 @@ public sealed class Fdo11To0CodecTests
         }
     }
 
-    private sealed class ReplacementFixture : IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
+    private sealed class ReplacementFixture(
+        DurableRoleJournal.Writer? deviceWriter = null, DurableRoleJournal.Writer? ownerWriter = null) :
+        IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
     {
         private readonly FixtureHmac _secret = new(RandomNumberGenerator.GetBytes(32));
         private FdoDeviceReplacementCredential? _staged;
-        private ReadOnlyMemory<byte> _activeHeader;
-        private ReadOnlyMemory<byte> _committedVoucher;
         private bool _activated;
 
         public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
@@ -1254,6 +1285,8 @@ public sealed class Fdo11To0CodecTests
 
         public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
         {
+            deviceWriter?.Record(credential.Proposal.RunId, "stage",
+                Convert.ToHexString(credential.Proposal.EncodedVoucherHeaderTag.Span), 0);
             _staged = credential;
             return ValueTask.CompletedTask;
         }
@@ -1264,7 +1297,8 @@ public sealed class Fdo11To0CodecTests
             _activated = ReferenceEquals(_staged, credential);
             if (_activated)
             {
-                _activeHeader = credential.Proposal.EncodedVoucherHeaderTag.ToArray();
+                deviceWriter?.Record(credential.Proposal.RunId, "activate",
+                    Convert.ToHexString(credential.Proposal.EncodedVoucherHeaderTag.Span), 1);
             }
 
             return ValueTask.CompletedTask;
@@ -1278,15 +1312,11 @@ public sealed class Fdo11To0CodecTests
                 throw new InvalidOperationException("Device activation must precede the matching Owner commit.");
             }
 
-            _committedVoucher = replacement.EncodedVoucher.ToArray();
+            ownerWriter?.Record(replacement.RunId, "commit", Convert.ToHexString(replacement.EncodedVoucher.Span), 0);
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask<FdoDeviceInitializeCredential?> RehydrateAsync(FdoDeviceInitializeCredential? completed) =>
-            Fdo11ReplacementRecovery.RehydrateAuthorizedAsync(
-                _staged!.Proposal.RunId, _staged.Proposal.EncodedVoucherHeaderTag.ToArray(),
-                _activeHeader, completed?.EncodedVoucherHeaderTag ?? default, _committedVoucher,
-                new FixtureHmac((byte[])_secret.Bytes.Clone()));
+        public IFdoDeviceInitializeHmacSecret ReopenSecret() => new FixtureHmac((byte[])_secret.Bytes.Clone());
     }
 
     private sealed class FixtureHmac(
