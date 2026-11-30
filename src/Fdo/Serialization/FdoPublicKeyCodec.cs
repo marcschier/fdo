@@ -385,6 +385,7 @@ public sealed class FdoPublicKeyCodec
     /// <param name="certificates">The ordered chain, beginning with an end-entity RSA certificate.</param>
     /// <param name="restricted">Whether a PKCS#1 key must use the RSA2048RESTR parameters.</param>
     /// <remarks>The leaf determines whether the key uses PKCS#1 or PSS. Encoding does not establish trust.</remarks>
+    /// <exception cref="CryptographicException">The leaf does not contain the requested RSA key.</exception>
     public ReadOnlyMemory<byte> EncodeFdo11RsaCertificateChain(
         IReadOnlyList<ReadOnlyMemory<byte>> certificates, bool restricted = false)
     {
