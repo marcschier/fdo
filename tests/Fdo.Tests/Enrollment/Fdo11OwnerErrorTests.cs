@@ -3,6 +3,8 @@
 using System;
 using System.Formats.Cbor;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -204,26 +206,8 @@ public sealed class Fdo11OwnerErrorTests
         (IFdoTo2PairedChannel opened, ReadOnlyMemory<byte> ownerNonce) = await OpenChannelAsync(
             transport, guid, keys.DeviceSigningKey, ushort.MaxValue, timeout.Token);
         using IFdoTo2PairedChannel channel = opened;
-        var codec = new FdoTo2ServiceInfoCodec();
-        FdoOwnerResponse ready = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfoReady11,
-            channel.Seal(codec.EncodeFdo11DeviceReady(null, 1300)), timeout.Token);
-        ushort? limit = codec.DecodeFdo11OwnerReady(channel.Open(ready.EncodedBody));
-        var bounds = new Fdo11ServiceInfoExchange.Limits(limit ?? 1300, 1300, ushort.MaxValue, ushort.MaxValue,
-            channel.GetSealedLength);
-        using var info = new Fdo11ServiceInfoExchange.Device(
-            ownerNonce, bounds, new FdoDeviceMetadata("test", "test", "1", "fixture", ":", "elf"));
-        while (!info.IsDone)
-        {
-            FdoOwnerResponse reply = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfo11,
-                channel.Seal(info.CreateDeviceMessage()), timeout.Token);
-            info.ReceiveOwner(channel.Open(reply.EncodedBody));
-        }
-
-        FdoOwnerResponse done2 = await transport.SendAsync(101, FdoTo2MessageType.Done11,
-            channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(ownerNonce)), timeout.Token);
+        await CompleteExchangeAsync(transport, channel, ownerNonce, ushort.MaxValue, timeout.Token);
         await serving;
-        await Assert.That(done2.MessageType).IsEqualTo(FdoTo2MessageType.Done2);
-        CryptographicOperations.ZeroMemory(channel.Open(done2.EncodedBody));
         ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
             FdoErrorCodes.InvalidMessageError, (byte)previous, 1);
         byte[] body = (protect ? channel.Seal(error) : error).ToArray();
@@ -275,6 +259,104 @@ public sealed class Fdo11OwnerErrorTests
                 ContentLength = body.Length,
                 Body = stream,
             }, timeout.Token);
+        }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task StreamOwnerReadsOneProtectedDone2ErrorWithoutReply(bool report, bool finishWriting)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using Fdo11OwnerReuseSession owner = CreateOwner(keys, out ReadOnlyMemory<byte> guid);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, timeout.Token);
+        await using NetworkStream stream = client.GetStream();
+        using TcpClient server = await listener.AcceptTcpClientAsync(timeout.Token);
+        Task<FdoTransportFailure?> serving = ServeAsync();
+        var transport = new StreamDeviceTransport(stream);
+        const ushort frameLimit = Fdo11StreamFraming.MaxTokenlessTo2BodySize;
+        (IFdoTo2PairedChannel opened, ReadOnlyMemory<byte> ownerNonce) = await OpenChannelAsync(
+            transport, guid, keys.DeviceSigningKey, frameLimit, timeout.Token);
+        using IFdoTo2PairedChannel channel = opened;
+        await CompleteExchangeAsync(transport, channel, ownerNonce, frameLimit, timeout.Token);
+        if (report)
+        {
+            ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+                FdoErrorCodes.InvalidMessageError, (byte)FdoTo2MessageType.Done2, 1);
+            await Fdo11StreamFraming.WriteAsync(
+                stream, FdoMessageTypes.Error, null, channel.Seal(error), timeout.Token);
+        }
+
+        if (finishWriting)
+        {
+            client.Client.Shutdown(SocketShutdown.Send);
+        }
+
+        FdoTransportFailure? expected = report ? FdoTransportFailure.PeerError : null;
+        await Assert.That(await serving).IsEqualTo(expected);
+        await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
+
+        async Task<FdoTransportFailure?> ServeAsync()
+        {
+            await using NetworkStream peer = server.GetStream();
+            try
+            {
+                TimeSpan window = finishWriting ? TimeSpan.FromSeconds(10) : TimeSpan.FromMilliseconds(100);
+                await Fdo11Stream.ServeOwnerReuseAsync(owner, peer, window, timeout.Token);
+                return null;
+            }
+            catch (FdoTransportException exception)
+            {
+                return exception.Failure;
+            }
+        }
+    }
+
+    private static async Task CompleteExchangeAsync(
+        IFdoDeviceTransport transport, IFdoTo2PairedChannel channel, ReadOnlyMemory<byte> ownerNonce,
+        ushort limit, CancellationToken cancellationToken)
+    {
+        var codec = new FdoTo2ServiceInfoCodec();
+        FdoOwnerResponse ready = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfoReady11,
+            channel.Seal(codec.EncodeFdo11DeviceReady(null, 1300)), cancellationToken);
+        ushort? ownerLimit = codec.DecodeFdo11OwnerReady(channel.Open(ready.EncodedBody));
+        var bounds = new Fdo11ServiceInfoExchange.Limits(ownerLimit ?? 1300, 1300, limit, limit,
+            channel.GetSealedLength);
+        using var info = new Fdo11ServiceInfoExchange.Device(
+            ownerNonce, bounds, new FdoDeviceMetadata("test", "test", "1", "fixture", ":", "elf"));
+        while (!info.IsDone)
+        {
+            FdoOwnerResponse reply = await transport.SendAsync(101, FdoTo2MessageType.DeviceServiceInfo11,
+                channel.Seal(info.CreateDeviceMessage()), cancellationToken);
+            info.ReceiveOwner(channel.Open(reply.EncodedBody));
+        }
+
+        FdoOwnerResponse done2 = await transport.SendAsync(101, FdoTo2MessageType.Done11,
+            channel.Seal(FdoTo2CompletionCodec.EncodeFdo11Completion(ownerNonce)), cancellationToken);
+        await Assert.That(done2.MessageType).IsEqualTo(FdoTo2MessageType.Done2);
+        CryptographicOperations.ZeroMemory(channel.Open(done2.EncodedBody));
+    }
+
+    private sealed class StreamDeviceTransport(Stream stream) : IFdoDeviceTransport
+    {
+        public async ValueTask<FdoOwnerResponse> SendAsync(
+            ushort protocolVersion, FdoTo2MessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            await Fdo11StreamFraming.WriteAsync(stream, (ushort)messageType, null, encodedBody, cancellationToken);
+            FdoCborCodec.StreamMessage response = await Fdo11StreamFraming.ReadAsync(stream, cancellationToken)
+                ?? throw new EndOfStreamException("The fixture Owner did not respond.");
+            return new FdoOwnerResponse(protocolVersion, (FdoTo2MessageType)response.MessageType, response.Body);
         }
     }
 

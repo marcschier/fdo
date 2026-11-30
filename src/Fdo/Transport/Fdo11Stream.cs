@@ -57,7 +57,18 @@ public static class Fdo11Stream
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     /// <exception cref="InvalidOperationException">The Rendezvous session already completed.</exception>
     public static ValueTask ServeRendezvousAsync(
-        FdoRendezvousServerSession server, Stream stream, CancellationToken cancellationToken = default)
+        FdoRendezvousServerSession server, Stream stream, CancellationToken cancellationToken = default) =>
+        ServeRendezvousAsync(server, stream, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Serves TO0 or TO1 and optionally waits for one Error after the final response.</summary>
+    /// <param name="server">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted duplex stream. It must honor read cancellation.</param>
+    /// <param name="finalErrorWindow">The maximum wait for a final Error, or zero to return immediately.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="InvalidOperationException">The Rendezvous session already completed.</exception>
+    public static ValueTask ServeRendezvousAsync(
+        FdoRendezvousServerSession server, Stream stream, TimeSpan finalErrorWindow,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(server);
         RequireConnection(stream, server.WireVersion);
@@ -75,7 +86,7 @@ public static class Fdo11Stream
                 bool final = response.MessageType is FdoRendezvousMessageType.AcceptOwner or
                     FdoRendezvousMessageType.Redirect;
                 return new StreamResponse((ushort)response.MessageType, response.EncodedBody, final);
-            }, allowPlainError: true, cancellationToken);
+            }, allowPlainError: true, finalErrorWindow, cancellationToken);
     }
 
     /// <summary>Runs Device Initialize on a stream already authorized for manufacturing by the host.</summary>
@@ -96,7 +107,18 @@ public static class Fdo11Stream
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     /// <exception cref="InvalidOperationException">The Manufacturer session already completed.</exception>
     public static ValueTask ServeManufacturerAsync(
-        FdoManufacturerInitializeSession manufacturer, Stream stream, CancellationToken cancellationToken = default)
+        FdoManufacturerInitializeSession manufacturer, Stream stream, CancellationToken cancellationToken = default) =>
+        ServeManufacturerAsync(manufacturer, stream, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Serves Device Initialize and optionally waits for one Error after Done.</summary>
+    /// <param name="manufacturer">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted duplex stream. It must honor read cancellation.</param>
+    /// <param name="finalErrorWindow">The maximum wait for a final Error, or zero to return immediately.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="InvalidOperationException">The Manufacturer session already completed.</exception>
+    public static ValueTask ServeManufacturerAsync(
+        FdoManufacturerInitializeSession manufacturer, Stream stream, TimeSpan finalErrorWindow,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manufacturer);
         RequireConnection(stream, manufacturer.WireVersion);
@@ -113,7 +135,7 @@ public static class Fdo11Stream
                     .ConfigureAwait(false);
                 return new StreamResponse((ushort)response.MessageType, response.EncodedBody,
                     response.MessageType == FdoDeviceInitializeMessageType.Done);
-            }, allowPlainError: true, cancellationToken);
+            }, allowPlainError: true, finalErrorWindow, cancellationToken);
     }
 
     /// <summary>Runs the Device side of TO2 credential reuse.</summary>
@@ -151,7 +173,16 @@ public static class Fdo11Stream
     /// <param name="stream">The accepted, host-owned duplex stream.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     public static ValueTask ServeOwnerReuseAsync(
-        Fdo11OwnerReuseSession owner, Stream stream, CancellationToken cancellationToken = default)
+        Fdo11OwnerReuseSession owner, Stream stream, CancellationToken cancellationToken = default) =>
+        ServeOwnerReuseAsync(owner, stream, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Serves TO2 reuse and optionally waits for one protected Error after Done2.</summary>
+    /// <param name="owner">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted duplex stream. It must honor read cancellation.</param>
+    /// <param name="finalErrorWindow">The maximum wait for a final Error, or zero to return immediately.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask ServeOwnerReuseAsync(
+        Fdo11OwnerReuseSession owner, Stream stream, TimeSpan finalErrorWindow, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(owner);
         RequireConnection(stream, Version);
@@ -161,8 +192,9 @@ public static class Fdo11Stream
                 token.ThrowIfCancellationRequested();
                 return new ValueTask<StreamResponse>(To2Response(owner.Process(
                     Version, (FdoTo2MessageType)request.MessageType, request.Body,
-                    Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize)));
-            }, allowPlainError: false, cancellationToken);
+                    Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize,
+                    retainFinalError: finalErrorWindow > TimeSpan.Zero)));
+            }, allowPlainError: false, finalErrorWindow, cancellationToken);
     }
 
     /// <summary>Serves the Owner side of TO2 replacement and disposes its role session.</summary>
@@ -170,16 +202,27 @@ public static class Fdo11Stream
     /// <param name="stream">The accepted, host-owned duplex stream.</param>
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     public static ValueTask ServeOwnerReplacementAsync(
-        Fdo11OwnerReplacementSession owner, Stream stream, CancellationToken cancellationToken = default)
+        Fdo11OwnerReplacementSession owner, Stream stream, CancellationToken cancellationToken = default) =>
+        ServeOwnerReplacementAsync(owner, stream, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Serves TO2 replacement and optionally waits for one protected Error after Done2.</summary>
+    /// <param name="owner">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted duplex stream. It must honor read cancellation.</param>
+    /// <param name="finalErrorWindow">The maximum wait for a final Error, or zero to return immediately.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask ServeOwnerReplacementAsync(
+        Fdo11OwnerReplacementSession owner, Stream stream, TimeSpan finalErrorWindow,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(owner);
         RequireConnection(stream, Version);
         return ServeAsync(stream, owner, null,
             async (request, token) => To2Response(await owner.ProcessAsync(
                 Version, (FdoTo2MessageType)request.MessageType, request.Body,
-                Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize, token)
+                Fdo11StreamFraming.MaxTokenlessTo2BodySize, Fdo11StreamFraming.MaxTokenlessTo2BodySize, token,
+                retainFinalError: finalErrorWindow > TimeSpan.Zero)
                 .ConfigureAwait(false)),
-            allowPlainError: false, cancellationToken);
+            allowPlainError: false, finalErrorWindow, cancellationToken);
     }
 
     private static StreamResponse To2Response(FdoOwnerResponse response) =>
@@ -189,8 +232,13 @@ public static class Fdo11Stream
     private static async ValueTask ServeAsync(
         Stream stream, IDisposable role, Action? confirm,
         Func<FdoCborCodec.StreamMessage, CancellationToken, ValueTask<StreamResponse>> handle,
-        bool allowPlainError, CancellationToken cancellationToken)
+        bool allowPlainError, TimeSpan finalErrorWindow, CancellationToken cancellationToken)
     {
+        if (finalErrorWindow < TimeSpan.Zero || finalErrorWindow.TotalMilliseconds > int.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(finalErrorWindow));
+        }
+
         using (role)
         {
             ushort? previousResponse = null;
@@ -221,7 +269,50 @@ public static class Fdo11Stream
                 previousResponse = response.Type;
             }
             while (!response.IsFinal);
+
+            if (finalErrorWindow > TimeSpan.Zero)
+            {
+                FdoCborCodec.StreamMessage? report = await ReadFinalErrorAsync(
+                    stream, finalErrorWindow, cancellationToken).ConfigureAwait(false);
+                if (report is not null)
+                {
+                    if (allowPlainError)
+                    {
+                        throw ReadPeerError(report.Body, response.Type, FdoTransportFailure.InvalidRequest);
+                    }
+
+                    _ = await handle(report, cancellationToken).ConfigureAwait(false);
+                    throw new FdoTransportException(FdoTransportFailure.PeerError,
+                        "The peer reported an FDO 1.1 Error after Done2.");
+                }
+            }
         }
+    }
+
+    private static async ValueTask<FdoCborCodec.StreamMessage?> ReadFinalErrorAsync(
+        Stream stream, TimeSpan window, CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(window);
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
+        FdoCborCodec.StreamMessage? report;
+        try
+        {
+            report = await Fdo11StreamFraming.ReadAsync(stream, read.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (report is not null && (report.MessageType != FdoMessageTypes.Error || report.EncodedToken is not null))
+        {
+            throw new FdoTransportException(FdoTransportFailure.InvalidRequest,
+                "Only a tokenless FDO 1.1 Error is accepted after the final response.");
+        }
+
+        return report;
     }
 
     private static FdoTransportException ReadPeerError(

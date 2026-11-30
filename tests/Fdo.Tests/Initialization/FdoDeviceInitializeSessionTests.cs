@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -17,6 +19,7 @@ using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
+using Fdo.Transport;
 using Fdo.Transport.Http;
 
 namespace Fdo.Tests.Initialization;
@@ -207,6 +210,47 @@ public sealed class FdoDeviceInitializeSessionTests
             ContentLength = report.Body.Length,
             Body = body,
         }).AsTask());
+    }
+
+    [Test]
+    [Arguments(13)]
+    [Arguments(11)]
+    public async Task Fdo11StreamChecksThePrecedingMessageInAnErrorAfterDone(int previous)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, timeout.Token);
+        await using NetworkStream stream = client.GetStream();
+        using TcpClient server = await listener.AcceptTcpClientAsync(timeout.Token);
+        await using NetworkStream peer = server.GetStream();
+        Task serving = Fdo11Stream.ServeManufacturerAsync(
+            fixture.Manufacturer, peer, TimeSpan.FromSeconds(10), timeout.Token).AsTask();
+        var codec = new FdoDeviceInitializeCodec();
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.DIAppStart,
+            null, codec.EncodeFdo11AppStart(null), timeout.Token);
+        var credentials = await Fdo11StreamFraming.ReadAsync(stream, timeout.Token);
+        await Assert.That(credentials?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.DISetCredentials);
+        FdoHashValue hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], [1]);
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.DISetHmac,
+            null, codec.EncodeSetHmac(hmac), timeout.Token);
+        var done = await Fdo11StreamFraming.ReadAsync(stream, timeout.Token);
+        await Assert.That(done?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.DIDone);
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.MessageBodyError, (byte)previous, 1);
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.Error, null, error, timeout.Token);
+
+        FdoTransportException rejected = await CatchAsync<FdoTransportException>(() => serving);
+        bool correlated = previous == FdoMessageTypes.DIDone;
+        await Assert.That(rejected.Failure)
+            .IsEqualTo(correlated ? FdoTransportFailure.PeerError : FdoTransportFailure.InvalidRequest);
+        await Assert.That(rejected.PreviousMessageId).IsEqualTo(correlated ? (byte?)previous : null);
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Manufacturer.PersistedVoucher).IsNotNull();
+        server.Client.Shutdown(SocketShutdown.Send);
+        await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
     }
 
     [Test]

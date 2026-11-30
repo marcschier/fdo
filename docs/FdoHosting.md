@@ -735,7 +735,7 @@ the HTTP host can keep the binding and token for a bounded interval to
 receive one Error naming that response. Route it to the same binding.
 It returns an empty acknowledgment and closes; it does not undo a
 voucher or registration write. `IsComplete` records handoff, not peer
-acceptance. The stream runner does not wait for a post-final report.
+acceptance.
 
 For version-101 TO2, the Owner HTTP factories also accept
 `acceptFinalError: true`. Use this only if the host can retain the token
@@ -746,6 +746,14 @@ the enrollment. A Device that authenticates Done2 but rejects its contents
 reports the Error on the protected channel and does not expose a completed
 credential. A failed authentication sends no Error. The Owner does not undo
 a replacement voucher commit.
+
+The version-101 stream server overloads take a `finalErrorWindow`. By
+default the server returns after sending the final response. A positive
+window reads at most one tokenless Error naming that response and sends
+no acknowledgment. After Done2, the Error must be protected. EOF or the
+deadline ends the wait, while a correlated report surfaces as a peer
+Error. The stream must honor read cancellation. Close it when the run
+ends; do not reuse it after the optional read.
 
 Serialize request handling with response handoff. After sending a complete
 nonterminal response, call `ConfirmResponseSent`; do not confirm a response
