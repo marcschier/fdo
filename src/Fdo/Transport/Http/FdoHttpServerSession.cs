@@ -123,11 +123,11 @@ public sealed class FdoHttpServerResponse
 public sealed class FdoHttpServerSession : IDisposable
 {
     private readonly FdoProtocolKind _protocol;
-    private readonly ushort _protocolVersion;
+    private readonly FdoProtocolVersion _version;
     private readonly string _routePrefix;
     private readonly int _maxRequestBytes;
     private readonly Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> _process;
-    private readonly Action _confirm;
+    private readonly Action? _confirm;
     private readonly Action _disposeRole;
     private readonly FdoRendezvousServerSession? _rendezvous;
     private string? _authorization;
@@ -142,7 +142,7 @@ public sealed class FdoHttpServerSession : IDisposable
         string pathPrefix,
         int maxRequestBytes,
         Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> process,
-        Action confirm,
+        Action? confirm,
         Action disposeRole,
         FdoRendezvousServerSession? rendezvous = null,
         ushort protocolVersion = 200)
@@ -169,7 +169,7 @@ public sealed class FdoHttpServerSession : IDisposable
         }
 
         _protocol = protocol;
-        _protocolVersion = protocolVersion;
+        _version = protocolVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20;
         _routePrefix = pathPrefix + "/fdo/" + protocolVersion.ToString(CultureInfo.InvariantCulture) + "/msg/";
         _maxRequestBytes = maxRequestBytes;
         _process = process;
@@ -196,6 +196,42 @@ public sealed class FdoHttpServerSession : IDisposable
             },
             owner.ConfirmResponseSent, owner.Dispose);
     }
+
+    /// <summary>Creates a version-101 HTTP binding that owns one credential reuse session.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    public static FdoHttpServerSession ForFdo11OwnerReuse(
+        Fdo11OwnerReuseSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        return new FdoHttpServerSession(
+            FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
+            (type, body, _, cancellationToken) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult(FromOwnerResponse(owner.Process(101, (FdoTo2MessageType)type, body)));
+            },
+            confirm: null, owner.Dispose, protocolVersion: 101);
+    }
+
+    /// <summary>Creates a version-101 HTTP binding that owns one credential replacement session.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    public static FdoHttpServerSession ForFdo11OwnerReplacement(
+        Fdo11OwnerReplacementSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        return new FdoHttpServerSession(
+            FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
+            async (type, body, _, cancellationToken) => FromOwnerResponse(await owner.ProcessAsync(
+                101, (FdoTo2MessageType)type, body, cancellationToken).ConfigureAwait(false)),
+            confirm: null, owner.Dispose, protocolVersion: 101);
+    }
+
+    private static ServerMessage FromOwnerResponse(FdoOwnerResponse response) =>
+        new(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
 
     /// <summary>Creates a binding that owns one manufacturer DI session.</summary>
     /// <param name="manufacturer">The Manufacturer session bound to the exchange.</param>
@@ -289,7 +325,7 @@ public sealed class FdoHttpServerSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (response.Version != _protocolVersion || !FdoMessageTypes.IsResponse(_protocol, response.Type) ||
+            if (response.Version != _version.Value || !FdoMessageTypes.IsResponse(_protocol, response.Type, _version) ||
                 response.Body.IsEmpty || response.Body.Length > ushort.MaxValue)
             {
                 throw new InvalidOperationException("The paired role returned an invalid FDO response.");
@@ -340,7 +376,7 @@ public sealed class FdoHttpServerSession : IDisposable
             bool confirmed = false;
             try
             {
-                _confirm();
+                _confirm?.Invoke();
                 confirmed = true;
             }
             finally
@@ -353,6 +389,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
             _awaitingHandoff = false;
             if (_pendingResponseType is FdoMessageTypes.DIDone or FdoMessageTypes.TO0AcceptOwner or FdoMessageTypes.TO2DoneAck20 ||
+                (_version == FdoProtocolVersion.V11 && _pendingResponseType == (ushort)FdoTo2MessageType.Done2) ||
                 (_pendingResponseType == FdoMessageTypes.TO1RVRedirect && _rendezvous?.FinalResponseHandoffConfirmed == true))
             {
                 Volatile.Write(ref _complete, true);
@@ -429,8 +466,9 @@ public sealed class FdoHttpServerSession : IDisposable
         if (suffix.Length is < 1 or > 5 ||
             !ushort.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out ushort type) ||
             !suffix.SequenceEqual(type.ToString(CultureInfo.InvariantCulture)) ||
-            !(FdoMessageTypes.IsRequest(_protocol, type) ||
-              (type == FdoMessageTypes.Error && _protocol == FdoProtocolKind.TransferOwnership2 &&
+            !(FdoMessageTypes.IsRequest(_protocol, type, _version) ||
+              (type == FdoMessageTypes.Error && _version == FdoProtocolVersion.V20 &&
+               _protocol == FdoProtocolKind.TransferOwnership2 &&
                _authorization is not null)))
         {
             throw InvalidRequest("The HTTP route has an invalid FDO version or request type.");

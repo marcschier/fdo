@@ -17,7 +17,9 @@ using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
+using Fdo.Tests.Transport;
 using Fdo.Transport;
+using Fdo.Transport.Http;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
 
 namespace Fdo.Tests.Rendezvous;
@@ -155,7 +157,11 @@ public sealed class Fdo11To0CodecTests
     public Task CompletesProvisioningAndReplacementOverAuthenticatedTls() =>
         CheckLiveConnectionsAsync(useTls: true);
 
-    private static async Task CheckLiveConnectionsAsync(bool useTls)
+    [Test]
+    public Task ClosesVersion101HttpOwnerBindingAfterDone2() =>
+        CheckLiveConnectionsAsync(useTls: false, useHttpTo2: true);
+
+    private static async Task CheckLiveConnectionsAsync(bool useTls, bool useHttpTo2 = false)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -225,14 +231,14 @@ public sealed class Fdo11To0CodecTests
             .IsTrue();
         if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
-            await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, timeout.Token);
+            await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, useHttpTo2, timeout.Token);
         }
     }
 
     private static async Task CheckLiveReplacementAsync(
         StreamTlsFixture? tls, AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher,
         Fdo11VoucherHeader header, FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        CancellationToken cancellationToken)
+        bool useHttp, CancellationToken cancellationToken)
     {
         using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var host = new ReplacementFixture();
@@ -241,16 +247,49 @@ public sealed class Fdo11To0CodecTests
         using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
             header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck,
             owner2, header.RendezvousInfo, host);
-        bool completed = await RunConnectionAsync(tls,
-            (stream, token) => Fdo11Stream.ServeOwnerReplacementAsync(owner, stream, token),
-            async (stream, token) =>
-            {
-                await Fdo11Stream.RunDeviceReplacementAsync(device, stream, token);
-                return device.TryGetCompletedCredential(out _);
-            }, cancellationToken);
+        if (useHttp)
+        {
+            await CheckHttpReplacementAsync(owner, device, cancellationToken);
+        }
+        else
+        {
+            await RunConnectionAsync(tls,
+                (stream, token) => Fdo11Stream.ServeOwnerReplacementAsync(owner, stream, token),
+                async (stream, token) =>
+                {
+                    await Fdo11Stream.RunDeviceReplacementAsync(device, stream, token);
+                    return device.Done2Authenticated;
+                }, cancellationToken);
+        }
 
-        await Assert.That(completed).IsTrue();
+        await Assert.That(device.TryGetCompletedCredential(out _)).IsTrue();
         await Assert.That(owner.CommittedReplacement).IsNotNull();
+    }
+
+    private static async Task CheckHttpReplacementAsync(
+        Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, CancellationToken cancellationToken)
+    {
+        using var listener = new LoopbackHttpServer();
+        using FdoHttpServerSession binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
+        var serving = listener.ServeSessionAsync(binding, cancellationToken, transformResponse: response =>
+        {
+            if (response.MessageType == (ushort)FdoTo2MessageType.Done2 &&
+                (binding.IsComplete || owner.CommittedReplacement is null))
+            {
+                throw new InvalidOperationException("Done2 must follow commit and precede HTTP handoff confirmation.");
+            }
+
+            return response.EncodedBody;
+        });
+        await Task.WhenAll(serving, FdoHttp.RunFdo11DeviceReplacementAsync(
+            device, listener.Address, cancellationToken).AsTask());
+        var requests = await serving;
+        await Assert.That(binding.IsComplete).IsTrue();
+        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/60");
+        await Assert.That(requests[0].Authorization).IsNull();
+        await Assert.That(requests[^1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/70");
+        await Assert.That(requests[^1].Authorization == requests[1].Authorization &&
+            !string.IsNullOrEmpty(requests[1].Authorization)).IsTrue();
     }
 
     private sealed class StreamTlsFixture : IDisposable
