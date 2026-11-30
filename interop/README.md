@@ -18,8 +18,14 @@ The probe reports `version=101 phase=DI outcome=complete` only after it
 installs the fixture credential. It does not follow the voucher's
 rendezvous instructions in this mode. Pass `--fdo11-to1` instead to query
 the same loopback server and check its untrusted HTTP redirect. This mode
-does not follow the redirect or start TO2. The **Go peer interoperability**
-workflow runs DI, TO1, and the adapted 2.0 exchange as separate jobs.
+does not follow the redirect or start TO2.
+
+Pass `--fdo11-to0` to initialize a fresh voucher in .NET, register it over
+HTTP with the unmodified Go Rendezvous server, and look it up in a separate
+TO1 session. The fresh GUID and expected Owner address distinguish this
+registration from the example's pre-seeded records. The probe checks the
+accepted registration lifetime and the returned address without following it.
+The **Go peer interoperability** workflow runs each mode as a separate job.
 
 Pass `--fdo11-replace` to run the unmodified Go Owner without credential
 reuse. The probe checks Device activation and authenticated `Done2` using

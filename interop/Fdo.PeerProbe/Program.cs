@@ -9,7 +9,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Enrollment;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 using Fdo.Transport;
 using Fdo.Transport.Http;
 
@@ -23,20 +25,26 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
+        bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
         bool fdo11Replace = args.Length == 2 && args[1] == "--fdo11-replace";
-        bool fdo11 = fdo11DiOnly || fdo11Lookup || fdo11Reuse || fdo11Replace;
+        bool fdo11 = fdo11DiOnly || fdo11Register || fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
         {
             Console.Error.WriteLine(
-                "Usage: Fdo.PeerProbe <loopback URL> [--fdo11-di|--fdo11-to1|--fdo11-reuse|--fdo11-replace]");
+                "Usage: Fdo.PeerProbe <loopback URL> [--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace]");
             return 2;
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        if (fdo11Register)
+        {
+            return await RunRegistrationProbeAsync(address, timeout.Token).ConfigureAwait(false);
+        }
+
         using ECDsa attestationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa enrollmentKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         // The fixture advertises this alias, but the probe never resolves it.
@@ -66,6 +74,110 @@ internal static class Program
                 if (credential.ProtocolVersion != 101 || !di.DoneReceived || di.InstalledCredential != credential)
                 {
                     throw new InvalidOperationException("The FDO 1.1 fixture credential was not installed.");
+                }
+
+                private static async Task<int> RunRegistrationProbeAsync(Uri address, CancellationToken cancellationToken)
+                {
+                    const string ownerDns = "fdo-to0-owner.local";
+                    string phase = "local DI";
+                    try
+                    {
+                        using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                        using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                        using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                        using ECDsa ownerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                        DateTimeOffset now = DateTimeOffset.UtcNow;
+                        var ca = new CertificateRequest("CN=FDO TO0 fixture CA", rootKey, HashAlgorithmName.SHA256);
+                        ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+                        ca.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+                        using X509Certificate2 root = ca.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
+                        var leaf = new CertificateRequest("CN=FDO TO0 fixture Device", deviceKey, HashAlgorithmName.SHA256);
+                        leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+                        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+                        using X509Certificate2 certificate = leaf.Create(
+                            root, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
+                        const string localhostRendezvousDirective = "818182054A696C6F63616C686F7374";
+                        var station = new RegistrationStation(FdoManufacturerInitializeProposal.CreateFdo11(
+                            "fdo-to0-fixture", manufacturerKey, [certificate.RawData],
+                            Convert.FromHexString(localhostRendezvousDirective)));
+                        using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
+                        {
+                            ProtocolVersion = 101,
+                            Handler = station,
+                            UseVoucherHeaderHmac = true,
+                        });
+                        var transport = new StationTransport(manufacturer);
+                        using var host = new DeviceHost(address, address, transport);
+                        var initialize = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
+                        {
+                            ProtocolVersion = 101,
+                            AttestationKey = deviceKey,
+                            Handler = host,
+                            UseVoucherHeaderHmac = true,
+                        });
+                        FdoDeviceInitializeCredential credential =
+                            await initialize.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+                        FdoManufacturerInitializeVoucher created = station.Voucher
+                            ?? throw new InvalidOperationException("The local manufacturer did not retain the voucher.");
+                        FdoTransferredOwnershipVoucher voucher =
+                            FdoOwnershipVoucherTransfer.ExtendFdo11(created.EncodedVoucher, manufacturerKey, ownerKey);
+
+                        phase = "TO0";
+                        var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+                        {
+                            ProtocolVersion = 101,
+                            UseProvisionalPairedProfile = false,
+                            EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
+                            EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
+                            EncodedVoucherEntries = voucher.EncodedVoucherEntries,
+                            EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
+                            TrustedManufacturerKey = new FdoPublicKeyCodec().Encode(manufacturerKey),
+                            DeviceTrustAnchor = root.RawData,
+                            DeviceRevocationMode = X509RevocationMode.NoCheck,
+                            OwnerSigningKey = ownerKey,
+                            OwnerAddress = new FdoRendezvousAddress(null, ownerDns, (ushort)address.Port,
+                                FdoRendezvousTransportProtocol.Http),
+                            WaitSeconds = 120,
+                        });
+                        uint ttl = await FdoHttp.RunOwnerRendezvousAsync(registration, address, MaxMessageSize, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (ttl != 120)
+                        {
+                            throw new InvalidOperationException("The Go Rendezvous did not accept the requested registration lifetime.");
+                        }
+
+                        Console.WriteLine("version=101 phase=TO0 outcome=complete");
+                        phase = "TO1 after TO0";
+                        var lookup = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+                        {
+                            ProtocolVersion = 101,
+                            DeviceGuid = credential.DeviceGuid,
+                            AttestationKey = deviceKey,
+                            UseProvisionalPairedProfile = false,
+                        });
+                        FdoDeviceRendezvousResult result = await FdoHttp.RunDeviceRendezvousAsync(
+                            lookup, address, MaxMessageSize, cancellationToken).ConfigureAwait(false);
+                        FdoRendezvousAddress candidate = result.CandidateAddress;
+                        if (result.ProtocolVersion != 101 || result.SignedRedirect.IsEmpty ||
+                            candidate.Protocol != FdoRendezvousTransportProtocol.Http || candidate.IpAddress is not null ||
+                            candidate.DnsName != ownerDns || candidate.Port != address.Port)
+                        {
+                            throw new InvalidOperationException("The Go Rendezvous did not return the registered Owner redirect.");
+                        }
+
+                        Console.WriteLine("version=101 phase=TO1 outcome=complete registration=wire");
+                        return 0;
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        Console.Error.WriteLine($"phase={phase} outcome=rejected reason={exception.GetType().Name}");
+                        if (exception is FdoTransportException transportFailure)
+                        {
+                            Console.Error.WriteLine($"failure={transportFailure.Failure} status={(int?)transportFailure.StatusCode}");
+                        }
+
+                        return 1;
+                    }
                 }
 
                 Console.WriteLine("version=101 phase=DI outcome=complete");
@@ -242,7 +354,41 @@ internal static class Program
         public void Dispose() => CryptographicOperations.ZeroMemory(_secret);
     }
 
-    private sealed class DeviceHost(Uri address, Uri advertisedAddress) :
+    private sealed class RegistrationStation(FdoManufacturerInitializeProposal proposal) :
+        IFdoManufacturerInitializeHandler
+    {
+        public FdoManufacturerInitializeVoucher? Voucher { get; private set; }
+
+        public ValueTask<FdoManufacturerInitializeProposal> AuthorizeAndPrepareAsync(
+            FdoManufacturerInitializeRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(proposal);
+        }
+
+        public ValueTask PersistVoucherAsync(FdoManufacturerInitializeVoucher voucher, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Voucher = voucher;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class StationTransport(FdoManufacturerInitializeSession manufacturer) : IFdoDeviceInitializeTransport
+    {
+        public async ValueTask<FdoDeviceInitializeResponse> SendAsync(
+            ushort protocolVersion, FdoDeviceInitializeMessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
+                protocolVersion, messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+            manufacturer.ConfirmResponseSent();
+            return response;
+        }
+    }
+
+    private sealed class DeviceHost(
+        Uri address, Uri advertisedAddress, IFdoDeviceInitializeTransport? station = null) :
         IFdoDeviceInitializeHandler,
         IFdoDeviceInitializeHmacSecret,
         IFdoDeviceEnrollmentHandler,
@@ -262,7 +408,10 @@ internal static class Program
             Guid runId, IFdoDeviceInitializeTransport transport, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (transport is not IFdoHttpPeer peer || peer.BaseAddress != address)
+            bool authorized = station is null
+                ? transport is IFdoHttpPeer peer && peer.BaseAddress == address
+                : ReferenceEquals(station, transport);
+            if (!authorized)
             {
                 throw new InvalidOperationException("Only the isolated peer may act as the manufacturing station.");
             }
