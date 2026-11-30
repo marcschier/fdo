@@ -80,6 +80,20 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
             new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates));
 
+    /// <summary>Extends an FDO 1.1 voucher to an approved leaf-first ECDSA certificate chain.</summary>
+    /// <remarks>
+    /// The caller authorizes the leaf key and any use of attached certificates.
+    /// This operation preserves the supplied certificates but does not establish their trust.
+    /// </remarks>
+    /// <param name="encodedVoucher">The retained version-101 voucher.</param>
+    /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerCertificates">The approved new Owner chain, starting with the leaf.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11WithCertificateChain(
+        ReadOnlyMemory<byte> encodedVoucher, ECDsa currentOwnerSigningKey,
+        IReadOnlyList<ReadOnlyMemory<byte>> approvedNewOwnerCertificates) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
+            new FdoPublicKeyCodec().EncodeCertificateChain(approvedNewOwnerCertificates), FdoProtocolVersion.V11);
+
     /// <summary>Extends an Ownership Voucher to an approved RSA Owner key.</summary>
     /// <remarks>
     /// The host must authorize the voucher and new key. RSA key type and size

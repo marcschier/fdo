@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -12,11 +13,45 @@ using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.Tests.Cryptography;
+using Fdo.Transport;
 
 namespace Fdo.Tests.Ownership;
 
 public sealed class FdoOwnershipVoucherTransferTests
 {
+    [Test]
+    public async Task Fdo11CertificateBackedOwnerCanExtendTheVoucherWithoutReencodingTheFirstEntry()
+    {
+        using var keys = new FdoTo2OwnerDeviceAuthenticatorTests.Fixture();
+        ECDsa manufacturer = keys.Voucher.Manufacturer;
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=FDO 1.1 fixture Owner", owner, HashAlgorithmName.SHA256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "fixture", manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, keys.Voucher.Secret, header.Contents.Span);
+        ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(header.EncodedTag, hmac,
+            proposal.EncodedDeviceCertificateChain);
+
+        FdoTransferredOwnershipVoucher first = FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+            original, manufacturer, [certificate.RawData]);
+        FdoTransferredOwnershipVoucher second = FdoOwnershipVoucherTransfer.ExtendFdo11(
+            first.EncodedVoucher, owner, keys.Voucher.FinalOwner);
+
+        using var verifier = new FdoOwnershipVoucherChainVerifier(header.EncodedTag,
+            first.EncodedVoucherHeaderHmac, 1, version: FdoProtocolVersion.V11);
+        verifier.AppendEntry(0, first.EncodedVoucherEntries[0]);
+        ReadOnlyMemory<byte> ownerKey = verifier.CompleteRendezvousChecks(first.EncodedDeviceCertificateChain).OwnerKey;
+        ReadOnlyMemory<byte> expected = new FdoPublicKeyCodec().EncodeCertificateChain([certificate.RawData]);
+        await Assert.That(ownerKey.Span.SequenceEqual(expected.Span)).IsTrue();
+        await Assert.That(second.EncodedVoucherEntries.Count).IsEqualTo(2);
+        await Assert.That(second.EncodedVoucherEntries[0].Span.SequenceEqual(first.EncodedVoucherEntries[0].Span))
+            .IsTrue();
+    }
+
     [Test]
     [Arguments(256)]
     [Arguments(384)]
