@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -131,6 +132,12 @@ public sealed class Fdo11DeviceReplacementSession
     /// <param name="cancellationToken">A token that cancels the exchange.</param>
     public ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default) =>
         _session.RunAsync(transport, cancellationToken);
+
+    /// <inheritdoc cref="Fdo11DeviceReuseSession.RunWithAuthenticatedBypassPeerAsync"/>
+    public ValueTask RunWithAuthenticatedBypassPeerAsync(
+        IFdoDeviceTransport transport, X509Certificate2 serverCertificate,
+        IReadOnlyList<X509Certificate2> peerAuthorities, CancellationToken cancellationToken = default) =>
+        _session.RunWithAuthenticatedBypassPeerAsync(transport, serverCertificate, peerAuthorities, cancellationToken);
 
     internal ValueTask RunAsync(
         IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken) =>

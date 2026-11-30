@@ -203,7 +203,17 @@ public static class FdoRendezvousInfo
     public static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(ReadOnlyMemory<byte> encoded, int directiveIndex) =>
         ReadFdo11BypassDirective(encoded, directiveIndex, allowPins: false, out _);
 
-    internal static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(
+    /// <summary>Reads the external mechanism and TLS pin requirements of a Device bypass directive.</summary>
+    /// <remarks>The returned pins supplement normal TLS trust and do not authorize a destination.</remarks>
+    /// <param name="encoded">The encoded FDO 1.1 RendezvousInfo array.</param>
+    /// <param name="directiveIndex">The zero-based index of the selected Device bypass directive.</param>
+    /// <param name="pins">The required peer certificate pins, or null if the directive does not specify any.</param>
+    /// <returns>The mechanism and its exact values, or null for a directly addressed directive.</returns>
+    public static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(
+        ReadOnlyMemory<byte> encoded, int directiveIndex, out Fdo11RendezvousTlsPins? pins) =>
+        ReadFdo11BypassDirective(encoded, directiveIndex, allowPins: true, out pins);
+
+    private static Fdo11ExternalRendezvous? ReadFdo11BypassDirective(
         ReadOnlyMemory<byte> encoded, int directiveIndex, bool allowPins, out Fdo11RendezvousTlsPins? pins)
     {
         var cbor = new FdoCborCodec();

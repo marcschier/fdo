@@ -38,6 +38,56 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    public async Task PinnedBypassRequiresHostEvidenceForTheInstalledAuthorityPin()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using var listener = new LoopbackHttpServer();
+        FdoHashValue leafPin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.DeviceCertificate.RawData);
+        FdoHashValue authorityPin = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, keys.RootCertificate.RawData);
+        var fixture = CreatePinnedBypass(keys, leafPin, authorityPin);
+        _ = FdoRendezvousInfo.ReadFdo11BypassDirective(fixture.Header.RendezvousInfo, 0,
+            out Fdo11RendezvousTlsPins? pins);
+        await Assert.That(pins?.RequiresPeerAuthority).IsEqualTo((bool?)true);
+        Fdo11DeviceReuseSession device = fixture.CreateDevice();
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
+            fixture.Voucher, keys.Voucher.Manufacturer, fixture.Header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, 0);
+        int sends = 0;
+        var transport = new ReuseTransport((version, type, body, _) =>
+        {
+            sends++;
+            return ValueTask.FromResult(owner.Process(version, type, body));
+        }, false);
+
+        bool rejectedHttps = false;
+        try
+        {
+            Uri address = new UriBuilder(listener.Address) { Scheme = "https" }.Uri;
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, address,
+                new FdoHttpPrivateTrust(keys.RootCertificate.RawData), CancellationToken.None);
+        }
+        catch (NotSupportedException)
+        {
+            rejectedHttps = true;
+        }
+
+        await Assert.That(rejectedHttps).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+        await Assert.That(Rejects<CryptographicException>(() =>
+            _ = device.RunWithAuthenticatedBypassPeerAsync(transport, keys.DeviceCertificate, []))).IsTrue();
+        await Assert.That(sends).IsEqualTo(0);
+
+        // Model the evidence supplied by a host that can distinguish the wire chain from local trust.
+        await device.RunWithAuthenticatedBypassPeerAsync(transport, keys.DeviceCertificate, [keys.RootCertificate]);
+        await Assert.That(device.Done2Authenticated).IsTrue();
+    }
+
+    [Test]
     public async Task PinnedBypassRejectsPlainHttpAndUnvalidatedDeviceTransport()
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
@@ -171,18 +221,23 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static (Func<Fdo11DeviceReuseSession> CreateDevice, ReadOnlyMemory<byte> Voucher, Fdo11VoucherHeader Header)
-        CreatePinnedBypass(AuthenticationFixture keys, FdoHashValue pin)
+        CreatePinnedBypass(AuthenticationFixture keys, FdoHashValue pin, FdoHashValue? authorityPin = null)
     {
         var secret = new FixtureHmac();
-        FdoRendezvousInfoTests.Instruction[] directive =
+        List<FdoRendezvousInfoTests.Instruction> directive =
         [
             new(14, [0xF6]),
             new(2, Convert.FromHexString("447F000001")),
             new(6, pin.Encode().ToArray()),
         ];
+        if (authorityPin is not null)
+        {
+            directive.Add(new FdoRendezvousInfoTests.Instruction(7, authorityPin.Encode().ToArray()));
+        }
+
         FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
             "pinned-bypass", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
-            FdoRendezvousInfoTests.Info(directive));
+            FdoRendezvousInfoTests.Info(directive.ToArray()));
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
         ReadOnlyMemory<byte> voucher = Fdo11VoucherCodec.EncodeNew(header.EncodedTag, hmac,

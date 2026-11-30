@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -72,8 +73,9 @@ public sealed class Fdo11DeviceReuseSession
     /// The host selects the installed directive and authorizes and opens the Owner
     /// connection according to its network and TLS policies. TO2 still verifies
     /// the Owner and voucher, including proof of the initial Owner for zero entries.
-    /// When the directive pins the peer certificate, use the HTTPS runner or pass
-    /// the authenticated client <see cref="System.Net.Security.SslStream"/> to the stream runner.
+    /// When the directive pins the peer leaf, use the HTTPS runner or pass the
+    /// authenticated client <see cref="System.Net.Security.SslStream"/> to the stream runner.
+    /// Use <see cref="RunWithAuthenticatedBypassPeerAsync"/> when the transport supplies peer-chain evidence.
     /// </remarks>
     /// <param name="credential">The installed version-101 Device credential.</param>
     /// <param name="directiveIndex">The installed Device-applicable RVBypass directive's zero-based index.</param>
@@ -123,7 +125,7 @@ public sealed class Fdo11DeviceReuseSession
         if (bypassDirectiveIndex is int index)
         {
             _ = FdoRendezvousInfo.ReadFdo11BypassDirective(
-                header.RendezvousInfo, index, allowPins: true, out Fdo11RendezvousTlsPins? pins);
+                header.RendezvousInfo, index, out Fdo11RendezvousTlsPins? pins);
             BypassTlsPins = pins;
         }
 
@@ -184,6 +186,34 @@ public sealed class Fdo11DeviceReuseSession
     /// <exception cref="CborContentException">Rendezvous returned a voucher with no ownership entries.</exception>
     public ValueTask RunAsync(IFdoDeviceTransport transport, CancellationToken cancellationToken = default) =>
         RunAsync(transport, enforcedPins: null, cancellationToken);
+
+    /// <summary>Runs a pinned bypass on a transport whose TLS peer the host has authenticated.</summary>
+    /// <remarks>
+    /// First validate normal certificate trust and the server name. Pass only the leaf and the
+    /// authorities that the server supplied and the verified chain used. The transport must keep
+    /// every request on that authenticated connection; this method checks the pins, not TLS trust.
+    /// </remarks>
+    /// <param name="transport">The host transport bound to the authenticated TLS connection.</param>
+    /// <param name="serverCertificate">The authenticated server leaf.</param>
+    /// <param name="peerAuthorities">Server-supplied authorities used in the authenticated path.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="InvalidOperationException">The selected directive does not pin the TLS peer.</exception>
+    /// <exception cref="CryptographicException">The authenticated peer does not satisfy the installed pins.</exception>
+    public ValueTask RunWithAuthenticatedBypassPeerAsync(
+        IFdoDeviceTransport transport, X509Certificate2 serverCertificate,
+        IReadOnlyList<X509Certificate2> peerAuthorities, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transport);
+        cancellationToken.ThrowIfCancellationRequested();
+        Fdo11RendezvousTlsPins pins = BypassTlsPins ??
+            throw new InvalidOperationException("The selected FDO 1.1 bypass does not pin the TLS peer.");
+        if (!pins.Matches(serverCertificate, peerAuthorities))
+        {
+            throw new CryptographicException("The authenticated TLS peer does not satisfy the bypass pins.");
+        }
+
+        return RunAsync(transport, pins, cancellationToken);
+    }
 
     internal async ValueTask RunAsync(
         IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken)
