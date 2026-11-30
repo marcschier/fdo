@@ -199,14 +199,26 @@ public sealed class Fdo11DeviceReuseSession
         ReadOnlyMemory<byte> ownerProof = await ExchangeAsync(transport,
             FdoTo2MessageType.HelloDevice11, hello, FdoTo2MessageType.ProveOVHdr11,
             ushort.MaxValue, channel: null, cancellationToken).ConfigureAwait(false);
-        Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
-            ownerProof, hello.Span, nonce);
-        if (candidate.EntryCount == 0 && redirect is not null)
+        Fdo11To2OwnerProofCodec.Candidate candidate;
+        try
         {
-            throw new CborContentException("A voucher reached through Rendezvous must contain an ownership entry.");
+            candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(ownerProof, hello.Span, nonce);
+            if (candidate.EntryCount == 0 && redirect is not null)
+            {
+                throw new CborContentException("A voucher reached through Rendezvous must contain an ownership entry.");
+            }
+
+            RequireAttestationResponse(candidate);
+        }
+        catch (Exception exception) when (
+            exception is CborContentException or CryptographicException or NotSupportedException)
+        {
+            await ReportClearErrorAsync(
+                transport, FdoTo2MessageType.ProveOVHdr11, exception, ushort.MaxValue, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
 
-        RequireAttestationResponse(candidate);
         int ownerLimit = candidate.MaxOwnerMessageSize == 0 ? ushort.MaxValue : candidate.MaxOwnerMessageSize;
         ReadOnlyMemory<byte>[] entries = await ReadEntriesAsync(
             transport, candidate.EntryCount, ownerLimit, cancellationToken).ConfigureAwait(false);
@@ -249,11 +261,39 @@ public sealed class Fdo11DeviceReuseSession
             ReadOnlyMemory<byte> response = await ExchangeAsync(transport,
                 FdoTo2MessageType.GetOVNextEntry11, FdoTo2VoucherEntryCodec.EncodeRequest(i),
                 FdoTo2MessageType.OVNextEntry11, ownerLimit, channel: null, cancellationToken).ConfigureAwait(false);
-            entries[i] = FdoTo2VoucherEntryCodec.DecodeResponse(cbor, response, i);
+            try
+            {
+                entries[i] = FdoTo2VoucherEntryCodec.DecodeResponse(cbor, response, i);
+            }
+            catch (CborContentException exception)
+            {
+                await ReportClearErrorAsync(
+                    transport, FdoTo2MessageType.OVNextEntry11, exception, ownerLimit, cancellationToken)
+                    .ConfigureAwait(false);
+                throw;
+            }
         }
 
         return entries;
     }
+
+    private static ValueTask ReportClearErrorAsync(
+        IFdoDeviceTransport transport, FdoTo2MessageType previous, Exception failure, int ownerLimit,
+        CancellationToken cancellationToken)
+    {
+        if (transport is not IFdo11ClearErrorTransport errorTransport)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ReadOnlyMemory<byte> error = EncodeError(previous, failure);
+        return error.Length <= ownerLimit
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
+    }
+
+    private static ReadOnlyMemory<byte> EncodeError(FdoTo2MessageType previous, Exception failure) =>
+        new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
 
     private async ValueTask RunProtectedAsync(
         IFdoDeviceTransport transport, IFdoTo2PairedChannel channel,
@@ -365,8 +405,7 @@ public sealed class Fdo11DeviceReuseSession
             return;
         }
 
-        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
-            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        ReadOnlyMemory<byte> error = EncodeError(previous, failure);
         if (channel.GetSealedLength(error.Length) <= ownerLimit)
         {
             await errorTransport.SendErrorAsync(Version, channel.Seal(error), cancellationToken).ConfigureAwait(false);

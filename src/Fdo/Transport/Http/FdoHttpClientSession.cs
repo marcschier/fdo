@@ -81,6 +81,7 @@ internal sealed class FdoHttpClientSession
     private readonly FdoCborCodec _codec;
     private readonly Uri _baseAddress;
     private string? _authorization;
+    private ushort? _lastPairedResponseType;
     private int _busy;
     private volatile bool _terminated;
 
@@ -313,6 +314,11 @@ internal sealed class FdoHttpClientSession
                     response.StatusCode);
             }
 
+            if (paired)
+            {
+                _lastPairedResponseType = result.MessageType;
+            }
+
             completed = true;
             return result;
         }
@@ -373,14 +379,19 @@ internal sealed class FdoHttpClientSession
     /// </exception>
     /// <exception cref="FdoTransportException">The server rejected the request.</exception>
     /// <exception cref="ArgumentException">An FDO Error message body must not be empty.</exception>
-    public async Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default)
+    public Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default) =>
+        SendClearErrorAsync(errorMessage, beforeTo2KeyExchange: false, cancellationToken);
+
+    private async Task SendClearErrorAsync(
+        ReadOnlyMemory<byte> errorMessage, bool beforeTo2KeyExchange, CancellationToken cancellationToken)
     {
         if (Version == FdoProtocolVersion.V20)
         {
             throw new NotSupportedException("FDO 2.0 Error handling and phase-specific protection are not implemented.");
         }
 
-        if (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2)
+        if (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2 &&
+            !beforeTo2KeyExchange)
         {
             throw new NotSupportedException("This operation only sends unprotected FDO Error messages.");
         }
@@ -391,11 +402,12 @@ internal sealed class FdoHttpClientSession
         }
 
         errorMessage = ValidateOutboundBody(errorMessage, nameof(errorMessage));
+        byte? previous = null;
         if (Version == FdoProtocolVersion.V11)
         {
             try
             {
-                _ = new FdoErrorMessageCodec().DecodeFdo11(errorMessage);
+                previous = new FdoErrorMessageCodec().DecodeFdo11(errorMessage).PreviousMessageId;
             }
             catch (Exception exception) when (exception is CborContentException or NotSupportedException)
             {
@@ -406,6 +418,14 @@ internal sealed class FdoHttpClientSession
         EnterExchange();
         try
         {
+            if (beforeTo2KeyExchange &&
+                (Protocol != FdoProtocolKind.TransferOwnership2 || Version != FdoProtocolVersion.V11 ||
+                 _authorization is null || _lastPairedResponseType != previous ||
+                 previous is not ((byte)FdoTo2MessageType.ProveOVHdr11 or (byte)FdoTo2MessageType.OVNextEntry11)))
+            {
+                throw new InvalidOperationException("A clear TO2 Error requires an active FDO 1.1 voucher exchange.");
+            }
+
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
             using HttpRequestMessage request = CreateRequest(
                 requestUri, errorMessage, paired: Version == FdoProtocolVersion.V11);
@@ -856,7 +876,7 @@ internal sealed class FdoHttpClientSession
     }
 
     private sealed class DeviceTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoDeviceTransport, IFdoDeviceErrorTransport
+        : PairedTransport(session), IFdoDeviceTransport, IFdoDeviceErrorTransport, IFdo11ClearErrorTransport
     {
         private readonly FdoHttpClientSession _session = session;
 
@@ -883,6 +903,9 @@ internal sealed class FdoHttpClientSession
 
             await _session.SendPairedErrorAsync(encodedBody, cancellationToken).ConfigureAwait(false);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendClearErrorAsync(body, beforeTo2KeyExchange: true, cancellationToken));
     }
 
     private sealed class InitializeTransport(FdoHttpClientSession session)

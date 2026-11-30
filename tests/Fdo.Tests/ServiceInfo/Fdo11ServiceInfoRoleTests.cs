@@ -12,6 +12,8 @@ using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Serialization;
+using Fdo.Tests.Transport;
+using Fdo.Transport.Http;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
 
 namespace Fdo.Tests.ServiceInfo;
@@ -23,6 +25,50 @@ public sealed class Fdo11ServiceInfoRoleTests
     private static readonly FdoDeviceMetadata Devmod = new("linux", "x64", "1", "fixture", ":", "elf");
     private static readonly KeyValuePair<string, string>[] Fields =
         [new("profile", new string('x', 750)), new("region", new string('y', 750))];
+
+    [Test]
+    public async Task DeviceReportsMalformedOwnerProofBeforeProtectedTraffic()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+            Provision(keys);
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod);
+        using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(
+            voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, BypassDirective);
+        using var listener = new LoopbackHttpServer();
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+                response.MessageType == (ushort)FdoTo2MessageType.ProveOVHdr11
+                    ? new byte[] { 0x80 } : response.EncodedBody);
+        bool rejected = false;
+        try
+        {
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, listener.Address, cancellationToken: timeout.Token);
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        IReadOnlyList<RecordedRequest> requests = await serving;
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(requests.Count).IsEqualTo(2);
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(requests[1].Authorization).IsNotNull();
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(requests[1].Body);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.MessageBodyError);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.ProveOVHdr11);
+        await Assert.That(device.Done2Authenticated).IsFalse();
+    }
 
     [Test]
     [Arguments(false)]
