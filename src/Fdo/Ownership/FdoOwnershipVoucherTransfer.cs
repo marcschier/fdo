@@ -53,6 +53,16 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedVoucher, currentOwnerSigningKey, approvedNewOwnerPublicKey,
             protocolVersion: FdoProtocolVersion.V11);
 
+    /// <summary>Extends a certificate-backed FDO 1.1 voucher to an approved RSA Owner key.</summary>
+    /// <remarks>The host must authorize the voucher and the new key. RSA key type and size remain unchanged.</remarks>
+    /// <param name="encodedVoucher">The original version-101 voucher, with or without prior entries.</param>
+    /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerPublicKey">The approved public key of the new Owner.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11Rsa(
+        ReadOnlyMemory<byte> encodedVoucher, RSA currentOwnerSigningKey, RSA approvedNewOwnerPublicKey) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, approvedNewOwnerPublicKey,
+            protocolVersion: FdoProtocolVersion.V11);
+
     /// <summary>Extends a voucher to the approved ECDSA key of a leaf-first DER certificate chain.</summary>
     /// <param name="encodedVoucher">The exact bytes of the ownership voucher.</param>
     /// <param name="currentOwnerSigningKey">The private key of the current voucher Owner.</param>

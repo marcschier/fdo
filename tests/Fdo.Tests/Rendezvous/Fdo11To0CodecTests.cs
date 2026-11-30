@@ -32,6 +32,51 @@ public sealed class Fdo11To0CodecTests
     private const string Sign1 = "D28440A041804101";
 
     [Test]
+    [Arguments(2048, true)]
+    [Arguments(2048, false)]
+    [Arguments(3072, false)]
+    public async Task RsaVoucherOwnerRegistersAnEcdsaDevice(int keyBits, bool restricted)
+    {
+        using var keys = new AuthenticationFixture();
+        using RSA manufacturerKey = RSA.Create(keyBits);
+        using RSA ownerKey = RSA.Create(keyBits);
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+            "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"), restricted);
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], header.Contents.Span);
+        ReadOnlyMemory<byte> original = Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher voucher =
+            FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(original, manufacturerKey, ownerKey);
+        var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = header.ManufacturerKey };
+        var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            UseProvisionalPairedProfile = false,
+            EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = voucher.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = header.ManufacturerKey,
+            DeviceTrustAnchor = keys.RootCertificate.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = ownerKey,
+            OwnerAddress = fixture.Address,
+            WaitSeconds = 120,
+        });
+        using var server = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+
+        uint accepted = await owner.RunAsync(fixture.CreateTransport(server));
+
+        await Assert.That(accepted).IsEqualTo(120u);
+        await Assert.That(fixture.Store.Writes).IsEqualTo(1);
+        FdoRendezvousRegistration registered = fixture.Store.LastWritten!;
+        ReadOnlyMemory<byte> expected = new FdoPublicKeyCodec().EncodeRsa(ownerKey, restricted);
+        await Assert.That(registered.EncodedOwnerKey.Span.SequenceEqual(expected.Span)).IsTrue();
+    }
+
+    [Test]
     public Task CompletesProvisioningAndReplacementOverTcp() =>
         CheckLiveConnectionsAsync(useTls: false);
 
