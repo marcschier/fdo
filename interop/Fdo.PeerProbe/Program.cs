@@ -29,7 +29,10 @@ internal static class Program
         bool fdo11Lookup = args.Length == 2 && args[1] == "--fdo11-to1";
         bool fdo11Reuse = args.Length == 2 && args[1] == "--fdo11-reuse";
         bool fdo11ReplaceGcm256 = args.Length == 2 && args[1] == "--fdo11-replace-gcm256";
-        bool fdo11Replace = args.Length == 2 && (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256);
+        bool fdo11ReplaceAsym = args.Length == 2 && args[1] == "--fdo11-replace-asym";
+        bool fdo11ReplaceDh = args.Length == 2 && args[1] == "--fdo11-replace-dh";
+        bool fdo11Replace = args.Length == 2 &&
+            (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256 || fdo11ReplaceAsym || fdo11ReplaceDh);
         bool fdo11 = fdo11DiOnly || fdo11Register || fdo11Lookup || fdo11Reuse || fdo11Replace;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
@@ -37,7 +40,8 @@ internal static class Program
         {
             Console.Error.WriteLine(
                 "Usage: Fdo.PeerProbe <loopback URL> " +
-                "[--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256]");
+                "[--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|" +
+                "--fdo11-replace-asym|--fdo11-replace-dh]");
             return 2;
         }
 
@@ -56,12 +60,14 @@ internal static class Program
             "CN=FDO peer fixture", attestationKey, HashAlgorithmName.SHA256);
         var enrollmentRequest = new CertificateRequest(
             "CN=FDO peer enrollment", enrollmentKey, HashAlgorithmName.SHA256);
+        int fixtureOwnerKeyType = fdo11ReplaceAsym || fdo11ReplaceDh ? 1 : 10;
         var di = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
         {
             ProtocolVersion = fdo11 ? (ushort)101 : (ushort)200,
             AttestationKey = attestationKey,
             Handler = host,
-            EncodedDeviceMfgInfo = EncodeManufacturingInfo(attestationRequest.CreateSigningRequest()),
+            EncodedDeviceMfgInfo = EncodeManufacturingInfo(attestationRequest.CreateSigningRequest(),
+                fixtureOwnerKeyType),
             MaxMessageSize = MaxMessageSize,
             UseVoucherHeaderHmac = true
         });
@@ -132,7 +138,8 @@ internal static class Program
                         : Fdo11CipherSuite.A128Gcm;
                     using var replacementHost = new ReplacementHost();
                     var replacement = new Fdo11DeviceReplacementSession(credential, result, attestationKey,
-                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost, cipher);
+                        new FdoDeviceMetadata("linux", "x64", "1", "fdo-peer", ":", "elf"), replacementHost, cipher,
+                        useFiniteFieldDh: fdo11ReplaceDh);
                     await FdoHttp.RunFdo11DeviceReplacementAsync(replacement, address, timeout.Token)
                         .ConfigureAwait(false);
                     if (!replacement.Done2Authenticated || replacement.ActivatedReplacement is null)
@@ -140,8 +147,9 @@ internal static class Program
                         throw new InvalidOperationException("The replacement run did not activate and authenticate.");
                     }
 
-                    Console.WriteLine(
-                        $"version=101 phase=TO2 outcome=complete disposition=replacement cipher={cipher}");
+                    string exchange = fdo11ReplaceDh ? "DHKEXid14" : fdo11ReplaceAsym ? "ASYMKEX2048" : "ECDH256";
+                    Console.WriteLine($"version=101 phase=TO2 outcome=complete disposition=replacement " +
+                        $"cipher={cipher} exchange={exchange}");
                 }
 
                 return 0;
@@ -298,12 +306,12 @@ internal static class Program
         }
     }
 
-    private static byte[] EncodeManufacturingInfo(ReadOnlySpan<byte> csr)
+    private static byte[] EncodeManufacturingInfo(ReadOnlySpan<byte> csr, int ownerKeyType)
     {
-        // Go's non-normative custom.DeviceMfgInfo expects the P-256/SPKI fixture and a DER CSR.
+        // Go's custom DeviceMfgInfo selects the voucher key separately from the DER attestation CSR.
         var writer = new CborWriter();
         writer.WriteStartArray(5);
-        writer.WriteInt32(10);
+        writer.WriteInt32(ownerKeyType);
         writer.WriteInt32(1);
         writer.WriteTextString("fdo-peer-1");
         writer.WriteTextString("fdo-peer");

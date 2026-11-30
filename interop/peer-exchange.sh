@@ -6,7 +6,7 @@ set -euo pipefail
 export HOME=/scratch TMPDIR=/scratch
 cd /scratch
 peer_options=(-reuse-cred)
-if [[ ${1:-} == --fdo11-replace || ${1:-} == --fdo11-replace-gcm256 ]]; then
+if [[ ${1:-} == --fdo11-replace || ${1:-} == --fdo11-replace-* ]]; then
     peer_options=()
 fi
 /inputs/fdo-go-peer server -db /scratch/peer.db -http 127.0.0.1:8080 \

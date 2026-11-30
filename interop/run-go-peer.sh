@@ -4,11 +4,11 @@
 set -euo pipefail
 
 if [[ $# < 1 || $# > 2 ]]; then
-    echo "Usage: run-go-peer.sh <artifact directory> [--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256]" >&2
+    echo "Usage: run-go-peer.sh <artifact directory> [--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh]" >&2
     exit 2
 fi
 case "${2:-}" in
-    ''|--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256) ;;
+    ''|--fdo11-di|--fdo11-to0|--fdo11-to1|--fdo11-reuse|--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh) ;;
     *) echo "Unsupported peer fixture mode." >&2; exit 2 ;;
 esac
 
