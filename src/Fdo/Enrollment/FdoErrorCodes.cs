@@ -41,6 +41,8 @@ internal static class FdoErrorCodes
 }
 
 /// <summary>Identifies a well-formed wire field with a specific TO0 Error code.</summary>
+/// <param name="errorCode">The FDO 1.1 wire Error code for this field.</param>
+/// <param name="message">The local diagnostic message.</param>
 [SuppressMessage("Roslynator", "RCS1194", Justification = "This exception always identifies the wire field's code.")]
 internal sealed class Fdo11To0FieldException(ushort errorCode, string message) : CborContentException(message)
 {
