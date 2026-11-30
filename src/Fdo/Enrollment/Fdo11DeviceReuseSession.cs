@@ -91,9 +91,11 @@ public sealed class Fdo11DeviceReuseSession
         redirect.RequireGuid(credential.DeviceGuid.Span);
         var keys = new FdoPublicKeyCodec();
         using FdoPublicKeyCodec.DecodedKey key = keys.Decode(keys.Encode(attestationKey));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(credential.EncodedVoucherHeaderTag, new FdoCborCodec());
+        using FdoPublicKeyCodec.DecodedKey manufacturer = keys.Decode(header.ManufacturerKey);
         _signatureAlgorithm = key.Algorithm;
-        _exchangeSuite = key.Algorithm == FdoCoseSignatureAlgorithm.ES256
-            ? FdoKeyExchangeSuite.Ecdh256 : FdoKeyExchangeSuite.Ecdh384;
+        // All Owner keys in a 1.1 voucher have the manufacturer's key type.
+        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11EcdhForOwner(manufacturer.Algorithm);
         _credential = credential;
         _redirect = redirect;
         _attestationKey = attestationKey;

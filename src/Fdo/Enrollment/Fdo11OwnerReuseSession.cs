@@ -30,6 +30,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private readonly ECDsa _signingKey;
     private readonly ECDsa _deviceKey;
     private readonly FdoCoseSignatureAlgorithm _deviceAlgorithm;
+    private readonly FdoKeyExchangeSuite _exchangeSuite;
     private readonly FdoHashAlgorithm _digestAlgorithm;
     private readonly FdoCborCodec _cbor = new();
     private readonly FdoTo2ServiceInfoCodec _serviceCodec = new(maxEncodedBytes: ServiceInfoLimit);
@@ -82,6 +83,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         FdoRendezvousCodec.CheckedVoucher checkedVoucher = new FdoRendezvousCodec().CheckVoucher(
             fields, trustPolicy, signingKey, FdoProtocolVersion.V11);
         _digestAlgorithm = checkedVoucher.HashAlgorithm;
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(checkedVoucher.OwnerKey);
+        _exchangeSuite = FdoKeyExchangeSuites.GetFdo11EcdhForOwner(owner.Algorithm);
         var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
         using X509Certificate2 certificate = FdoDerEncoding.LoadCertificate(certificates[0]);
         FdoDerEncoding.RequireSigningKeyUsage(certificate);
@@ -147,9 +150,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoOwnerResponse ProcessHello(ReadOnlyMemory<byte> body)
     {
         Fdo11To2HelloCodec.Hello hello = Fdo11To2HelloCodec.Decode(body);
-        FdoKeyExchangeSuite expected = _deviceAlgorithm == FdoCoseSignatureAlgorithm.ES256
-            ? FdoKeyExchangeSuite.Ecdh256 : FdoKeyExchangeSuite.Ecdh384;
-        if (hello.KeyExchangeSuite != expected || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
+        if (hello.KeyExchangeSuite != _exchangeSuite || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
             throw new NotSupportedException("The FDO 1.1 Owner requires matching ECDH and ECDSA attestation.");
         }
@@ -166,7 +167,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _ownerNonce = FdoRandom.GetBytes(16);
-        _exchange = FdoEcdhKeyExchange.Create(expected, FdoEcdhParty.Owner);
+        _exchange = FdoEcdhKeyExchange.Create(_exchangeSuite, FdoEcdhParty.Owner);
         ReadOnlyMemory<byte> proof = Fdo11To2OwnerProofCodec.Encode(_voucher, body, _ownerNonce,
             hello.SignatureInfo, _exchange.ExportParameter(), ushort.MaxValue, _digestAlgorithm, _signingKey);
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0 ? ushort.MaxValue : hello.MaxDeviceMessageSize;

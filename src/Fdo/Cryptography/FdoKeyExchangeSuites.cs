@@ -24,6 +24,14 @@ internal interface IFdoPairedKeyExchange : IDisposable
 
 internal static class FdoKeyExchangeSuites
 {
+    public static FdoKeyExchangeSuite GetFdo11EcdhForOwner(FdoCoseSignatureAlgorithm ownerAlgorithm) =>
+        ownerAlgorithm switch
+        {
+            FdoCoseSignatureAlgorithm.ES256 => FdoKeyExchangeSuite.Ecdh256,
+            FdoCoseSignatureAlgorithm.ES384 => FdoKeyExchangeSuite.Ecdh384,
+            _ => throw new NotSupportedException("The FDO 1.1 ECDH exchange requires an ECDSA Owner."),
+        };
+
     public static bool IsDh(FdoKeyExchangeSuite suite) =>
         suite is FdoKeyExchangeSuite.DhkexId14 or FdoKeyExchangeSuite.DhkexId15;
 
