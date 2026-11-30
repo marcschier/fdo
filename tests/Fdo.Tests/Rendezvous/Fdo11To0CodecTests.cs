@@ -899,22 +899,29 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    [Arguments(2048, true, false)]
-    [Arguments(2048, false, false)]
-    [Arguments(3072, false, false)]
-    [Arguments(2048, true, true)]
-    [Arguments(3072, false, true)]
-    public async Task RsaVoucherOwnerRegistersAndOnboardsAnEcdsaDevice(int keyBits, bool restricted, bool cose)
+    [Arguments(2048, true, false, false)]
+    [Arguments(2048, false, false, false)]
+    [Arguments(3072, false, false, false)]
+    [Arguments(2048, true, true, false)]
+    [Arguments(3072, false, true, false)]
+    [Arguments(2048, false, false, true)]
+    [Arguments(3072, false, false, true)]
+    public async Task RsaVoucherOwnerRegistersAndOnboardsAnEcdsaDevice(
+        int keyBits, bool restricted, bool cose, bool pss)
     {
         using var keys = new AuthenticationFixture();
         using RSA manufacturerKey = RSA.Create(keyBits);
         using RSA ownerKey = RSA.Create(keyBits);
         byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
-        FdoManufacturerInitializeProposal proposal = cose
-            ? FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaKey(
-                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted)
-            : FdoManufacturerInitializeProposal.CreateFdo11Rsa(
-                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted);
+        FdoManufacturerInitializeProposal proposal = (pss, cose) switch
+        {
+            (true, _) => FdoManufacturerInitializeProposal.CreateFdo11RsaPss(
+                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes),
+            (_, true) => FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaKey(
+                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted),
+            _ => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+                "rsa-owner", manufacturerKey, [keys.DeviceCertificate.RawData], routes, restricted),
+        };
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
         var secret = new FixtureHmac();
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, secret.Bytes, header.Contents.Span);
@@ -947,18 +954,22 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
         FdoRendezvousRegistration registered = fixture.Store.LastWritten!;
         var codec = new FdoPublicKeyCodec();
-        ReadOnlyMemory<byte> expected = cose
-            ? codec.EncodeFdo11CoseKey(ownerKey, restricted) : codec.EncodeRsa(ownerKey, restricted);
-        await Assert.That(registered.EncodedOwnerKey.Span.SequenceEqual(expected.Span)).IsTrue();
-        if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        ReadOnlyMemory<byte> expected = (pss, cose) switch
         {
-            await CheckRsaTo2Async(keys, ownerKey, header, voucher, registered, secret, restricted);
+            (true, _) => codec.EncodeFdo11RsaPss(ownerKey),
+            (_, true) => codec.EncodeFdo11CoseKey(ownerKey, restricted),
+            _ => codec.EncodeRsa(ownerKey, restricted),
+        };
+        await Assert.That(registered.EncodedOwnerKey.Span.SequenceEqual(expected.Span)).IsTrue();
+        if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm) && (!pss || OperatingSystem.IsLinux()))
+        {
+            await CheckRsaTo2Async(keys, ownerKey, header, voucher, registered, secret, restricted, pss);
         }
     }
 
     private static async Task CheckRsaTo2Async(
         AuthenticationFixture keys, RSA ownerKey, Fdo11VoucherHeader header, FdoTransferredOwnershipVoucher voucher,
-        FdoRendezvousRegistration registered, FixtureHmac secret, bool restricted)
+        FdoRendezvousRegistration registered, FixtureHmac secret, bool restricted, bool pss)
     {
         var credential = new FdoDeviceInitializeCredential(
             Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
@@ -967,8 +978,13 @@ public sealed class Fdo11To0CodecTests
         FdoDeviceRendezvousResult redirect =
             FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, registered.SignedRedirect);
         var metadata = new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf");
-        FdoKeyExchangeSuite expected = ownerKey.KeySize == 2048
-            ? FdoKeyExchangeSuite.Asymkex2048 : FdoKeyExchangeSuite.Asymkex3072;
+        FdoKeyExchangeSuite expected = (pss, ownerKey.KeySize) switch
+        {
+            (true, 2048) => FdoKeyExchangeSuite.DhkexId14,
+            (true, _) => FdoKeyExchangeSuite.DhkexId15,
+            (_, 2048) => FdoKeyExchangeSuite.Asymkex2048,
+            _ => FdoKeyExchangeSuite.Asymkex3072,
+        };
         using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey, header.ManufacturerKey,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
         var transport = new ReuseTransport((version, type, body, _) =>
@@ -978,7 +994,7 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(transport.OfferedExchange).IsEqualTo((FdoKeyExchangeSuite?)expected);
         await Assert.That(transport.SentDone2).IsTrue();
 
-        if (OperatingSystem.IsLinux())
+        if (!pss && OperatingSystem.IsLinux())
         {
             await CheckDhReuseAsync(keys, ownerKey, header, voucher, registered, credential, metadata);
         }
@@ -996,7 +1012,9 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(replacement.TryGetCompletedCredential(out _)).IsTrue();
         Fdo11VoucherCodec.Voucher committed =
             Fdo11VoucherCodec.Decode(replacementOwner.CommittedReplacement!.EncodedVoucher, 0, 0);
-        ReadOnlyMemory<byte> expectedOwner2 = new FdoPublicKeyCodec().EncodeRsa(owner2, restricted);
+        var codec = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> expectedOwner2 = pss
+            ? codec.EncodeFdo11RsaPss(owner2) : codec.EncodeRsa(owner2, restricted);
         await Assert.That(committed.Header.ManufacturerKey.Span.SequenceEqual(expectedOwner2.Span)).IsTrue();
     }
 

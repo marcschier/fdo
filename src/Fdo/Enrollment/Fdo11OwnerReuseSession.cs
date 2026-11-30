@@ -113,7 +113,6 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _replacementKey = replacementKey;
-        _replacementKeyType = replacementKeyType;
         bool initialOwner = bypassDirectiveIndex.HasValue;
         _voucher = initialOwner
             ? Fdo11VoucherCodec.Decode(voucher, 0, 0)
@@ -133,6 +132,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
             .Decode(checkedVoucher.OwnerKey);
         _ownerKeyType = owner.KeyType;
+        _replacementKeyType = replacementKeyType ??
+            (_ownerKeyType == FdoPublicKeyCodec.RsaPss && replacementKey is RSA ? FdoPublicKeyCodec.RsaPss : null);
         _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(owner.Algorithm);
         _restrictsRsaKeyTransport = owner.RestrictsRsaKeyTransport;
         var certificates = Fdo11VoucherCodec.ReadDeviceCertificates(_voucher.EncodedCertificateChain);
@@ -380,10 +381,9 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         _deviceMessageLimit = hello.MaxDeviceMessageSize == 0
             ? _transportSendLimit : Math.Min(hello.MaxDeviceMessageSize, _transportSendLimit);
         bool dh = FdoKeyExchangeSuites.IsDh(hello.KeyExchangeSuite);
-        bool matches = dh
-            ? FdoKeyExchangeSuites.IsAsym(_exchangeSuite) &&
-                hello.KeyExchangeSuite == FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite)
-            : hello.KeyExchangeSuite == _exchangeSuite;
+        bool matches = hello.KeyExchangeSuite == _exchangeSuite ||
+            (dh && FdoKeyExchangeSuites.IsAsym(_exchangeSuite) &&
+                hello.KeyExchangeSuite == FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite));
         if (!matches || (!dh && _restrictsRsaKeyTransport) || hello.SignatureInfo.Type != (int)_deviceAlgorithm)
         {
             throw new NotSupportedException("The FDO 1.1 key exchange or Device attestation type is incompatible.");

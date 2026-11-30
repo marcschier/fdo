@@ -186,6 +186,21 @@ public sealed class FdoManufacturerInitializeProposal
         return new FdoManufacturerInitializeProposal(header, chain);
     }
 
+    /// <summary>Creates a certificate-backed version-101 proposal with an RSA-PSS initial Owner.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The independently authorized signing-only initial Owner key.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11RsaPss(
+        string deviceInfo, RSA manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeFdo11RsaPss(manufacturerPublicKey);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
     /// <summary>
     /// Creates a proposal with an RSA initial Owner key. The host must
     /// independently validate and authorize the Device and its certificates.

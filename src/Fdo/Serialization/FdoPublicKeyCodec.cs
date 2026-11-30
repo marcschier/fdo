@@ -23,6 +23,7 @@ public sealed class FdoPublicKeyCodec
     private const int CoseKeyEncoding = 3;
     internal const int Rsa2048Restricted = 1;
     internal const int RsaPkcs = 5;
+    internal const int RsaPss = 6;
     private const int Secp256R1 = 10;
     private const int Secp384R1 = 11;
     private const string EcPublicKeyOid = "1.2.840.10045.2.1";
@@ -74,12 +75,13 @@ public sealed class FdoPublicKeyCodec
         }
 
         ulong keyType = ReadUnsigned(reader);
-        if (keyType is not (Rsa2048Restricted or RsaPkcs or Secp256R1 or Secp384R1))
+        if (keyType is not (Rsa2048Restricted or RsaPkcs or Secp256R1 or Secp384R1) &&
+            !(keyType == RsaPss && _allowFdo11CoseKey))
         {
             throw new NotSupportedException("The FDO public key type is not supported.");
         }
         ulong encoding = ReadUnsigned(reader);
-        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding)
+        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding && keyType != RsaPss)
         {
             ReadOnlyMemory<byte> body = reader.ReadEncodedValue();
             reader.ReadEndArray();
@@ -116,7 +118,7 @@ public sealed class FdoPublicKeyCodec
         }
 
         reader.ReadEndArray();
-        if (keyType is Rsa2048Restricted or RsaPkcs)
+        if (keyType is Rsa2048Restricted or RsaPkcs or RsaPss)
         {
             return DecodeRsa((int)keyType, copy, subjectPublicKeyInfo);
         }
@@ -449,9 +451,19 @@ public sealed class FdoPublicKeyCodec
     internal ReadOnlyMemory<byte> EncodeOwnerKey(AsymmetricAlgorithm key, int? expectedKeyType = null) => key switch
     {
         ECDsa ecdsa => Encode(ecdsa),
+        RSA rsa when expectedKeyType == RsaPss => EncodeFdo11RsaPss(rsa),
         RSA rsa => EncodeRsa(rsa, expectedKeyType == Rsa2048Restricted),
         _ => throw new NotSupportedException("The Owner key must be a supported ECDSA or RSA key."),
     };
+
+    /// <summary>Encodes the public portion of a signing-only FDO 1.1 RSA-PSS key.</summary>
+    /// <param name="key">The independently configured 2048- or 3072-bit RSA key.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11RsaPss(RSA key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        _ = RequireRsaParameters(key, restricted: false);
+        return EncodeKey(RsaPss, FdoRsaPssPublicKey.Encode(key));
+    }
 
     private ReadOnlyMemory<byte> EncodeKey(int keyType, ReadOnlySpan<byte> subjectPublicKeyInfo)
     {
@@ -467,19 +479,32 @@ public sealed class FdoPublicKeyCodec
     private static DecodedKey DecodeRsa(
         int keyType, ReadOnlyMemory<byte> encoded, ReadOnlyMemory<byte> subjectPublicKeyInfo)
     {
-        RequireDerRsaSubjectPublicKeyInfo(subjectPublicKeyInfo);
         RSA key = RSA.Create();
         bool completed = false;
         try
         {
-            key.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo.Span, out int bytesRead);
-            if (bytesRead != subjectPublicKeyInfo.Length)
+            bool pss = keyType == RsaPss;
+            if (pss)
             {
-                throw new CryptographicException("The FDO public key has trailing SubjectPublicKeyInfo data.");
+                FdoRsaPssPublicKey.Import(key, subjectPublicKeyInfo);
+            }
+            else
+            {
+                RequireDerRsaSubjectPublicKeyInfo(subjectPublicKeyInfo);
+                key.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo.Span, out int bytesRead);
+                if (bytesRead != subjectPublicKeyInfo.Length)
+                {
+                    throw new CryptographicException("The FDO public key has trailing SubjectPublicKeyInfo data.");
+                }
             }
 
             FdoCoseSignatureAlgorithm algorithm = RequireRsaParameters(key, keyType == Rsa2048Restricted);
-            var result = new DecodedKey(keyType, algorithm, encoded, key);
+            if (pss)
+            {
+                algorithm = key.KeySize == 2048 ? FdoCoseSignatureAlgorithm.PS256 : FdoCoseSignatureAlgorithm.PS384;
+            }
+
+            var result = new DecodedKey(keyType, algorithm, encoded, key, restrictRsaKeyTransport: pss);
             completed = true;
             return result;
         }

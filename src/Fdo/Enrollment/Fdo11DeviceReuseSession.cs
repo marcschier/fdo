@@ -136,7 +136,7 @@ public sealed class Fdo11DeviceReuseSession
         _signatureAlgorithm = key.Algorithm;
         // All Owner keys in a 1.1 voucher have the manufacturer's key type.
         _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DefaultForOwner(manufacturer.Algorithm);
-        if (useFiniteFieldDh)
+        if (useFiniteFieldDh && !FdoKeyExchangeSuites.IsDh(_exchangeSuite))
         {
             _exchangeSuite = FdoKeyExchangeSuites.GetFdo11DhForAsym(_exchangeSuite);
         }

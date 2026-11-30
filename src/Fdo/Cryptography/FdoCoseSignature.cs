@@ -12,6 +12,8 @@ internal enum FdoCoseSignatureAlgorithm
 {
     RS384 = -258,
     RS256 = -257,
+    PS384 = -38,
+    PS256 = -37,
     ES384 = -35,
     ES256 = -7,
 }
@@ -71,6 +73,10 @@ internal sealed class FdoCoseSignature
                 .SignData(toBeSigned, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
             FdoCoseSignatureAlgorithm.RS384 => RequireRsaKey(privateKey, 3072)
                 .SignData(toBeSigned, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1),
+            FdoCoseSignatureAlgorithm.PS256 => RequireRsaKey(privateKey, 2048)
+                .SignData(toBeSigned, HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
+            FdoCoseSignatureAlgorithm.PS384 => RequireRsaKey(privateKey, 3072)
+                .SignData(toBeSigned, HashAlgorithmName.SHA384, RSASignaturePadding.Pss),
             _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The COSE signature algorithm is not supported."),
         };
         if (signature.Length != signatureLength)
@@ -123,6 +129,10 @@ internal sealed class FdoCoseSignature
                 publicKey, 2048, HashAlgorithmName.SHA256, toBeSigned, signature.Span),
             FdoCoseSignatureAlgorithm.RS384 => VerifyRsa(
                 publicKey, 3072, HashAlgorithmName.SHA384, toBeSigned, signature.Span),
+            FdoCoseSignatureAlgorithm.PS256 => VerifyRsa(
+                publicKey, 2048, HashAlgorithmName.SHA256, toBeSigned, signature.Span, RSASignaturePadding.Pss),
+            FdoCoseSignatureAlgorithm.PS384 => VerifyRsa(
+                publicKey, 3072, HashAlgorithmName.SHA384, toBeSigned, signature.Span, RSASignaturePadding.Pss),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(expectedAlgorithm), expectedAlgorithm, "The COSE signature algorithm is not supported."),
         };
@@ -143,6 +153,12 @@ internal sealed class FdoCoseSignature
         out byte[] payloadCopy,
         FdoProtocolVersion? protocolVersion)
     {
+        if (protocolVersion != FdoProtocolVersion.V11 &&
+            algorithm is FdoCoseSignatureAlgorithm.PS256 or FdoCoseSignatureAlgorithm.PS384)
+        {
+            throw new NotSupportedException("RSA-PSS is only enabled for FDO 1.1 signatures.");
+        }
+
         if ((long)protectedHeader.Length + payload.Length + signatureLength > _maxSignedBytes)
         {
             throw new CborContentException("The COSE signature components exceed the signed-byte limit.");
@@ -158,8 +174,8 @@ internal sealed class FdoCoseSignature
     {
         FdoCoseSignatureAlgorithm.ES256 => 64,
         FdoCoseSignatureAlgorithm.ES384 => 96,
-        FdoCoseSignatureAlgorithm.RS256 => 256,
-        FdoCoseSignatureAlgorithm.RS384 => 384,
+        FdoCoseSignatureAlgorithm.RS256 or FdoCoseSignatureAlgorithm.PS256 => 256,
+        FdoCoseSignatureAlgorithm.RS384 or FdoCoseSignatureAlgorithm.PS384 => 384,
         _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The COSE signature algorithm is not supported."),
     };
 
@@ -167,7 +183,8 @@ internal sealed class FdoCoseSignature
         ReadOnlyMemory<byte> encoded, FdoCoseSignatureAlgorithm expectedAlgorithm)
     {
         if (expectedAlgorithm is not (FdoCoseSignatureAlgorithm.ES256 or FdoCoseSignatureAlgorithm.ES384
-            or FdoCoseSignatureAlgorithm.RS256 or FdoCoseSignatureAlgorithm.RS384))
+            or FdoCoseSignatureAlgorithm.RS256 or FdoCoseSignatureAlgorithm.RS384
+            or FdoCoseSignatureAlgorithm.PS256 or FdoCoseSignatureAlgorithm.PS384))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(expectedAlgorithm), expectedAlgorithm, "The COSE signature algorithm is not supported.");
@@ -223,11 +240,12 @@ internal sealed class FdoCoseSignature
         int keySize,
         HashAlgorithmName hashAlgorithm,
         ReadOnlySpan<byte> toBeSigned,
-        ReadOnlySpan<byte> signature)
+        ReadOnlySpan<byte> signature,
+        RSASignaturePadding? padding = null)
     {
         RSA rsa = RequireRsaKey(publicKey, keySize);
         return signature.Length == keySize / 8
-            && rsa.VerifyData(toBeSigned, signature, hashAlgorithm, RSASignaturePadding.Pkcs1);
+            && rsa.VerifyData(toBeSigned, signature, hashAlgorithm, padding ?? RSASignaturePadding.Pkcs1);
     }
 
     private static RSA RequireRsaKey(AsymmetricAlgorithm key, int keySize)

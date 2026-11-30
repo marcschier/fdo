@@ -31,6 +31,8 @@ internal static class FdoKeyExchangeSuites
             FdoCoseSignatureAlgorithm.ES384 => FdoKeyExchangeSuite.Ecdh384,
             FdoCoseSignatureAlgorithm.RS256 => FdoKeyExchangeSuite.Asymkex2048,
             FdoCoseSignatureAlgorithm.RS384 => FdoKeyExchangeSuite.Asymkex3072,
+            FdoCoseSignatureAlgorithm.PS256 => FdoKeyExchangeSuite.DhkexId14,
+            FdoCoseSignatureAlgorithm.PS384 => FdoKeyExchangeSuite.DhkexId15,
             _ => throw new NotSupportedException("The FDO 1.1 exchange requires an ECDSA or RSA Owner."),
         };
 

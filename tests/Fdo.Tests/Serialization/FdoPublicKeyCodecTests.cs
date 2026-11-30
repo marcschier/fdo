@@ -9,11 +9,102 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Tests.Serialization;
 
 public sealed class FdoPublicKeyCodecTests
 {
+    [Test]
+    [Arguments(2048, "2.16.840.1.101.3.4.2.1", 32, -37)]
+    [Arguments(3072, "2.16.840.1.101.3.4.2.2", 48, -38)]
+    public async Task Fdo11RsaPssEnforcesDerRestrictionsAndUsesOnlyPss(
+        int keySize, string hashOid, int saltLength, int algorithm)
+    {
+        using RSA rsa = RSA.Create(keySize);
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        ReadOnlyMemory<byte> exact = codec.EncodeFdo11RsaPss(rsa);
+        byte[] expected = EncodeKey(6, 1, WritePssSpki(rsa, hashOid, hashOid, saltLength));
+        using FdoPublicKeyCodec.DecodedKey key = codec.Decode(expected);
+
+        await Assert.That(exact.Span.SequenceEqual(expected)).IsTrue();
+        await Assert.That((int)key.Algorithm).IsEqualTo(algorithm);
+        await Assert.That(Throws<NotSupportedException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = new FdoPublicKeyCodec().Decode(exact);
+        })).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+        {
+            byte[] pkcs1Spki = rsa.ExportSubjectPublicKeyInfo();
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(EncodeKey(6, 1, pkcs1Spki));
+        })).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(
+                EncodeKey(6, 1, WritePssSpki(rsa, hashOid, "1.3.14.3.2.26", saltLength)));
+        })).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(
+                EncodeKey(6, 1, WritePssSpki(rsa, hashOid, hashOid, saltLength + 1)));
+        })).IsTrue();
+
+        var cose = new FdoCoseSign1Codec();
+        byte[] payload = [0x80];
+        const FdoSignatureOperation operation = FdoSignatureOperation.OVEntry;
+        ReadOnlyMemory<byte> signature = cose.Sign(operation, key.Algorithm, rsa, payload, FdoProtocolVersion.V11);
+        await Assert.That(key.VerifySignature(cose, operation, signature, FdoProtocolVersion.V11).Span
+            .SequenceEqual(payload)).IsTrue();
+        await Assert.That(Throws<NotSupportedException>(() =>
+            _ = cose.Sign(operation, key.Algorithm, rsa, payload, FdoProtocolVersion.V20))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() => _ = key.RsaKeyTransportPublicKey)).IsTrue();
+        byte[] protectedHeader = FdoCoseSign1Codec.EncodeProtectedAlgorithm(key.Algorithm);
+        byte[] input = FdoCoseSigningInput.CreateToBeSigned(
+            operation, protectedHeader, payload, FdoProtocolVersion.V11);
+        HashAlgorithmName hash = saltLength == 32 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
+        byte[] pkcsSignature = rsa.SignData(input, hash, RSASignaturePadding.Pkcs1);
+        bool acceptedPkcs = new FdoCoseSignature().TryVerify(
+            operation, key.Algorithm, rsa, protectedHeader, payload, pkcsSignature, out _, FdoProtocolVersion.V11);
+        await Assert.That(acceptedPkcs).IsFalse();
+    }
+
+    private static byte[] WritePssSpki(RSA rsa, string hash, string mgfHash, int salt)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        writer.PushSequence();
+        writer.PushSequence();
+        writer.WriteObjectIdentifier("1.2.840.113549.1.1.10");
+        writer.PushSequence();
+        var hashTag = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+        writer.PushSequence(hashTag);
+        WriteHash(hash);
+        writer.PopSequence(hashTag);
+        var mgfTag = new Asn1Tag(TagClass.ContextSpecific, 1, true);
+        writer.PushSequence(mgfTag);
+        writer.PushSequence();
+        writer.WriteObjectIdentifier("1.2.840.113549.1.1.8");
+        WriteHash(mgfHash);
+        writer.PopSequence();
+        writer.PopSequence(mgfTag);
+        var saltTag = new Asn1Tag(TagClass.ContextSpecific, 2, true);
+        writer.PushSequence(saltTag);
+        writer.WriteInteger(salt);
+        writer.PopSequence(saltTag);
+        writer.PopSequence();
+        writer.PopSequence();
+        writer.WriteBitString(rsa.ExportRSAPublicKey());
+        writer.PopSequence();
+        return writer.Encode();
+
+        void WriteHash(string oid)
+        {
+            writer.PushSequence();
+            writer.WriteObjectIdentifier(oid);
+            writer.WriteNull();
+            writer.PopSequence();
+        }
+    }
+
     [Test]
     [Arguments(false, false)]
     [Arguments(false, true)]

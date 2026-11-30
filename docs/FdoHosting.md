@@ -155,6 +155,14 @@ Device activation or Owner commit. `RequestServiceInfoMetadata` retains
 the optional behavior. Neither API defines a standardized application
 module or establishes that reported metadata is true.
 
+For version-101 RSA-PSS ownership, use `CreateFdo11RsaPss` to provision the
+initial Owner. `ExtendFdo11Rsa` preserves that voucher's key type; sign
+with the RSA key matching the voucher. TO2 uses DHKEXid14 for a 2048-bit
+Owner and DHKEXid15 for a 3072-bit Owner, with the existing Linux DH
+provider. The library never uses an RSA-PSS key for OAEP. If the current
+Owner uses RSA-PSS and the replacement key is RSA, the replacement
+retains RSA-PSS unless the host explicitly selects RSA2048RESTR.
+
 For other host-defined FDO 1.1 modules, call `ConfigureServiceInfoModules`
 on the Device and Owner reuse or replacement sessions before starting.
 Use it instead of the read-only metadata APIs. The Device advertises
