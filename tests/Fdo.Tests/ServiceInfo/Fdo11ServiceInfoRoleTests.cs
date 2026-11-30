@@ -12,6 +12,7 @@ using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Serialization;
+using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
 using Fdo.Transport.Http;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
@@ -151,6 +152,81 @@ public sealed class Fdo11ServiceInfoRoleTests
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
             return;
+        }
+
+        [Test]
+        [Arguments("stage", 1, 0)]
+        [Arguments("activate", 2, 0)]
+        [Arguments("commit", 2, 1)]
+        public async Task ReplacementCancellationAfterADurableWriteDoesNotReleaseCredentials(
+            string interruption, int expectedDeviceRecords, int expectedOwnerRecords)
+        {
+            if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+            {
+                return;
+            }
+
+            using var keys = new AuthenticationFixture();
+            using var deviceJournal = new DurableRoleJournal();
+            using var ownerJournal = new DurableRoleJournal();
+            using var cancellation = new CancellationTokenSource();
+            using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            DurableRoleJournal.Writer deviceWriter = deviceJournal.FenceAndOpen();
+            DurableRoleJournal.Writer ownerWriter = ownerJournal.FenceAndOpen();
+            (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+                Provision(keys);
+            var host = new ReplacementHost(false, RecordEffect);
+            var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+                credential, BypassDirective, keys.DeviceSigningKey, Devmod, host);
+            using var owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
+                voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+                X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host, BypassDirective);
+            var transport = new RecordingTransport(owner.ProcessAsync, () => owner.ReceivedServiceInfoMetadata is null);
+            bool canceled = false;
+            try
+            {
+                await device.RunAsync(transport, cancellation.Token);
+            }
+            catch (OperationCanceledException exception) when (exception.CancellationToken == cancellation.Token)
+            {
+                canceled = true;
+            }
+
+            deviceJournal.FenceAndOpen();
+            ownerJournal.FenceAndOpen();
+            DurableRoleJournal.Effect[] deviceRecords = deviceJournal.ReadEffects();
+            DurableRoleJournal.Effect[] ownerRecords = ownerJournal.ReadEffects();
+            await Assert.That(canceled).IsTrue();
+            await Assert.That(deviceRecords.Length).IsEqualTo(expectedDeviceRecords);
+            await Assert.That(ownerRecords.Length).IsEqualTo(expectedOwnerRecords);
+            await Assert.That(deviceRecords.All(effect => effect.RunId == device.RunId)).IsTrue();
+            await Assert.That(ownerRecords.All(effect => effect.RunId == owner.RunId)).IsTrue();
+            await Assert.That(device.StagedReplacement is not null).IsEqualTo(interruption != "stage");
+            await Assert.That(device.ActivationStarted).IsEqualTo(interruption != "stage");
+            await Assert.That(device.ActivatedReplacement is not null).IsEqualTo(interruption == "commit");
+            await Assert.That(owner.CommitStarted).IsEqualTo(interruption == "commit");
+            await Assert.That(owner.CommittedReplacement).IsNull();
+            await Assert.That(transport.SentDone2 || device.Done2Authenticated).IsFalse();
+            await Assert.That(device.TryGetCompletedCredential(out _)).IsFalse();
+
+            void RecordEffect(Guid run, string operation, ReadOnlyMemory<byte> bytes)
+            {
+                string input = Convert.ToHexString(bytes.Span);
+                if (operation == "commit")
+                {
+                    ownerWriter.Record(run, operation, input, 0);
+                }
+                else
+                {
+                    deviceWriter.Record(run, operation, input, operation == "stage" ? 0 : 1);
+                }
+
+                if (operation == interruption)
+                {
+                    cancellation.Cancel();
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
+            }
         }
 
         using var keys = new AuthenticationFixture();
@@ -300,7 +376,8 @@ public sealed class Fdo11ServiceInfoRoleTests
         }
     }
 
-    private sealed class ReplacementHost(bool rejectCommit) :
+    private sealed class ReplacementHost(
+        bool rejectCommit, Action<Guid, string, ReadOnlyMemory<byte>>? onEffect = null) :
         IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
     {
         public const string CommitRejected = "Test host rejected replacement.";
@@ -309,15 +386,29 @@ public sealed class Fdo11ServiceInfoRoleTests
             FdoDeviceReplacementProposal proposal, CancellationToken cancellationToken) =>
             ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(new FixtureHmac(RandomNumberGenerator.GetBytes(32)));
 
-        public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken) =>
-            ValueTask.CompletedTask;
+        public ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            onEffect?.Invoke(credential.Proposal.RunId, "stage", credential.Proposal.EncodedVoucherHeaderTag);
+            return ValueTask.CompletedTask;
+        }
 
         public ValueTask ActivateAsync(
-            FdoDeviceReplacementCredential credential, CancellationToken cancellationToken) =>
-            ValueTask.CompletedTask;
+            FdoDeviceReplacementCredential credential, CancellationToken cancellationToken)
+        {
+            onEffect?.Invoke(credential.Proposal.RunId, "activate", credential.Proposal.EncodedVoucherHeaderTag);
+            return ValueTask.CompletedTask;
+        }
 
-        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken) =>
-            rejectCommit ? throw new InvalidOperationException(CommitRejected) : ValueTask.CompletedTask;
+        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken)
+        {
+            if (rejectCommit)
+            {
+                throw new InvalidOperationException(CommitRejected);
+            }
+
+            onEffect?.Invoke(replacement.RunId, "commit", replacement.EncodedVoucher);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class RecordingTransport(

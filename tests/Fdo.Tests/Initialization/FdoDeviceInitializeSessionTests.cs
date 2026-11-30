@@ -416,7 +416,9 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
-    public async Task ReopensBothDiJournalsAndStartsFreshOnlyAfterReconciliation()
+    [Arguments(101)]
+    [Arguments(200)]
+    public async Task ReopensBothDiJournalsAndStartsFreshOnlyAfterReconciliation(int version)
     {
         using var deviceJournal = new DurableRoleJournal();
         using var stationJournal = new DurableRoleJournal();
@@ -426,7 +428,8 @@ public sealed class FdoDeviceInitializeSessionTests
         DurableRoleJournal.Writer interruptedStation = stationJournal.FenceAndOpen();
         Guid previousDeviceRun;
         Guid previousStationRun;
-        using (var interrupted = new Fixture(borrowedKeys: (deviceKey, stationKey))
+        ReadOnlyMemory<byte> previousGuid;
+        using (var interrupted = new Fixture(borrowedKeys: (deviceKey, stationKey), protocolVersion: (ushort)version)
         {
             DropDone = true,
             DeviceEffect = RecordWithVersion(interruptedDevice, 0),
@@ -436,6 +439,7 @@ public sealed class FdoDeviceInitializeSessionTests
             previousDeviceRun = interrupted.Device.RunId;
             previousStationRun = interrupted.Manufacturer.RunId;
             await CatchAsync<IOException>(() => interrupted.RunAsync());
+            previousGuid = interrupted.HostVoucher!.DeviceGuid;
         }
 
         DurableRoleJournal.Writer recoveredDevice = deviceJournal.FenceAndOpen();
@@ -460,17 +464,19 @@ public sealed class FdoDeviceInitializeSessionTests
         // it does not manufacture evidence that DI.Done reached the Device.
         recoveredDevice.Record(previousDeviceRun, "quarantine", oldDevice[1].Input, 2);
         recoveredStation.Record(previousStationRun, "quarantine", oldStation[0].Input, 1);
-        using var fresh = new Fixture(borrowedKeys: (deviceKey, stationKey))
+        using var fresh = new Fixture(borrowedKeys: (deviceKey, stationKey), protocolVersion: (ushort)version)
         {
             DeviceEffect = RecordWithVersion(recoveredDevice, 3),
             StationEffect = RecordWithVersion(recoveredStation, 2),
         };
-        await fresh.RunAsync();
+        FdoDeviceInitializeCredential installed = await fresh.RunAsync();
 
         var newDevice = deviceJournal.ReadEffects();
         var newStation = stationJournal.ReadEffects();
         await Assert.That(fresh.Device.RunId != previousDeviceRun).IsTrue();
         await Assert.That(fresh.Manufacturer.RunId != previousStationRun).IsTrue();
+        await Assert.That(installed.ProtocolVersion).IsEqualTo((ushort)version);
+        await Assert.That(installed.DeviceGuid.Span.SequenceEqual(previousGuid.Span)).IsFalse();
         await Assert.That(newDevice.Length).IsEqualTo(6);
         await Assert.That(newStation.Length).IsEqualTo(3);
         await Assert.That(newDevice[^1].RunId).IsEqualTo(fresh.Device.RunId);

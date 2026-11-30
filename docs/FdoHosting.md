@@ -121,6 +121,17 @@ If the Device instead needs a factory reset, perform the device-specific
 reset under host authorization and use a fresh manufacturing run and
 voucher. Do not reuse the previous GUID or HMAC secret.
 
+For FDO 1.1 credential replacement, record Device staging and activation
+separately. The Device activates before sending Done; the Owner commits
+before returning Done2. Keep the Owner commit under its own run ID, and
+record Device completion only after `TryGetCompletedCredential` confirms
+the authenticated Done2. On restart, fence old writers, reconcile uncertain
+writes, confirm the active credential and reopen its HMAC handle. An Owner
+commit alone does not establish Device completion. Use
+`Fdo11ReplacementRecovery.RehydrateAuthorizedAsync` with the matching
+records only after authorizing a later transfer; it does not activate or
+roll back credentials.
+
 ## Paired Owner registration and Device discovery
 
 `FdoOwnerRendezvousSession.RunAsync` registers a voucher and signed TO2 address
