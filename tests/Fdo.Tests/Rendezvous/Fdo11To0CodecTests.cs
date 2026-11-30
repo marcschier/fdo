@@ -2,6 +2,10 @@
 
 using System;
 using System.Formats.Cbor;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -26,6 +30,128 @@ public sealed class Fdo11To0CodecTests
     private const string VoucherFields = Header + "8205" + HmacBytes + "F6";
     private const string VoucherPrefix = "851865" + VoucherFields;
     private const string Sign1 = "D28440A041804101";
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RegistersAndLooksUpOverSeparateLiveConnections(bool useTls)
+    {
+        using var keys = new AuthenticationFixture();
+        var fixture = new RendezvousFixture(keys);
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "stream-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], header.Contents.Span);
+        ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        FdoTransferredOwnershipVoucher voucher =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(initialVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            UseProvisionalPairedProfile = false,
+            EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
+            EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
+            EncodedVoucherEntries = voucher.EncodedVoucherEntries,
+            EncodedDeviceCertificateChain = voucher.EncodedDeviceCertificateChain,
+            TrustedManufacturerKey = header.ManufacturerKey,
+            DeviceTrustAnchor = keys.RootCertificate.RawData,
+            DeviceRevocationMode = X509RevocationMode.NoCheck,
+            OwnerSigningKey = keys.Voucher.FinalOwner,
+            OwnerAddress = fixture.Address,
+            WaitSeconds = 120,
+        });
+        var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        {
+            ProtocolVersion = 101,
+            DeviceGuid = header.DeviceGuid,
+            AttestationKey = keys.DeviceSigningKey,
+            UseProvisionalPairedProfile = false,
+        });
+        using X509Certificate2? tls = useTls ? CreateLoopbackCertificate() : null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
+        uint accepted = await RunConnectionAsync(registrar, tls,
+            (stream, token) => Fdo11StreamRendezvous.RunOwnerAsync(owner, stream, token), timeout.Token);
+        using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
+        FdoDeviceRendezvousResult result = await RunConnectionAsync(resolver, tls,
+            (stream, token) => Fdo11StreamRendezvous.RunDeviceAsync(device, stream, token), timeout.Token);
+
+        await Assert.That(accepted).IsEqualTo(120u);
+        await Assert.That(fixture.Store.Writes).IsEqualTo(1);
+        await Assert.That(registrar.FinalResponseHandoffConfirmed).IsTrue();
+        await Assert.That(resolver.FinalResponseHandoffConfirmed).IsTrue();
+        await Assert.That(result.SignedRedirect.Span.SequenceEqual(fixture.Store.LastWritten!.SignedRedirect.Span))
+            .IsTrue();
+    }
+
+    private static X509Certificate2 CreateLoopbackCertificate()
+    {
+        using RSA key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        request.CertificateExtensions.Add(san.Build());
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return request.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
+    }
+
+    private static async Task<T> RunConnectionAsync<T>(
+        FdoRendezvousServerSession server, X509Certificate2? tls,
+        Func<Stream, CancellationToken, ValueTask<T>> client, CancellationToken cancellationToken)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        Task serving = ServeAsync(listener, server, tls, cancellationToken);
+        Task<T> running = ConnectAsync((IPEndPoint)listener.LocalEndpoint, tls, client, cancellationToken);
+        await Task.WhenAll(serving, running);
+        return await running;
+    }
+
+    private static async Task ServeAsync(
+        TcpListener listener, FdoRendezvousServerSession server, X509Certificate2? tls,
+        CancellationToken cancellationToken)
+    {
+        using TcpClient connection = await listener.AcceptTcpClientAsync(cancellationToken);
+        await using NetworkStream network = connection.GetStream();
+        await using var secure = tls is null ? null : new SslStream(network, leaveInnerStreamOpen: true);
+        if (secure is not null)
+        {
+            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = tls },
+                cancellationToken);
+        }
+
+        await Fdo11StreamRendezvous.ServeAsync(server, (Stream?)secure ?? network, cancellationToken);
+    }
+
+    private static async Task<T> ConnectAsync<T>(
+        IPEndPoint endpoint, X509Certificate2? tls, Func<Stream, CancellationToken, ValueTask<T>> client,
+        CancellationToken cancellationToken)
+    {
+        using var connection = new TcpClient();
+        await connection.ConnectAsync(endpoint.Address, endpoint.Port, cancellationToken);
+        await using NetworkStream network = connection.GetStream();
+        await using var secure = tls is null ? null : new SslStream(network, leaveInnerStreamOpen: true);
+        if (secure is not null)
+        {
+            var policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = X509RevocationMode.NoCheck,
+                DisableCertificateDownloads = true,
+            };
+            policy.CustomTrustStore.Add(tls!);
+            await secure.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = "localhost",
+                CertificateChainPolicy = policy,
+            }, cancellationToken);
+        }
+
+        return await client((Stream?)secure ?? network, cancellationToken);
+    }
 
     [Test]
     [Arguments(256, 384)]
