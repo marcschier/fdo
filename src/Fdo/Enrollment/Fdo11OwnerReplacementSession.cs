@@ -112,6 +112,9 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
     /// <inheritdoc cref="Fdo11OwnerReuseSession.RequestServiceInfoMetadata"/>
     public void RequestServiceInfoMetadata(string moduleName) => _session.RequestServiceInfoMetadata(moduleName);
 
+    /// <inheritdoc cref="Fdo11OwnerReuseSession.RequireServiceInfoMetadata"/>
+    public void RequireServiceInfoMetadata(string moduleName) => _session.RequireServiceInfoMetadata(moduleName);
+
     /// <summary>
     /// Gets the Device-supplied text after authenticating Done and successfully committing replacement.
     /// Null means no metadata was received or the run did not complete.

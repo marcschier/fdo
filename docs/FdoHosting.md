@@ -136,6 +136,13 @@ commit alone does not establish Device completion. Use
 records only after authorizing a later transfer; it does not activate or
 roll back credentials.
 
+On the FDO 1.1 Owner, `RequireServiceInfoMetadata` makes the configured
+host-defined module a condition of TO2 completion. If the Device does
+not advertise or activate it, the Owner sends a protected Error before
+Device activation or Owner commit. `RequestServiceInfoMetadata` retains
+the optional behavior. Neither API defines a standardized application
+module or establishes that reported metadata is true.
+
 ## Paired Owner registration and Device discovery
 
 `FdoOwnerRendezvousSession.RunAsync` registers a voucher and signed TO2 address

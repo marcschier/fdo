@@ -191,11 +191,14 @@ internal static class Fdo11ServiceInfoExchange
     {
         private readonly Wire _wire;
         private readonly string? _module;
+        private readonly bool _required;
 
-        public Owner(ReadOnlyMemory<byte> ownerNonce, Limits limits, string? metadataModule = null)
+        public Owner(
+            ReadOnlyMemory<byte> ownerNonce, Limits limits, string? metadataModule = null, bool required = false)
         {
             _wire = new Wire(ownerNonce, limits);
             _module = metadataModule is null ? null : ValidateModuleName(metadataModule);
+            _required = required;
         }
 
         /// <summary>The initial devmod module list, or null until the complete inventory arrives.</summary>
@@ -233,14 +236,27 @@ internal static class Fdo11ServiceInfoExchange
                     }
 
                     IReadOnlyList<string> modules = Fdo11DeviceModuleInventory.Read(entries, maxModules: 256);
-                    ReadOnlyMemory<byte> reply = _module is not null && Contains(modules, _module)
-                        ? Reply(false, [Activation(_module, true)])
-                        : Reply(true, []);
+                    ReadOnlyMemory<byte> reply;
+                    if (_module is not null && Contains(modules, _module))
+                    {
+                        reply = Reply(false, [Activation(_module, true)]);
+                    }
+                    else
+                    {
+                        RequireAvailable();
+                        reply = Reply(true, []);
+                    }
+
                     AdvertisedModules = modules;
                     return reply;
                 }
 
                 IReadOnlyList<KeyValuePair<string, string>>? metadata = ReadMetadata(entries, _module!);
+                if (metadata is null)
+                {
+                    RequireAvailable();
+                }
+
                 ReadOnlyMemory<byte> done = Reply(true, []);
                 Metadata = metadata;
                 return done;
@@ -250,6 +266,14 @@ internal static class Fdo11ServiceInfoExchange
         public void RecordDone(ReadOnlyMemory<byte> plaintext) => _wire.RecordDone(plaintext);
 
         public void Dispose() => _wire.Close();
+
+        private void RequireAvailable()
+        {
+            if (_required)
+            {
+                throw new NotSupportedException("The Device did not provide the required ServiceInfo module.");
+            }
+        }
 
         private ReadOnlyMemory<byte> Reply(bool done, IReadOnlyList<Entry> entries)
         {

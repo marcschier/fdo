@@ -49,6 +49,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private IFdoTo2PairedChannel? _channel;
     private Fdo11ServiceInfoExchange.Owner? _serviceInfo;
     private string? _requestedMetadataModule;
+    private bool _requiresMetadataModule;
     private IReadOnlyList<KeyValuePair<string, string>>? _receivedMetadata;
     private readonly AsymmetricAlgorithm? _replacementKey;
     private readonly int? _replacementKeyType;
@@ -148,7 +149,14 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     /// <exception cref="InvalidOperationException">
     /// The session already started or a module is already selected.
     /// </exception>
-    public void RequestServiceInfoMetadata(string moduleName)
+    public void RequestServiceInfoMetadata(string moduleName) => SelectServiceInfoMetadata(moduleName, required: false);
+
+    /// <summary>Requires the Device to advertise and activate the named metadata module before completing.</summary>
+    /// <param name="moduleName">The exact module name agreed with the Device.</param>
+    /// <remarks>Call once before processing any message. The module is a host convention.</remarks>
+    public void RequireServiceInfoMetadata(string moduleName) => SelectServiceInfoMetadata(moduleName, required: true);
+
+    private void SelectServiceInfoMetadata(string moduleName, bool required)
     {
         _ = Fdo11ServiceInfoExchange.ValidateModuleName(moduleName);
         lock (_sync)
@@ -159,6 +167,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
             }
 
             _requestedMetadataModule = moduleName;
+            _requiresMetadataModule = required;
         }
     }
 
@@ -484,7 +493,8 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         var limits = new Fdo11ServiceInfoExchange.Limits(ServiceInfoLimit,
             ready.MaxOwnerServiceInfoSize ?? ServiceInfoLimit, _localMessageLimit, _deviceMessageLimit,
             channel.GetSealedLength);
-        _serviceInfo = new Fdo11ServiceInfoExchange.Owner(_ownerNonce, limits, _requestedMetadataModule);
+        _serviceInfo = new Fdo11ServiceInfoExchange.Owner(
+            _ownerNonce, limits, _requestedMetadataModule, _requiresMetadataModule);
         _phase = Phase.ServiceInfo;
         return _serviceCodec.EncodeFdo11OwnerReady(ServiceInfoLimit);
     }

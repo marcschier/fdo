@@ -14,6 +14,7 @@ using Fdo.Initialization;
 using Fdo.Serialization;
 using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
+using Fdo.Transport;
 using Fdo.Transport.Http;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
 
@@ -142,6 +143,54 @@ public sealed class Fdo11ServiceInfoRoleTests
         await Assert.That(peer.Error?.PreviousMessageId).IsEqualTo((byte?)previous);
         await Assert.That(peer.Error?.ErrorCode).IsEqualTo((ushort?)FdoErrorCodes.MessageBodyError);
         await Assert.That(device.Done2Authenticated).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RequiredMetadataGatesReplacementActivationAndOwnerCommit(bool advertised)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+            Provision(keys);
+        var host = new ReplacementHost(false);
+        var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod, host);
+        using var owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
+            voucher, keys.Voucher.Manufacturer, header.ManufacturerKey, keys.RootCertificate.RawData,
+            X509RevocationMode.NoCheck, owner2, header.RendezvousInfo, host, BypassDirective);
+        owner.RequireServiceInfoMetadata(Module);
+        if (advertised)
+        {
+            device.AdvertiseServiceInfoMetadata(Module, Fields);
+        }
+
+        var transport = new RecordingTransport(owner.ProcessAsync, () => owner.ReceivedServiceInfoMetadata is null);
+        FdoTransportFailure? failure = null;
+        try
+        {
+            await device.RunAsync(transport);
+        }
+        catch (FdoTransportException exception)
+        {
+            failure = exception.Failure;
+        }
+
+        await Assert.That(failure).IsEqualTo(advertised ? null : (FdoTransportFailure?)FdoTransportFailure.PeerError);
+        await Assert.That(device.StagedReplacement).IsNotNull();
+        await Assert.That(device.ActivationStarted).IsEqualTo(advertised);
+        await Assert.That(owner.CommitStarted).IsEqualTo(advertised);
+        await Assert.That(transport.SentDone2 && device.Done2Authenticated).IsEqualTo(advertised);
+        await Assert.That(device.TryGetCompletedCredential(out _)).IsEqualTo(advertised);
+        await Assert.That(advertised
+            ? owner.ReceivedServiceInfoMetadata?.SequenceEqual(Fields) == true
+            : owner.ReceivedServiceInfoMetadata is null).IsTrue();
     }
 
     [Test]
