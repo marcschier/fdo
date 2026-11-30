@@ -17,7 +17,7 @@ remove those rows.
 |---|---|---|---|
 | [§§1.1, 2.1, 4.1][version] | Version 101, request and response ordering, message type and length bounds | All | Add the 1.1 wire policy and explicit session selection. Test mixed or unexpected versions, truncated or oversized bodies, and no fallback to 2.0. |
 | [§1.5.1][profile], [§4.3][transport] | HTTP and HTTPS: Rendezvous TO0/TO1, Owner TO0/TO2, Device TO1/TO2 (at least one on Device) | Device, Owner, Rendezvous | Add 1.1 routes, headers, body framing, session token handling, connection replacement and termination. Exercise HTTP and HTTPS, including certificate rejection under otherwise usable TLS. |
-| [§§3.3.1, 4.2][transport] | Five-element StreamMsg, prescribed length encoding, TCP and TLS streams | All where a stream is used | The codec caps the entire frame at 65535 bytes. `Fdo11StreamRendezvous` binds one TO0 or TO1 session to a host-owned TCP or authenticated TLS stream. The paired fixture uses separate live connections for registration and lookup. DI and TO2 stream binding remain open. |
+| [§§3.3.1, 4.2][transport] | Five-element StreamMsg, prescribed length encoding, TCP and TLS streams | All where a stream is used | `Fdo11Stream` binds one DI, TO0, TO1, or protected TO2 session to a host-owned TCP or authenticated TLS stream. The codec caps the entire frame at 65535 bytes. The paired fixture uses separate live connections from DI through authenticated Done2. Independent peer coverage remains HTTP-only. |
 | [§§3.1–3.3][encoding] | CBOR primitives, COSE, EAT, public key formats, hash/HMAC, nonce, GUID, address and IV types | All | Audit each 1.1 encoding and array or map constraint. Preserve authenticated bytes; use authoritative byte vectors where available. |
 | [§§1.5.2, 3.5; Appendix B][attestation] | ECDSA P-256/P-384, X.509/X5CHAIN and certificate trust | Device, Manufacturer, Owner, Rendezvous | Qualify both curves and encodings. Test the credential chain and reject incorrect signer, nonce, or certificate binding. |
 | [§§1.5.2, 3.5.1; Appendix D][epid] | EPID10 and EPID11 attestation | Device, Owner, Rendezvous | Provider not selected. Exercise real signing and verification, the variant-specific eA/eB and signature encodings, and group or revocation policy. Use known-good and rejection vectors for each variant. |
@@ -86,6 +86,10 @@ compiled consumer and GUID byte-order vectors.
 The public `TimeProvider` properties need a type-compatible backport.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
+The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply
+`X509CertificateLoader` to .NET Standard, but it compiles its `AesGcm`
+backport only for .NET Framework. It does not supply raw ECDH or CCM
+to the .NET Standard asset.
 The reference assembly also lacks `HttpVersionPolicy`, the cancellable
 `HttpContent.ReadAsStreamAsync` overload, and `X509ChainPolicy.TrustMode`.
 An HTTP compatibility implementation needs evidence that version selection,
@@ -147,6 +151,7 @@ servicing, other platforms, or production bindings.
 [paired-resale]: https://github.com/marcschier/fdo/actions/runs/46392469720
 [paired-batching]: https://github.com/marcschier/fdo/actions/runs/46393605594
 [peer-batching-regression]: https://github.com/marcschier/fdo/actions/runs/46393614268
+[bcl-crypto]: https://github.com/dotnet/runtime/blob/v10.0.15/src/libraries/Microsoft.Bcl.Cryptography/src/Microsoft.Bcl.Cryptography.csproj
 [bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
 [bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
 [bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs

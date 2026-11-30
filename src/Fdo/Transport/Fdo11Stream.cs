@@ -1,0 +1,271 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Formats.Cbor;
+using System.IO;
+using System.Runtime.Versioning;
+using System.Threading;
+using System.Threading.Tasks;
+using Fdo.Enrollment;
+using Fdo.Initialization;
+using Fdo.Rendezvous;
+using Fdo.Serialization;
+
+namespace Fdo.Transport;
+
+/// <summary>Runs one FDO 1.1 protocol session over a dedicated reliable stream.</summary>
+/// <remarks>
+/// The host selects and opens the connection, authenticates any TLS peer, and
+/// configures keepalives and timeouts. Close the stream after one run, whether
+/// it succeeds or fails. The binding does not multiplex sessions or accept
+/// HTTP authorization tokens on the stream.
+/// </remarks>
+[UnsupportedOSPlatform("browser")]
+public static class Fdo11Stream
+{
+    private const ushort Version = 101;
+
+    /// <summary>Runs an Owner TO0 registration on the connected stream.</summary>
+    /// <param name="owner">The version-101 Owner session for this exchange.</param>
+    /// <param name="stream">The connected, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask<uint> RunOwnerRendezvousAsync(
+        FdoOwnerRendezvousSession owner, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        RequireConnection(stream, owner.WireVersion);
+        return owner.RunAsync(new ClientTransport(stream), cancellationToken);
+    }
+
+    /// <summary>Runs a Device TO1 lookup on the connected stream.</summary>
+    /// <param name="device">The version-101 Device session for this exchange.</param>
+    /// <param name="stream">The connected, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
+        FdoDeviceRendezvousSession device, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        RequireConnection(stream, device.WireVersion);
+        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+    }
+
+    /// <summary>Serves one TO0 registration or TO1 lookup and disposes its role session.</summary>
+    /// <param name="server">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="InvalidOperationException">The Rendezvous session already completed.</exception>
+    public static ValueTask ServeRendezvousAsync(
+        FdoRendezvousServerSession server, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        RequireConnection(stream, server.WireVersion);
+        if (server.FinalResponseHandoffConfirmed)
+        {
+            throw new InvalidOperationException("The Rendezvous session already completed.");
+        }
+
+        return ServeAsync(stream, server, server.ConfirmResponseSent,
+            async (request, token) =>
+            {
+                FdoRendezvousResponse response = await server.ProcessAsync(
+                    Version, (FdoRendezvousMessageType)request.MessageType, request.Body, token)
+                    .ConfigureAwait(false);
+                bool final = response.MessageType is FdoRendezvousMessageType.AcceptOwner or
+                    FdoRendezvousMessageType.Redirect;
+                return new StreamResponse((ushort)response.MessageType, response.EncodedBody, final);
+            }, cancellationToken);
+    }
+
+    /// <summary>Runs Device Initialize on a stream already authorized for manufacturing by the host.</summary>
+    /// <param name="device">The version-101 Device initialization session.</param>
+    /// <param name="stream">The connected, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask<FdoDeviceInitializeCredential> RunDeviceInitializeAsync(
+        FdoDeviceInitializeSession device, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        RequireConnection(stream, device.WireVersion);
+        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+    }
+
+    /// <summary>Serves Device Initialize and disposes its role session.</summary>
+    /// <param name="manufacturer">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    /// <exception cref="InvalidOperationException">The Manufacturer session already completed.</exception>
+    public static ValueTask ServeManufacturerAsync(
+        FdoManufacturerInitializeSession manufacturer, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(manufacturer);
+        RequireConnection(stream, manufacturer.WireVersion);
+        if (manufacturer.DoneHandoffConfirmed)
+        {
+            throw new InvalidOperationException("The Manufacturer session already completed.");
+        }
+
+        return ServeAsync(stream, manufacturer, manufacturer.ConfirmResponseSent,
+            async (request, token) =>
+            {
+                FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
+                    Version, (FdoDeviceInitializeMessageType)request.MessageType, request.Body, token)
+                    .ConfigureAwait(false);
+                return new StreamResponse((ushort)response.MessageType, response.EncodedBody,
+                    response.MessageType == FdoDeviceInitializeMessageType.Done);
+            }, cancellationToken);
+    }
+
+    /// <summary>Runs the Device side of TO2 credential reuse.</summary>
+    /// <param name="device">The version-101 reuse session.</param>
+    /// <param name="stream">The connected, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask RunDeviceReuseAsync(
+        Fdo11DeviceReuseSession device, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        RequireConnection(stream, Version);
+        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+    }
+
+    /// <summary>Runs the Device side of TO2 credential replacement.</summary>
+    /// <param name="device">The version-101 replacement session.</param>
+    /// <param name="stream">The connected, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask RunDeviceReplacementAsync(
+        Fdo11DeviceReplacementSession device, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        RequireConnection(stream, Version);
+        return device.RunAsync(new ClientTransport(stream), cancellationToken);
+    }
+
+    /// <summary>Serves the Owner side of TO2 credential reuse and disposes its role session.</summary>
+    /// <param name="owner">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask ServeOwnerReuseAsync(
+        Fdo11OwnerReuseSession owner, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        RequireConnection(stream, Version);
+        return ServeAsync(stream, owner, null,
+            (request, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return ValueTask.FromResult(To2Response(owner.Process(
+                    Version, (FdoTo2MessageType)request.MessageType, request.Body)));
+            }, cancellationToken);
+    }
+
+    /// <summary>Serves the Owner side of TO2 replacement and disposes its role session.</summary>
+    /// <param name="owner">A fresh version-101 session dedicated to this connection.</param>
+    /// <param name="stream">The accepted, host-owned duplex stream.</param>
+    /// <param name="cancellationToken">A token that cancels the exchange.</param>
+    public static ValueTask ServeOwnerReplacementAsync(
+        Fdo11OwnerReplacementSession owner, Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        RequireConnection(stream, Version);
+        return ServeAsync(stream, owner, null,
+            async (request, token) => To2Response(await owner.ProcessAsync(
+                Version, (FdoTo2MessageType)request.MessageType, request.Body, token).ConfigureAwait(false)),
+            cancellationToken);
+    }
+
+    private static StreamResponse To2Response(FdoOwnerResponse response) =>
+        new((ushort)response.MessageType, response.EncodedBody, response.MessageType == FdoTo2MessageType.Done2);
+
+    private static async ValueTask ServeAsync(
+        Stream stream, IDisposable role, Action? confirm,
+        Func<FdoCborCodec.StreamMessage, CancellationToken, ValueTask<StreamResponse>> handle,
+        CancellationToken cancellationToken)
+    {
+        using (role)
+        {
+            StreamResponse response;
+            do
+            {
+                FdoCborCodec.StreamMessage request = await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+                response = await handle(request, cancellationToken).ConfigureAwait(false);
+                await WriteAsync(stream, response.Type, response.Body, cancellationToken).ConfigureAwait(false);
+                confirm?.Invoke();
+            }
+            while (!response.IsFinal);
+        }
+    }
+
+    private static void RequireConnection(Stream stream, ushort version)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (version != Version)
+        {
+            throw new NotSupportedException("The stream binding requires FDO version 101.");
+        }
+
+        if (!stream.CanRead || !stream.CanWrite)
+        {
+            throw new ArgumentException("The FDO connection requires a readable and writable stream.", nameof(stream));
+        }
+    }
+
+    private static async ValueTask<FdoCborCodec.StreamMessage> ReadAsync(
+        Stream stream, CancellationToken cancellationToken)
+    {
+        FdoCborCodec.StreamMessage message = await Fdo11StreamFraming.ReadAsync(stream, cancellationToken)
+            .ConfigureAwait(false) ?? throw new EndOfStreamException("The FDO 1.1 connection closed during a turn.");
+        if (message.EncodedToken is not null)
+        {
+            throw new CborContentException("A dedicated FDO 1.1 stream does not use HTTP authorization tokens.");
+        }
+
+        return message;
+    }
+
+    private static async ValueTask WriteAsync(
+        Stream stream, ushort type, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        await Fdo11StreamFraming.WriteAsync(stream, type, null, body, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct StreamResponse(ushort Type, ReadOnlyMemory<byte> Body, bool IsFinal);
+
+    private sealed class ClientTransport(Stream stream) :
+        IFdoRendezvousTransport, IFdoDeviceInitializeTransport, IFdoDeviceTransport
+    {
+        public async ValueTask<FdoRendezvousResponse> SendAsync(
+            ushort protocolVersion, FdoRendezvousMessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            FdoCborCodec.StreamMessage response = await ExchangeAsync(
+                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+            return new FdoRendezvousResponse(Version, (FdoRendezvousMessageType)response.MessageType, response.Body);
+        }
+
+        public async ValueTask<FdoDeviceInitializeResponse> SendAsync(
+            ushort protocolVersion, FdoDeviceInitializeMessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            FdoCborCodec.StreamMessage response = await ExchangeAsync(
+                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+            return new FdoDeviceInitializeResponse(
+                Version, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
+        }
+
+        public async ValueTask<FdoOwnerResponse> SendAsync(
+            ushort protocolVersion, FdoTo2MessageType messageType,
+            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
+        {
+            FdoCborCodec.StreamMessage response = await ExchangeAsync(
+                protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
+            return new FdoOwnerResponse(Version, (FdoTo2MessageType)response.MessageType, response.Body);
+        }
+
+        private async ValueTask<FdoCborCodec.StreamMessage> ExchangeAsync(
+            ushort version, ushort messageType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+        {
+            RequireConnection(stream, version);
+            await WriteAsync(stream, messageType, body, cancellationToken).ConfigureAwait(false);
+            return await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+    }
+}

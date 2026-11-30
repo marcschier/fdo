@@ -34,19 +34,35 @@ public sealed class Fdo11To0CodecTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task RegistersAndLooksUpOverSeparateLiveConnections(bool useTls)
+    public async Task CompletesProvisioningAndReplacementOverSeparateLiveConnections(bool useTls)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
         FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
             "stream-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
             Convert.FromHexString("818182054A696C6F63616C686F7374"));
+        using X509Certificate2? tls = useTls ? CreateLoopbackCertificate() : null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var host = new StreamManufacturingFixture(proposal);
+        using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
+        {
+            ProtocolVersion = 101,
+            Handler = host,
+            UseVoucherHeaderHmac = true,
+        });
+        var initialize = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
+        {
+            ProtocolVersion = 101,
+            Handler = host,
+            AttestationKey = keys.DeviceSigningKey,
+            UseVoucherHeaderHmac = true,
+        });
+        FdoDeviceInitializeCredential credential = await RunConnectionAsync(tls,
+            (stream, token) => Fdo11Stream.ServeManufacturerAsync(manufacturer, stream, token),
+            (stream, token) => Fdo11Stream.RunDeviceInitializeAsync(initialize, stream, token), timeout.Token);
         Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
-        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], header.Contents.Span);
-        ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(
-            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
-        FdoTransferredOwnershipVoucher voucher =
-            FdoOwnershipVoucherTransfer.ExtendFdo11(initialVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.ExtendFdo11(
+            host.Voucher!.EncodedVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
         var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
         {
             ProtocolVersion = 101,
@@ -65,26 +81,55 @@ public sealed class Fdo11To0CodecTests
         var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
         {
             ProtocolVersion = 101,
-            DeviceGuid = header.DeviceGuid,
+            DeviceGuid = credential.DeviceGuid,
             AttestationKey = keys.DeviceSigningKey,
             UseProvisionalPairedProfile = false,
         });
-        using X509Certificate2? tls = useTls ? CreateLoopbackCertificate() : null;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-
         using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
-        uint accepted = await RunConnectionAsync(registrar, tls,
-            (stream, token) => Fdo11StreamRendezvous.RunOwnerAsync(owner, stream, token), timeout.Token);
+        uint accepted = await RunConnectionAsync(tls,
+            (stream, token) => Fdo11Stream.ServeRendezvousAsync(registrar, stream, token),
+            (stream, token) => Fdo11Stream.RunOwnerRendezvousAsync(owner, stream, token), timeout.Token);
         using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
-        FdoDeviceRendezvousResult result = await RunConnectionAsync(resolver, tls,
-            (stream, token) => Fdo11StreamRendezvous.RunDeviceAsync(device, stream, token), timeout.Token);
+        FdoDeviceRendezvousResult result = await RunConnectionAsync(tls,
+            (stream, token) => Fdo11Stream.ServeRendezvousAsync(resolver, stream, token),
+            (stream, token) => Fdo11Stream.RunDeviceRendezvousAsync(device, stream, token), timeout.Token);
 
+        await Assert.That(initialize.InstalledCredential == credential).IsTrue();
+        await Assert.That(manufacturer.DoneHandoffConfirmed).IsTrue();
         await Assert.That(accepted).IsEqualTo(120u);
         await Assert.That(fixture.Store.Writes).IsEqualTo(1);
         await Assert.That(registrar.FinalResponseHandoffConfirmed).IsTrue();
         await Assert.That(resolver.FinalResponseHandoffConfirmed).IsTrue();
         await Assert.That(result.SignedRedirect.Span.SequenceEqual(fixture.Store.LastWritten!.SignedRedirect.Span))
             .IsTrue();
+        if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, timeout.Token);
+        }
+    }
+
+    private static async Task CheckLiveReplacementAsync(
+        X509Certificate2? tls, AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher,
+        Fdo11VoucherHeader header, FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
+        CancellationToken cancellationToken)
+    {
+        using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var host = new ReplacementFixture();
+        var device = new Fdo11DeviceReplacementSession(credential, redirect, keys.DeviceSigningKey,
+            new FdoDeviceMetadata("linux", "x64", "1", "fixture", ":", "elf"), host);
+        using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck,
+            owner2, header.RendezvousInfo, host);
+        bool completed = await RunConnectionAsync(tls,
+            (stream, token) => Fdo11Stream.ServeOwnerReplacementAsync(owner, stream, token),
+            async (stream, token) =>
+            {
+                await Fdo11Stream.RunDeviceReplacementAsync(device, stream, token);
+                return device.TryGetCompletedCredential(out _);
+            }, cancellationToken);
+
+        await Assert.That(completed).IsTrue();
+        await Assert.That(owner.CommittedReplacement).IsNotNull();
     }
 
     private static X509Certificate2 CreateLoopbackCertificate()
@@ -99,7 +144,7 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static async Task<T> RunConnectionAsync<T>(
-        FdoRendezvousServerSession server, X509Certificate2? tls,
+        X509Certificate2? tls, Func<Stream, CancellationToken, ValueTask> server,
         Func<Stream, CancellationToken, ValueTask<T>> client, CancellationToken cancellationToken)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -111,7 +156,7 @@ public sealed class Fdo11To0CodecTests
     }
 
     private static async Task ServeAsync(
-        TcpListener listener, FdoRendezvousServerSession server, X509Certificate2? tls,
+        TcpListener listener, Func<Stream, CancellationToken, ValueTask> server, X509Certificate2? tls,
         CancellationToken cancellationToken)
     {
         using TcpClient connection = await listener.AcceptTcpClientAsync(cancellationToken);
@@ -123,7 +168,7 @@ public sealed class Fdo11To0CodecTests
                 cancellationToken);
         }
 
-        await Fdo11StreamRendezvous.ServeAsync(server, (Stream?)secure ?? network, cancellationToken);
+        await server((Stream?)secure ?? network, cancellationToken);
     }
 
     private static async Task<T> ConnectAsync<T>(
@@ -454,6 +499,54 @@ public sealed class Fdo11To0CodecTests
         await device.RunAsync(transport);
 
         await Assert.That(transport.SentDone2).IsTrue();
+    }
+
+    private sealed class StreamManufacturingFixture(FdoManufacturerInitializeProposal proposal) :
+        IFdoManufacturerInitializeHandler, IFdoDeviceInitializeHandler
+    {
+        private readonly FixtureHmac _secret = new();
+        private FdoDeviceInitializeCredential? _staged;
+        public FdoManufacturerInitializeVoucher? Voucher { get; private set; }
+
+        public ValueTask<IFdoDeviceInitializeHmacSecret> AuthorizeAndReserveAsync(
+            Guid runId, IFdoDeviceInitializeTransport transport, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(_secret);
+        }
+
+        public ValueTask<FdoManufacturerInitializeProposal> AuthorizeAndPrepareAsync(
+            FdoManufacturerInitializeRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(proposal);
+        }
+
+        public ValueTask PersistVoucherAsync(
+            FdoManufacturerInitializeVoucher voucher, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Voucher = voucher;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask StageAsync(FdoDeviceInitializeCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _staged = credential;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask InstallAsync(FdoDeviceInitializeCredential credential, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_staged, credential))
+            {
+                throw new InvalidOperationException("The stream credential does not match the staged credential.");
+            }
+
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class ReplacementFixture : IFdoDeviceReplacementHandler, IFdoOwnerReplacementHandler
