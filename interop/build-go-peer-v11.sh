@@ -25,6 +25,7 @@ GOWORK=off go work init
 export GOWORK="$work/source/go.work"
 go work use -r .
 cd examples
-go mod download
+# Fetch dependencies for the CLI, not every module in its workspace graph.
+go list -mod=readonly -deps ./cmd >/dev/null
 go mod verify
 GOPROXY=off go build -mod=readonly -trimpath -o "$output" ./cmd
