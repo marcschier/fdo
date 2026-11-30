@@ -6,6 +6,7 @@ using System.Formats.Cbor;
 using System.Linq;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
@@ -67,6 +68,20 @@ public sealed class FdoRendezvousInfoTests
         Fdo11VoucherHeader.ValidateRendezvousInfo(encoded);
 
         await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(1, false)]
+    [Arguments(2, true)]
+    public async Task Fdo11RejectsCertificateHashesThatCannotBeChecked(int protocol, bool sha384)
+    {
+        FdoHashValue hash = FdoHashValue.ComputeDigest(
+            sha384 ? FdoHashAlgorithm.Sha384 : FdoHashAlgorithm.Sha256, []);
+        byte[] encoded = Info([Dns("device.example"), Unsigned(12, (ulong)protocol),
+            new Instruction(6, hash.Encode().ToArray())]);
+
+        await Assert.That(Throws<CborContentException>(() =>
             FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
     }
 

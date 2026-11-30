@@ -14,10 +14,12 @@ namespace Fdo.Rendezvous;
 /// <summary>One untrusted Rendezvous Server endpoint from a directive.</summary>
 public sealed class FdoRendezvousServerCandidate
 {
-    internal FdoRendezvousServerCandidate(int directiveIndex, Uri baseAddress)
+    internal FdoRendezvousServerCandidate(
+        int directiveIndex, Uri baseAddress, Fdo11RendezvousTlsPins? tlsPins = null)
     {
         DirectiveIndex = directiveIndex;
         BaseAddress = baseAddress;
+        TlsPins = tlsPins;
     }
 
     /// <summary>The zero-based position of the directive in RendezvousInfo.</summary>
@@ -25,6 +27,9 @@ public sealed class FdoRendezvousServerCandidate
 
     /// <summary>The base address to consider under host policy.</summary>
     public Uri BaseAddress { get; }
+
+    /// <summary>Additional certificate checks required on this version-101 Device candidate, if any.</summary>
+    public Fdo11RendezvousTlsPins? TlsPins { get; }
 }
 
 /// <summary>One role-applicable RendezvousInfo directive and its retry delay.</summary>
@@ -157,8 +162,9 @@ public static class FdoRendezvousInfo
     /// the host. This parser does not require the FDO 2.0 local DNS directive.
     /// Bare streams use the <c>tcp</c> or <c>tls</c> URI scheme and require an
     /// explicit port; open them using the host's stream transport, not HTTP.
-    /// Unsupported applicable instructions, including certificate pins and bypass,
-    /// are rejected rather than ignored.
+    /// Device certificate hashes are retained on the candidate and must be
+    /// enforced by the transport. Hashes on a plaintext route and unsupported
+    /// applicable instructions, including bypass, are rejected.
     /// </remarks>
     /// <param name="encodedRendezvousInfo">The encoded FDO 1.1 RendezvousInfo array.</param>
     /// <param name="protocol">The Owner registration or Device lookup role.</param>
@@ -301,6 +307,8 @@ public static class FdoRendezvousInfo
             ushort? ownerPort = null;
             byte? deviceProtocol = null;
             uint? delaySeconds = null;
+            FdoHashValue? leafPin = null;
+            FdoHashValue? authorityPin = null;
             foreach ((byte variable, ReadOnlyMemory<byte> encodedValue) in instructions)
             {
                 var value = new CborReader(encodedValue, CborConformanceMode.Strict);
@@ -320,6 +328,12 @@ public static class FdoRendezvousInfo
                         break;
                     case 5:
                         dns = ReadDnsName(value);
+                        break;
+                    case 6 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        leafPin = ReadCertificatePin(encodedValue);
+                        break;
+                    case 7 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        authorityPin = ReadCertificatePin(encodedValue);
                         break;
                     case 12 when protocol == FdoRendezvousProtocol.DeviceLookup:
                         ulong selected = ReadUnsigned(value);
@@ -363,17 +377,28 @@ public static class FdoRendezvousInfo
             (string scheme, ushort port) = protocol == FdoRendezvousProtocol.OwnerRegistration
                 ? (Uri.UriSchemeHttps, ownerPort ?? 443)
                 : SelectDeviceEndpoint(deviceProtocol, devicePort, fdo11);
+            Fdo11RendezvousTlsPins? tlsPins = null;
+            if (leafPin is not null || authorityPin is not null)
+            {
+                if (scheme != Uri.UriSchemeHttps && scheme != "tls")
+                {
+                    throw new CborContentException("A Device certificate hash requires a TLS rendezvous route.");
+                }
+
+                tlsPins = new Fdo11RendezvousTlsPins(leafPin, authorityPin);
+            }
+
             var candidates = new List<FdoRendezvousServerCandidate>(2);
             if (dns is not null)
             {
                 candidates.Add(new FdoRendezvousServerCandidate(
-                    directiveIndex, new UriBuilder(scheme, dns, port).Uri));
+                    directiveIndex, new UriBuilder(scheme, dns, port).Uri, tlsPins));
             }
 
             if (ip is not null)
             {
                 candidates.Add(new FdoRendezvousServerCandidate(
-                    directiveIndex, new UriBuilder(scheme, new IPAddress(ip).ToString(), port).Uri));
+                    directiveIndex, new UriBuilder(scheme, new IPAddress(ip).ToString(), port).Uri, tlsPins));
             }
 
             directives.Add(new FdoRendezvousDirective(directiveIndex, candidates.AsReadOnly(), delaySeconds));
@@ -386,6 +411,17 @@ public static class FdoRendezvousInfo
         }
 
         return directives.AsReadOnly();
+    }
+
+    private static FdoHashValue ReadCertificatePin(ReadOnlyMemory<byte> encoded)
+    {
+        FdoHashValue hash = FdoHashValue.Decode(encoded);
+        if (hash.Algorithm != FdoHashAlgorithm.Sha256)
+        {
+            throw new CborContentException("An FDO 1.1 rendezvous certificate hash must use SHA-256.");
+        }
+
+        return hash;
     }
 
     private static (byte Variable, ReadOnlyMemory<byte> Value) ReadInstruction(

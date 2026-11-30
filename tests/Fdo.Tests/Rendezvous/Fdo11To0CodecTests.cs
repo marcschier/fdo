@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.IO;
 using System.Net;
@@ -235,7 +236,13 @@ public sealed class Fdo11To0CodecTests
     public Task HttpsOwnerRequiresTheConfiguredPrivateCa() =>
         CheckLiveConnectionsAsync(useTls: true, useHttpTo2: true);
 
-    private static async Task CheckLiveConnectionsAsync(bool useTls, bool useHttpTo2 = false)
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public Task HttpsRendezvousRequiresBothNormalTrustAndTheConfiguredLeafPin() =>
+        CheckLiveConnectionsAsync(useTls: true, usePinnedLookup: true);
+
+    private static async Task CheckLiveConnectionsAsync(
+        bool useTls, bool useHttpTo2 = false, bool usePinnedLookup = false)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -282,7 +289,7 @@ public sealed class Fdo11To0CodecTests
             AdditionalOwnerAddresses = [tcp, bareTls],
             WaitSeconds = 120,
         });
-        var device = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+        FdoDeviceRendezvousSession CreateDevice() => new(new FdoDeviceRendezvousOptions
         {
             ProtocolVersion = 101,
             DeviceGuid = credential.DeviceGuid,
@@ -294,9 +301,11 @@ public sealed class Fdo11To0CodecTests
             (stream, token) => Fdo11Stream.ServeRendezvousAsync(registrar, stream, token),
             (stream, token) => Fdo11Stream.RunOwnerRendezvousAsync(owner, stream, token), timeout.Token);
         using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
-        FdoDeviceRendezvousResult result = await RunConnectionAsync(tls,
-            (stream, token) => Fdo11Stream.ServeRendezvousAsync(resolver, stream, token),
-            (stream, token) => Fdo11Stream.RunDeviceRendezvousAsync(device, stream, token), timeout.Token);
+        FdoDeviceRendezvousResult result = usePinnedLookup
+            ? await CheckPinnedLookupAsync(tls!, resolver, CreateDevice, timeout.Token)
+            : await RunConnectionAsync(tls,
+                (stream, token) => Fdo11Stream.ServeRendezvousAsync(resolver, stream, token),
+                (stream, token) => Fdo11Stream.RunDeviceRendezvousAsync(CreateDevice(), stream, token), timeout.Token);
 
         await Assert.That(initialize.InstalledCredential == credential).IsTrue();
         await Assert.That(manufacturer.DoneHandoffConfirmed).IsTrue();
@@ -316,6 +325,70 @@ public sealed class Fdo11To0CodecTests
         {
             await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, useHttpTo2, timeout.Token);
         }
+    }
+
+    private static async Task<FdoDeviceRendezvousResult> CheckPinnedLookupAsync(
+        StreamTlsFixture tls, FdoRendezvousServerSession resolver, Func<FdoDeviceRendezvousSession> createDevice,
+        CancellationToken cancellationToken)
+    {
+        using var listener = new LoopbackHttpServer();
+        var trust = new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
+        FdoHashValue leaf = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.ServerCertificate.RawData);
+        FdoHashValue authority = FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha256, tls.RootCertificate.RawData);
+        FdoRendezvousAttemptPlan MakePlan(FdoHashValue pin, FdoHashValue? authorityPin = null)
+        {
+            var fields = new List<FdoRendezvousInfoTests.Instruction>
+            {
+                new(2, Convert.FromHexString("447F000001")),
+                new(3, EncodePort(listener.Address.Port)),
+                new(6, pin.Encode().ToArray()),
+            };
+            if (authorityPin is not null)
+            {
+                fields.Add(new FdoRendezvousInfoTests.Instruction(7, authorityPin.Encode().ToArray()));
+            }
+
+            FdoRendezvousDirectiveSet directives = FdoRendezvousInfo.ParseFdo11Directives(
+                FdoRendezvousInfoTests.Info(fields.ToArray()), FdoRendezvousProtocol.DeviceLookup);
+            return new FdoRendezvousAttemptPlan(
+                directives,
+                new FdoRendezvousAttemptPlanOptions { MaxAttempts = 1, Deadline = DateTimeOffset.MaxValue });
+        }
+
+        Task<bool> wrongLeafReceived = listener.AcceptTlsOnceAsync(tls.ServerCertificate, cancellationToken);
+        var wrongLeaf = await FdoHttp.RunDeviceRendezvousStepAsync(
+            MakePlan(authority), createDevice, _ => true, 8192, cancellationToken, trust);
+        await Assert.That(await wrongLeafReceived).IsFalse();
+        await Assert.That(wrongLeaf.Reported).IsEqualTo((FdoRendezvousAttemptResult?)FdoRendezvousAttemptResult.Failed);
+
+        Task<bool> noTrustReceived = listener.AcceptTlsOnceAsync(tls.ServerCertificate, cancellationToken);
+        var noTrust = await FdoHttp.RunDeviceRendezvousStepAsync(
+            MakePlan(leaf), createDevice, _ => true, 8192, cancellationToken);
+        await Assert.That(await noTrustReceived).IsFalse();
+        await Assert.That(noTrust.Reported).IsEqualTo((FdoRendezvousAttemptResult?)FdoRendezvousAttemptResult.Failed);
+
+        var needsHost = await FdoHttp.RunDeviceRendezvousStepAsync(
+            MakePlan(leaf, authority), createDevice, _ => true, 8192, cancellationToken, trust);
+        await Assert.That(needsHost.Error is NotSupportedException).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+        Fdo11RendezvousTlsPins pins = MakePlan(leaf, authority).Next().Attempt!.Candidate.TlsPins!;
+        await Assert.That(pins.Matches(tls.ServerCertificate, [tls.RootCertificate])).IsTrue();
+        await Assert.That(pins.Matches(tls.ServerCertificate, [tls.ServerCertificate])).IsFalse();
+
+        using var binding = FdoHttpServerSession.ForRendezvous(resolver);
+        var serving = listener.ServeSessionAsync(binding, cancellationToken, serverCertificate: tls.ServerCertificate);
+        var step = await FdoHttp.RunDeviceRendezvousStepAsync(
+            MakePlan(leaf), createDevice, _ => true, 8192, cancellationToken, trust);
+        await serving;
+        await Assert.That(step.HasValue).IsTrue();
+        return step.Value!;
+    }
+
+    private static byte[] EncodePort(int port)
+    {
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteInt32(port);
+        return writer.Encode();
     }
 
     private static async Task CheckLiveReplacementAsync(

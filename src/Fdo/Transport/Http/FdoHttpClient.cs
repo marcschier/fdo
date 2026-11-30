@@ -3,11 +3,13 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.Net.Security;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Rendezvous;
 
 namespace Fdo.Transport.Http;
 
@@ -30,8 +32,16 @@ internal sealed class FdoHttpClient : IDisposable
 
     /// <summary>Creates the direct transport used by the paired role runners.</summary>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
-    public static FdoHttpClient CreatePaired(FdoHttpPrivateTrust? privateTrust = null)
+    /// <param name="tlsPins">Optional FDO 1.1 leaf pin, applied after normal certificate validation.</param>
+    /// <exception cref="NotSupportedException">An authority pin needs peer-chain evidence.</exception>
+    public static FdoHttpClient CreatePaired(
+        FdoHttpPrivateTrust? privateTrust = null, Fdo11RendezvousTlsPins? tlsPins = null)
     {
+        if (tlsPins?.RequiresPeerAuthority == true)
+        {
+            throw new NotSupportedException("An FDO 1.1 authority pin requires peer-chain evidence from the host.");
+        }
+
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -54,6 +64,13 @@ internal sealed class FdoHttpClient : IDisposable
                 policy.CustomTrustStore.Add(anchor);
                 policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
                 handler.SslOptions.CertificateChainPolicy = policy;
+            }
+
+            if (tlsPins is not null)
+            {
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
+                    errors == SslPolicyErrors.None && certificate is not null &&
+                    tlsPins.MatchesServerLeaf(certificate.GetRawCertData());
             }
 
             var client = new FdoHttpClient(handler) { _trustAnchor = anchor };

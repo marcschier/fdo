@@ -204,12 +204,19 @@ public static class FdoHttp
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
-    public static async ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
+    public static ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
-        FdoHttpPrivateTrust? privateTrust)
+        FdoHttpPrivateTrust? privateTrust) =>
+        RunDeviceRendezvousCoreAsync(device, baseAddress, maxResponseBytes, privateTrust, null, cancellationToken);
+
+    private static async ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousCoreAsync(
+        FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, FdoHttpPrivateTrust? privateTrust,
+        Fdo11RendezvousTlsPins? tlsPins, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(device);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        ArgumentNullException.ThrowIfNull(baseAddress);
+        RequireHttpsForPrivateTrust(baseAddress, privateTrust);
+        using FdoHttpClient client = FdoHttpClient.CreatePaired(privateTrust, tlsPins);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes,
             device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
@@ -281,6 +288,10 @@ public static class FdoHttp
         RunDeviceRendezvousStepAsync(plan, createSession, authorizeDestination, maxResponseBytes, cancellationToken, privateTrust: null);
 
     /// <summary>Takes one Device TO1 plan step with optional private CA trust for this HTTPS attempt.</summary>
+    /// <remarks>
+    /// A version-101 HTTPS candidate's leaf hash supplements normal TLS trust.
+    /// An authority hash or bare TLS route needs a host transport with peer-chain evidence.
+    /// </remarks>
     /// <param name="plan">The host's bounded plan of Rendezvous attempts.</param>
     /// <param name="createSession">The factory that creates a fresh session for an admitted attempt.</param>
     /// <param name="authorizeDestination">The host policy that approves a candidate before connecting.</param>
@@ -329,8 +340,16 @@ public static class FdoHttp
 
         try
         {
-            FdoDeviceRendezvousResult value = await RunDeviceRendezvousAsync(
-                session, attempt.Candidate.BaseAddress, maxResponseBytes, cancellationToken, privateTrust).ConfigureAwait(false);
+            Fdo11RendezvousTlsPins? pins = attempt.Candidate.TlsPins;
+            if (pins is not null &&
+                (session.WireVersion != 101 || attempt.Candidate.BaseAddress.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new NotSupportedException("This HTTPS runner can only apply FDO 1.1 leaf pins to HTTPS.");
+            }
+
+            FdoDeviceRendezvousResult value = await RunDeviceRendezvousCoreAsync(session,
+                attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust, pins, cancellationToken)
+                .ConfigureAwait(false);
             plan.Report(attempt, FdoRendezvousAttemptResult.Succeeded);
             return new FdoRendezvousStepResult<FdoDeviceRendezvousResult>(
                 step, FdoRendezvousAttemptResult.Succeeded, value, hasValue: true);
