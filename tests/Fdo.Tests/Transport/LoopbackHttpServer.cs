@@ -40,12 +40,13 @@ internal sealed class LoopbackHttpServer : IDisposable
         CancellationToken cancellationToken)
     {
         using TcpClient connection = await _listener.AcceptTcpClientAsync(cancellationToken);
-        await using NetworkStream stream = connection.GetStream();
+        await using var stream = new BufferedStream(connection.GetStream());
         RecordedRequest request = await ReadRequestAsync(stream, cancellationToken);
         byte[] responseHeader = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {statusAndHeaders}\r\nContent-Length: {responseBody.Length.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(responseHeader, cancellationToken);
         await stream.WriteAsync(responseBody, cancellationToken);
+        await stream.FlushAsync(cancellationToken);
         return request;
     }
 
@@ -71,7 +72,7 @@ internal sealed class LoopbackHttpServer : IDisposable
                 }, cancellationToken);
             }
 
-            Stream stream = (Stream?)tls ?? network;
+            await using var stream = new BufferedStream((Stream?)tls ?? network);
             RecordedRequest request = await ReadRequestAsync(stream, cancellationToken, tls is not null);
             requests.Add(request);
             onRequest?.Invoke(request);
@@ -101,6 +102,7 @@ internal sealed class LoopbackHttpServer : IDisposable
                 $"Content-Length: {responseBody.Length.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(responseHeader, cancellationToken);
             await stream.WriteAsync(responseBody, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
             if (response.IsTerminal)
             {
                 break;
