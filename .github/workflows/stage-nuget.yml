@@ -58,6 +58,12 @@ jobs:
                 .path == ".github/workflows/ci.yml" and .event == "push" and
                 .head_branch == $tag and .head_sha == $commit and .conclusion == "success"
               ' > /dev/null
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs" \
+            | jq -e '
+                [.[].jobs[] | select(.conclusion == "success") | .name] as $passed |
+                ($passed | index("Qualify release artifact") != null) and
+                ($passed | index("Verify the packed Standard asset on Windows .NET 8") != null)
+              ' > /dev/null
           gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name fdo-packages --dir bin/packages
           printf 'RELEASE_COMMIT=%s\n' "$commit" >> "$GITHUB_ENV"
           printf '%s  %s\n' "$SHA256" "bin/packages/Fdo.$VERSION.nupkg" | sha256sum --check --strict -

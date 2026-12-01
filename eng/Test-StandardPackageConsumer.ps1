@@ -97,8 +97,10 @@ try {
         throw "NuGet did not resolve exactly $asset from $id without a project reference."
     }
     $packageFolders = @($assets.packageFolders.Keys)
-    if ($packageFolders.Count -ne 1 -or
-        [IO.Path]::TrimEndingDirectorySeparator($packageFolders[0]) -cne (Join-Path $work 'packages')) {
+    $pathComparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    if ($packageFolders.Count -ne 1 -or ![string]::Equals(
+        [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($packageFolders[0])),
+        (Join-Path $work 'packages'), $pathComparison)) {
         throw 'NuGet did not use only the isolated package cache.'
     }
 

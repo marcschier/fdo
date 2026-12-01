@@ -81,10 +81,11 @@ to publish `Fdo`. The first release needs permission to publish a new package.
 Set the `NUGET_USER` secret to the NuGet.org profile name, not an email address.
 
 Before asking to merge or tag, dispatch **CI** on the exact candidate
-with `qualify_release_candidate` enabled. This runs the three-asset
-inspection and the .NET 8 consumer without publishing. Repeat it on
-the merged commit. Only an upload from a successful tagged CI run
-can be staged.
+with `qualify_release_candidate` enabled. Linux packs once, inspects all
+three assets, and runs the standalone .NET 8 consumer. Windows downloads
+that same artifact, verifies the package SHA-256, and runs the consumer
+without rebuilding `Fdo`. Repeat the qualification on the merged commit.
+Only artifacts from a tagged run that passes both consumers can be staged.
 
 1. Run **Check Fdo release version availability** with the candidate version.
    The workflow only reads. An inaccessible feed or API is not evidence that
@@ -92,8 +93,8 @@ can be staged.
    qualified commit in `main`.
    Tag CI runs the managed and NativeAOT matrix and checks the package
    version and source commit against the tag. It requires the Standard,
-   .NET 10 and .NET 11 assets, then restores a standalone .NET 8 consumer
-   of the tagged package. The consumer checks the loaded Standard DLL hash
+   .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
+   of the same tagged package on Linux and Windows. Each checks the loaded Standard DLL hash
    and runs version-101 replacement recovery and default version-200 DI
    and voucher transfer. Tag CI uploads the package, symbols and SHA-256
    checksums as run artifacts. It does not publish to any feed.
