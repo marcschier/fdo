@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -1177,8 +1178,13 @@ public sealed class Fdo11To0CodecTests
     public Task HttpsRendezvousRequiresBothNormalTrustAndTheConfiguredLeafPin() =>
         CheckLiveConnectionsAsync(useTls: true, usePinnedLookup: true);
 
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public Task HttpsRegistrationUsesOnlyTheApprovedBoundAddressAndKeepsTheDnsAuthority() =>
+        CheckLiveConnectionsAsync(useTls: true, useBoundOwner: true);
+
     private static async Task CheckLiveConnectionsAsync(
-        bool useTls, bool useHttpTo2 = false, bool usePinnedLookup = false)
+        bool useTls, bool useHttpTo2 = false, bool usePinnedLookup = false, bool useBoundOwner = false)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
@@ -1209,7 +1215,7 @@ public sealed class Fdo11To0CodecTests
             host.Voucher!.EncodedVoucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
         var tcp = new FdoRendezvousAddress(null, "owner.example.test", 8042, FdoRendezvousTransportProtocol.Tcp);
         var bareTls = new FdoRendezvousAddress(null, "owner.example.test", 8442, FdoRendezvousTransportProtocol.Tls);
-        var owner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
+        FdoOwnerRendezvousSession CreateOwner() => new(new FdoOwnerRendezvousOptions
         {
             ProtocolVersion = 101,
             UseProvisionalPairedProfile = false,
@@ -1233,9 +1239,11 @@ public sealed class Fdo11To0CodecTests
             UseProvisionalPairedProfile = false,
         });
         using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
-        uint accepted = await RunConnectionAsync(tls,
-            (stream, token) => Fdo11Stream.ServeRendezvousAsync(registrar, stream, token),
-            (stream, token) => Fdo11Stream.RunOwnerRendezvousAsync(owner, stream, token), timeout.Token);
+        uint accepted = useBoundOwner
+            ? await CheckBoundRegistrationAsync(tls!, registrar, CreateOwner, timeout.Token)
+            : await RunConnectionAsync(tls,
+                (stream, token) => Fdo11Stream.ServeRendezvousAsync(registrar, stream, token),
+                (stream, token) => Fdo11Stream.RunOwnerRendezvousAsync(CreateOwner(), stream, token), timeout.Token);
         using var resolver = fixture.CreateServer(FdoRendezvousProtocol.DeviceLookup, version: 101);
         FdoDeviceRendezvousResult result = usePinnedLookup
             ? await CheckPinnedLookupAsync(tls!, resolver, CreateDevice, timeout.Token)
@@ -1261,6 +1269,48 @@ public sealed class Fdo11To0CodecTests
         {
             await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, useHttpTo2, timeout.Token);
         }
+    }
+
+    private static async Task<uint> CheckBoundRegistrationAsync(
+        StreamTlsFixture tls, FdoRendezvousServerSession registrar, Func<FdoOwnerRendezvousSession> createOwner,
+        CancellationToken cancellationToken)
+    {
+        using var listener = new LoopbackHttpServer();
+        using var binding = FdoHttpServerSession.ForRendezvous(registrar);
+        ulong port = (ulong)listener.Address.Port;
+        byte[] encoded = FdoRendezvousInfoTests.Info(
+            [FdoRendezvousInfoTests.Dns("localhost"), FdoRendezvousInfoTests.Unsigned(4, port)]);
+        var addresses = new[] { IPAddress.Parse("127.0.0.3"), IPAddress.Parse("127.0.0.2"), IPAddress.Loopback };
+        FdoRendezvousDirectiveSet routes = FdoRendezvousInfo.ParseFdo11Directives(
+            encoded, FdoRendezvousProtocol.OwnerRegistration).BindDnsAddresses(_ => addresses);
+        var plan = new FdoRendezvousAttemptPlan(routes,
+            new FdoRendezvousAttemptPlanOptions { MaxAttempts = 3, Deadline = DateTimeOffset.MaxValue });
+        var trust = new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
+        var approved = new List<IPAddress?>();
+
+        FdoRendezvousStepResult<uint> declined = await StepAsync(allow: false);
+        await Assert.That(declined.Reported).IsEqualTo(FdoRendezvousAttemptResult.Declined);
+        FdoRendezvousStepResult<uint> unavailable = await StepAsync(allow: true);
+        await Assert.That(unavailable.Reported).IsEqualTo(FdoRendezvousAttemptResult.Uncertain);
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+        plan.Reconcile(FdoRendezvousAttemptResult.Failed);
+
+        string? authority = null;
+        var serving = listener.ServeSessionAsync(binding, cancellationToken, serverCertificate: tls.ServerCertificate,
+            onHost: host => authority = host);
+        FdoRendezvousStepResult<uint> registered = await StepAsync(allow: true);
+        await Assert.That(registered.Reported).IsEqualTo(FdoRendezvousAttemptResult.Succeeded);
+        await Assert.That((await serving).Count).IsEqualTo(2);
+        await Assert.That(approved.SequenceEqual(addresses)).IsTrue();
+        await Assert.That(authority).IsEqualTo($"localhost:{listener.Address.Port}");
+        return registered.Value;
+
+        ValueTask<FdoRendezvousStepResult<uint>> StepAsync(bool allow) => FdoHttp.RunOwnerRendezvousStepAsync(
+            plan, createOwner, attempt =>
+            {
+                approved.Add(attempt.Candidate.ResolvedAddress);
+                return allow;
+            }, ushort.MaxValue, cancellationToken, trust);
     }
 
     private static async Task<FdoDeviceRendezvousResult> CheckPinnedLookupAsync(

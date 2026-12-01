@@ -853,7 +853,7 @@ public sealed class FdoPublicKeyCodec
                 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
             return _key switch
             {
-                ECDsa ecdsa => ecdsa.VerifyData(signedData, signature, hash, DSASignatureFormat.Rfc3279DerSequence),
+                ECDsa ecdsa => FdoEcdsaSignature.VerifyDer(ecdsa, signedData, signature, hash),
                 RSA rsa => rsa.VerifyData(signedData, signature, hash, RSASignaturePadding.Pkcs1),
                 _ => false,
             };

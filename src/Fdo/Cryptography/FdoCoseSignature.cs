@@ -65,10 +65,10 @@ internal sealed class FdoCoseSignature
             operation, algorithm, protectedHeader, payload, signatureLength, out _, protocolVersion);
         byte[] signature = algorithm switch
         {
-            FdoCoseSignatureAlgorithm.ES256 => RequireEcdsaKey(privateKey, P256Oid)
-                .SignData(toBeSigned, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation),
-            FdoCoseSignatureAlgorithm.ES384 => RequireEcdsaKey(privateKey, P384Oid)
-                .SignData(toBeSigned, HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation),
+            FdoCoseSignatureAlgorithm.ES256 => FdoEcdsaSignature.SignFixedField(
+                RequireEcdsaKey(privateKey, P256Oid), toBeSigned, HashAlgorithmName.SHA256),
+            FdoCoseSignatureAlgorithm.ES384 => FdoEcdsaSignature.SignFixedField(
+                RequireEcdsaKey(privateKey, P384Oid), toBeSigned, HashAlgorithmName.SHA384),
             FdoCoseSignatureAlgorithm.RS256 => RequireRsaKey(privateKey, 2048)
                 .SignData(toBeSigned, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
             FdoCoseSignatureAlgorithm.RS384 => RequireRsaKey(privateKey, 3072)
@@ -216,7 +216,7 @@ internal sealed class FdoCoseSignature
     {
         ECDsa ecdsa = RequireEcdsaKey(publicKey, curveOid);
         return signature.Length == signatureLength
-            && ecdsa.VerifyData(toBeSigned, signature, hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            && FdoEcdsaSignature.VerifyFixedField(ecdsa, toBeSigned, signature, hashAlgorithm);
     }
 
     private static ECDsa RequireEcdsaKey(AsymmetricAlgorithm key, string curveOid)

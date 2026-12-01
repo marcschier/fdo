@@ -137,6 +137,19 @@ public sealed class FdoRendezvousDirectiveSet
             throw new InvalidOperationException("Only a Device plan can bind resolved Rendezvous destinations.");
         }
 
+        return BindDnsAddresses(resolveAddresses);
+    }
+
+    /// <summary>Expands DNS candidates for either role into an ordered snapshot of host-resolved addresses.</summary>
+    /// <remarks>
+    /// The host approves each address separately. The original DNS name remains the HTTP authority
+    /// and TLS peer name, and the transport must connect only to the bound address.
+    /// </remarks>
+    /// <param name="resolveAddresses">Returns one to 32 ordered addresses for the supplied DNS URI.</param>
+    /// <exception cref="ArgumentException">A DNS candidate did not receive a valid bounded address list.</exception>
+    public FdoRendezvousDirectiveSet BindDnsAddresses(Func<Uri, IReadOnlyList<IPAddress>> resolveAddresses)
+    {
+        FdoGuard.ThrowIfNull(resolveAddresses);
         var bound = new FdoRendezvousDirective[Directives.Count];
         for (int i = 0; i < bound.Length; i++)
         {

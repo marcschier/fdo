@@ -170,12 +170,18 @@ public static class FdoHttp
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
-    public static async ValueTask<uint> RunOwnerRendezvousAsync(
+    public static ValueTask<uint> RunOwnerRendezvousAsync(
         FdoOwnerRendezvousSession owner, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
-        FdoHttpPrivateTrust? privateTrust)
+        FdoHttpPrivateTrust? privateTrust) =>
+        RunOwnerRendezvousCoreAsync(
+            owner, baseAddress, maxResponseBytes, privateTrust, resolvedAddress: null, cancellationToken);
+
+    private static async ValueTask<uint> RunOwnerRendezvousCoreAsync(
+        FdoOwnerRendezvousSession owner, Uri baseAddress, int maxResponseBytes,
+        FdoHttpPrivateTrust? privateTrust, IPAddress? resolvedAddress, CancellationToken cancellationToken)
     {
         FdoGuard.ThrowIfNull(owner);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, resolvedAddress: resolvedAddress);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes,
             owner.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
@@ -400,7 +406,7 @@ public static class FdoHttp
     /// <remarks>
     /// <para>
     /// The method follows the Device lookup runner for
-    /// non-attempt steps, URI-only authorization, declined destinations, and
+    /// non-attempt steps, candidate authorization, declined destinations, and
     /// fresh session and HTTP state. A completed registration reports success
     /// and returns the accepted wait in seconds.
     /// </para>
@@ -478,8 +484,9 @@ public static class FdoHttp
 
         try
         {
-            uint wait = await RunOwnerRendezvousAsync(
-                session, attempt.Candidate.BaseAddress, maxResponseBytes, cancellationToken, privateTrust).ConfigureAwait(false);
+            uint wait = await RunOwnerRendezvousCoreAsync(
+                session, attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust,
+                attempt.Candidate.ResolvedAddress, cancellationToken).ConfigureAwait(false);
             plan.Report(attempt, FdoRendezvousAttemptResult.Succeeded);
             return new FdoRendezvousStepResult<uint>(step, FdoRendezvousAttemptResult.Succeeded, wait, hasValue: true);
         }
@@ -517,7 +524,8 @@ public static class FdoHttp
     }
 
     private static FdoHttpClient CreateClient(
-        Uri baseAddress, FdoHttpPrivateTrust? privateTrust, Fdo11RendezvousTlsPins? pins = null)
+        Uri baseAddress, FdoHttpPrivateTrust? privateTrust, Fdo11RendezvousTlsPins? pins = null,
+        IPAddress? resolvedAddress = null)
     {
         FdoGuard.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
@@ -527,7 +535,9 @@ public static class FdoHttp
                 nameof(baseAddress));
         }
 
-        return FdoHttpClient.CreatePaired(privateTrust, pins);
+        IPEndPoint? resolvedEndpoint = resolvedAddress is null
+            ? null : new IPEndPoint(resolvedAddress, baseAddress.Port);
+        return FdoHttpClient.CreatePaired(privateTrust, pins, resolvedEndpoint);
     }
 
     private static void RequireHttpsForPrivateTrust(Uri baseAddress, FdoHttpPrivateTrust? privateTrust)

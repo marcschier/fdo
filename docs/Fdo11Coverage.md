@@ -71,7 +71,7 @@ that names `HelloRV` ends that attempt and lets the plan offer the next
 candidate. The next connection still requires host authorization. A wrong
 preceding message ID or another peer Error stops the plan.
 
-For Device TO1, `BindDeviceDnsAddresses` snapshots an ordered set of
+For Device TO1 or Owner TO0, `BindDnsAddresses` snapshots an ordered set of
 host-resolved addresses per DNS candidate. The HTTP step runner admits and
 connects to one bound address at a time without substituting it for the
 original HTTP authority or TLS name. Host-managed streams and external
@@ -216,6 +216,10 @@ For the future Standard path, the certificate loader requires one DER
 sequence, checks that the content type is a certificate rather than a
 container, and compares the loaded DER against its input. It does not
 replace certificate chain validation.
+The portable ECDSA adapter uses the public fixed-field signature API.
+For a DER signature it checks and converts the two integer fields before
+asking the platform ECDSA implementation to verify the original signed
+bytes. Modern targets keep their explicit BCL signature formats.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
 The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply
