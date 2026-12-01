@@ -307,7 +307,9 @@ public static class FdoHttp
     /// <param name="maxResponseBytes">The maximum encoded response body size, in bytes.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
-    /// <exception cref="NotSupportedException">The selected pin requires a version-101 HTTPS session.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The attempt needs host network selection or version-101 HTTPS.
+    /// </exception>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
     public static async ValueTask<FdoRendezvousStepResult<FdoDeviceRendezvousResult>> RunDeviceRendezvousStepAsync(
         FdoRendezvousAttemptPlan plan, Func<FdoDeviceRendezvousSession> createSession,
@@ -331,6 +333,11 @@ public static class FdoHttp
             {
                 plan.Report(attempt, FdoRendezvousAttemptResult.Declined);
                 return new FdoRendezvousStepResult<FdoDeviceRendezvousResult>(step, FdoRendezvousAttemptResult.Declined);
+            }
+
+            if (attempt.Candidate.NetworkSelection is not null)
+            {
+                throw new NotSupportedException("Drive this rendezvous attempt through a host network transport.");
             }
 
             RequireHttpsForPrivateTrust(attempt.Candidate.BaseAddress, privateTrust);

@@ -88,6 +88,30 @@ public sealed class FdoHttpRendezvousStepTests
     }
 
     [Test]
+    public async Task HttpStepDoesNotConnectWithoutTheRequestedDeviceNetworkSelection()
+    {
+        using var listener = new LoopbackHttpServer();
+        byte[] encoded = Info([Ip([127, 0, 0, 1]), Unsigned(12, 1), Unsigned(3, (ulong)listener.Address.Port),
+            Unsigned(11, 21)]);
+        var plan = new FdoRendezvousAttemptPlan(
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup),
+            new FdoRendezvousAttemptPlanOptions { MaxAttempts = 2, Deadline = DateTimeOffset.MaxValue });
+        bool rejected = false;
+        try
+        {
+            await FdoHttp.RunDeviceRendezvousStepAsync(
+                plan, () => throw new InvalidOperationException("The session must not be created."), _ => true);
+        }
+        catch (NotSupportedException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+    }
+
+    [Test]
     [Arguments(6, 30, FdoRendezvousAttemptResult.Failed)]
     [Arguments(6, 32, FdoRendezvousAttemptResult.Stop)]
     [Arguments(100, 30, FdoRendezvousAttemptResult.Stop)]

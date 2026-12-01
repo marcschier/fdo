@@ -287,6 +287,14 @@ CoAP binding. Do not pass them to the HTTP or bare-stream runner. The
 host must authorize and authenticate the selected endpoint as applicable;
 certificate hash directives are not accepted on plaintext CoAP routes.
 
+Version-101 Device candidates also retain `RVUserInput`, the Wi-Fi network
+name and password, and `RVMedium` in `NetworkSelection`. Do not log the
+password. Apply these instructions with host network policy before opening
+an authorized transport. An unavailable medium can be declined without
+connecting. The HTTP step runner will not accept an approved attempt with
+network-selection instructions; a host must drive that attempt itself.
+Owner candidates and version-200 parsing do not use these instructions.
+
 `FdoRendezvousInfo.ParseDirectives` returns the same candidates grouped by
 directive and also accepts the `RVDelaysec` instruction (13) as a uint32
 value. It rejects a delay-only directive and every other unsupported

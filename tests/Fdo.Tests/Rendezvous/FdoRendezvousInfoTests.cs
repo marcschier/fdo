@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Linq;
+using System.Net;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -81,6 +82,41 @@ public sealed class FdoRendezvousInfoTests
             .IsEqualTo("https://rvserver.local/");
         await Assert.That(Throws<NotSupportedException>(() =>
             FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11NetworkSelectionBelongsOnlyToDeviceAndSurvivesDnsBinding()
+    {
+        byte[] encoded = Info([Dns("rvserver.local"), Value(8, writer => writer.WriteBoolean(true)),
+            Value(9, writer => writer.WriteTextString("fixture-network")),
+            Value(10, writer => writer.WriteTextString(string.Empty)), Unsigned(11, 21)]);
+        FdoRendezvousDirectiveSet device =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        FdoRendezvousDirectiveSet owner =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        var bound = device.BindDeviceDnsAddresses(_ => [IPAddress.Loopback]);
+        FdoRendezvousServerCandidate candidate = bound.Directives.Single().Candidates.Single();
+        await Assert.That(candidate.NetworkSelection is
+            { AllowUserInput: true, WifiSsid: "fixture-network", WifiPassword: "", Medium: 21 }).IsTrue();
+        await Assert.That(candidate.BaseAddress.Host).IsEqualTo("rvserver.local");
+        await Assert.That(candidate.ResolvedAddress).IsEqualTo(IPAddress.Loopback);
+        await Assert.That(owner.Directives.Single().Candidates.Single().NetworkSelection).IsNull();
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(8, 1)]
+    [Arguments(9, 1)]
+    [Arguments(10, 1)]
+    [Arguments(11, 256)]
+    public async Task Fdo11RejectsInvalidDeviceNetworkSelection(int tag, int value)
+    {
+        byte[] encoded = Info([Dns("rvserver.local"), Unsigned((ulong)tag, (ulong)value)]);
+
+        await Assert.That(Throws<CborContentException>(() =>
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
     }
 
     [Test]

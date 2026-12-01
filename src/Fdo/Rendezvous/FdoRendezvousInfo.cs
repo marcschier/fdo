@@ -19,11 +19,12 @@ public sealed class FdoRendezvousServerCandidate
 
     internal FdoRendezvousServerCandidate(
         int directiveIndex, Uri baseAddress, Fdo11RendezvousTlsPins? tlsPins = null,
-        IPAddress? resolvedAddress = null)
+        IPAddress? resolvedAddress = null, Fdo11RendezvousNetworkSelection? networkSelection = null)
     {
         DirectiveIndex = directiveIndex;
         BaseAddress = baseAddress;
         TlsPins = tlsPins;
+        NetworkSelection = networkSelection;
         _resolvedAddress = resolvedAddress is null ? null : CopyAddress(resolvedAddress);
     }
 
@@ -36,12 +37,40 @@ public sealed class FdoRendezvousServerCandidate
     /// <summary>Additional certificate checks required on this version-101 Device candidate, if any.</summary>
     public Fdo11RendezvousTlsPins? TlsPins { get; }
 
+    /// <summary>Device network instructions for the host, or null when no host action was requested.</summary>
+    public Fdo11RendezvousNetworkSelection? NetworkSelection { get; }
+
     /// <summary>The host-resolved destination, or null when the host did not bind an address.</summary>
     public IPAddress? ResolvedAddress => _resolvedAddress is null ? null : CopyAddress(_resolvedAddress);
 
     private static IPAddress CopyAddress(IPAddress address) => address.AddressFamily == AddressFamily.InterNetworkV6
         ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
         : new IPAddress(address.GetAddressBytes());
+}
+
+/// <summary>Device-side network selection requested by a version-101 rendezvous directive.</summary>
+/// <remarks>The values do not authorize a connection. Do not log the Wi-Fi password.</remarks>
+public sealed class Fdo11RendezvousNetworkSelection
+{
+    internal Fdo11RendezvousNetworkSelection(bool allowUserInput, string? wifiSsid, string? wifiPassword, byte? medium)
+    {
+        AllowUserInput = allowUserInput;
+        WifiSsid = wifiSsid;
+        WifiPassword = wifiPassword;
+        Medium = medium;
+    }
+
+    /// <summary>Whether the Device can accept user-provided overrides for this directive.</summary>
+    public bool AllowUserInput { get; }
+
+    /// <summary>The Wi-Fi network name, if specified.</summary>
+    public string? WifiSsid { get; }
+
+    /// <summary>The Wi-Fi password, if specified. This value is not peer authentication.</summary>
+    public string? WifiPassword { get; }
+
+    /// <summary>The exact medium identifier, including device-dependent values, if specified.</summary>
+    public byte? Medium { get; }
 }
 
 /// <summary>One role-applicable RendezvousInfo directive and its retry delay.</summary>
@@ -139,7 +168,8 @@ public sealed class FdoRendezvousDirectiveSet
                     }
 
                     var item = new FdoRendezvousServerCandidate(
-                        candidate.DirectiveIndex, candidate.BaseAddress, candidate.TlsPins, address);
+                        candidate.DirectiveIndex, candidate.BaseAddress, candidate.TlsPins, address,
+                        candidate.NetworkSelection);
                     if (seen.Add(item.ResolvedAddress!))
                     {
                         candidates.Add(item);
@@ -260,7 +290,8 @@ public static class FdoRendezvousInfo
     /// Bare streams use the <c>tcp</c> or <c>tls</c> URI scheme and require an
     /// explicit port; open them using the host's stream transport, not HTTP.
     /// CoAP over TCP and UDP use <c>coap+tcp</c> and <c>coap</c> respectively.
-    /// These candidates require a host-supplied CoAP transport.
+    /// These candidates require a host-supplied CoAP transport. Device network
+    /// selection instructions likewise require the host to drive the attempt.
     /// Device certificate hashes are retained on the candidate and must be
     /// enforced by the transport. Hashes on a plaintext route and unsupported
     /// applicable instructions, including bypass, are rejected.
@@ -493,6 +524,10 @@ public static class FdoRendezvousInfo
             ushort? devicePort = null;
             ushort? ownerPort = null;
             byte? deviceProtocol = null;
+            bool allowUserInput = false;
+            string? wifiSsid = null;
+            string? wifiPassword = null;
+            byte? medium = null;
             uint? delaySeconds = null;
             FdoHashValue? leafPin = null;
             FdoHashValue? authorityPin = null;
@@ -521,6 +556,29 @@ public static class FdoRendezvousInfo
                         break;
                     case 7 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
                         authorityPin = ReadCertificatePin(encodedValue);
+                        break;
+                    case 8 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        if (value.PeekState() != CborReaderState.Boolean)
+                        {
+                            throw new CborContentException("RVUserInput must be a boolean.");
+                        }
+
+                        allowUserInput = value.ReadBoolean();
+                        break;
+                    case 9 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        wifiSsid = ReadNetworkText(value);
+                        break;
+                    case 10 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        wifiPassword = ReadNetworkText(value);
+                        break;
+                    case 11 when fdo11 && protocol == FdoRendezvousProtocol.DeviceLookup:
+                        ulong selectedMedium = ReadUnsigned(value);
+                        if (selectedMedium > byte.MaxValue)
+                        {
+                            throw new CborContentException("RVMedium must fit in uint8.");
+                        }
+
+                        medium = (byte)selectedMedium;
                         break;
                     case 12 when protocol == FdoRendezvousProtocol.DeviceLookup:
                         ulong selected = ReadUnsigned(value);
@@ -576,16 +634,20 @@ public static class FdoRendezvousInfo
             }
 
             var candidates = new List<FdoRendezvousServerCandidate>(2);
+            Fdo11RendezvousNetworkSelection? network = allowUserInput || wifiSsid is not null ||
+                wifiPassword is not null || medium is not null
+                ? new Fdo11RendezvousNetworkSelection(allowUserInput, wifiSsid, wifiPassword, medium) : null;
             if (dns is not null)
             {
                 candidates.Add(new FdoRendezvousServerCandidate(
-                    directiveIndex, new UriBuilder(scheme, dns, port).Uri, tlsPins));
+                    directiveIndex, new UriBuilder(scheme, dns, port).Uri, tlsPins, networkSelection: network));
             }
 
             if (ip is not null)
             {
                 candidates.Add(new FdoRendezvousServerCandidate(
-                    directiveIndex, new UriBuilder(scheme, new IPAddress(ip).ToString(), port).Uri, tlsPins));
+                    directiveIndex, new UriBuilder(scheme, new IPAddress(ip).ToString(), port).Uri, tlsPins,
+                    networkSelection: network));
             }
 
             directives.Add(new FdoRendezvousDirective(directiveIndex, candidates.AsReadOnly(), delaySeconds));
@@ -744,6 +806,11 @@ public static class FdoRendezvousInfo
 
         return (ushort)port;
     }
+
+    private static string ReadNetworkText(CborReader reader) =>
+        reader.PeekState() == CborReaderState.TextString
+            ? reader.ReadTextString()
+            : throw new CborContentException("The Wi-Fi rendezvous instruction must be a text string.");
 
     private static string ReadDnsName(CborReader reader)
     {
