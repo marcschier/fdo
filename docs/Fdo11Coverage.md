@@ -339,8 +339,10 @@ that it selected AES-NI. The candidate matched platform CCM for both
 key sizes and both FDO nonce lengths, rejected altered tags, and matched
 NIST CTR vectors through a partial block for both key sizes.
 
-The [software AES engine][bc-aes] uses secret-indexed tables. The probe
-does not pass it a key. The candidate's [key parameter][bc-key] owns a
+The [ARM64 probe][standard-arm64-probe] observed the [software AES
+engine][bc-aes] on both Linux and macOS. That engine uses secret-indexed
+tables; the probe does not pass it a key. The candidate's
+[key parameter][bc-key] owns a
 managed copy, and its [AES-NI engine][bc-x64-aes] retains managed round
 keys without a public clear or dispose operation. The [CCM packet
 path][bc-ccm] clears temporary plaintext and only copies it out after
@@ -367,8 +369,13 @@ the private exponent for the [constant-time Montgomery
 path][openssl-bn-exp]. This is source evidence for the built-in provider,
 not an end-to-end timing claim. OpenSSL publishes
 [Apache-2.0 source and the 3.5 LTS lifecycle][openssl-source].
-The probe does not establish who supplies, verifies, and services the
-Windows and macOS binaries for `Fdo`.
+The [hosted CLI probe][standard-arm64-probe] used OpenSSL 3.5.9 on macOS
+ARM64, 3.5.5 on Linux x64 and 3.0.13 on Linux ARM64. Each derived
+matching, padded 256- and 384-byte secrets for MODP 2048 and 3072 and
+rejected a peer in the wrong group without producing a secret. The CLI
+sets maximum exponent lengths; it does not prove FDO's exact exponent
+generation or wire behavior. This evidence does not establish who
+supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 
 [spec]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html
 [version]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#FIDOIOTVersion
@@ -413,6 +420,7 @@ Windows and macOS binaries for `Fdo`.
 [standard-portable-fixes]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555445755
 [standard-aes-probe]: https://github.com/marcschier/fdo/actions/runs/46626470508
 [standard-bc-probe]: https://github.com/marcschier/fdo/actions/runs/46627005957
+[standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599

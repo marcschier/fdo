@@ -56,7 +56,9 @@ for an FDO session or the packed Standard asset. The probe reports when
 the platform does not provide CCM.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
-production dependency.
+production dependency. Linux and macOS runners exercise the installed
+OpenSSL CLI's padded DH agreement and wrong-group rejection. This does
+not add or qualify a native binding.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.
