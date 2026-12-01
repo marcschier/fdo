@@ -97,8 +97,11 @@ public sealed class FdoRendezvousInfoTests
 
         var bound = device.BindDeviceDnsAddresses(_ => [IPAddress.Loopback]);
         FdoRendezvousServerCandidate candidate = bound.Directives.Single().Candidates.Single();
-        await Assert.That(candidate.NetworkSelection is
-            { AllowUserInput: true, WifiSsid: "fixture-network", WifiPassword: "", Medium: 21 }).IsTrue();
+        bool matches = candidate.NetworkSelection is
+        {
+            AllowUserInput: true, WifiSsid: "fixture-network", WifiPassword: "", Medium: 21,
+        };
+        await Assert.That(matches).IsTrue();
         await Assert.That(candidate.BaseAddress.Host).IsEqualTo("rvserver.local");
         await Assert.That(candidate.ResolvedAddress).IsEqualTo(IPAddress.Loopback);
         await Assert.That(owner.Directives.Single().Candidates.Single().NetworkSelection).IsNull();
