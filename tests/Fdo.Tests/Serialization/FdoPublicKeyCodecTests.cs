@@ -450,6 +450,107 @@ public sealed class FdoPublicKeyCodecTests
     }
 
     [Test]
+    [Arguments(256, false)]
+    [Arguments(256, true)]
+    [Arguments(384, false)]
+    [Arguments(384, true)]
+    public async Task Fdo11CompressedEc2ExpandsBothParitiesAndRetainsExactWireBytes(int size, bool odd)
+    {
+        // RFC 5903 sections 3.1 and 3.2: the generator or its inverse.
+        string xHex = size == 256
+            ? "6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296"
+            : "AA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7";
+        string yHex = (size, odd) switch
+        {
+            (256, false) => "B01CBD1C01E58065711814B583F061E9D431CCA994CEA1313449BF97C840AE0A",
+            (256, true) => "4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5",
+            (384, false) => "C9E821B569D9D390A26167406D6D23D6070BE242D765EB831625CEEC4A0F473EF" +
+                "59F4E30E2817E6285BCE2846F15F1A0",
+            _ => "3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C0" +
+                "0A60B1CE1D7E819D7A431D7C90EA0E5F",
+        };
+        byte[] x = Convert.FromHexString(xHex);
+        using ECDsa expected = ECDsa.Create(new ECParameters
+        {
+            Curve = size == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
+            Q = new ECPoint { X = x, Y = Convert.FromHexString(yHex) },
+        });
+        var standard = new FdoPublicKeyCodec();
+        var fdo11 = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        byte[] wire = EncodeCompressedEc2(size, x, odd);
+        using FdoPublicKeyCodec.DecodedKey decoded = fdo11.Decode(wire);
+        using FdoPublicKeyCodec.DecodedKey uncompressed = standard.Decode(standard.Encode(expected));
+
+        await Assert.That(decoded.HasSamePublicKey(uncompressed)).IsTrue();
+        await Assert.That(decoded.Encoded.Span.SequenceEqual(wire)).IsTrue();
+        await Assert.That(Throws<NotSupportedException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = standard.Decode(wire);
+        })).IsTrue();
+    }
+
+    [Test]
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task Fdo11CompressedEc2RejectsOffCurveAndOutOfFieldX(int size)
+    {
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        byte[] offCurve = new byte[size / 8];
+        offCurve[^1] = 1;
+        byte[] outsideField = new byte[size / 8];
+        Array.Fill(outsideField, byte.MaxValue);
+        foreach (byte[] invalid in new[] { offCurve, outsideField })
+        {
+            await Assert.That(Throws<CryptographicException>(() =>
+            {
+                using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(EncodeCompressedEc2(size, invalid, false));
+            })).IsTrue();
+        }
+    }
+
+    [Test]
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task Fdo11CompressedEc2VerifiesVoucherSignaturesOnlyWithMatchingParity(int size)
+    {
+        using ECDsa signer = CreateKey(size);
+        ECPoint point = signer.ExportParameters(false).Q;
+        bool odd = (point.Y![^1] & 1) != 0;
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        using FdoPublicKeyCodec.DecodedKey correct = codec.Decode(EncodeCompressedEc2(size, point.X, odd));
+        using FdoPublicKeyCodec.DecodedKey inverse = codec.Decode(EncodeCompressedEc2(size, point.X, !odd));
+        var cose = new FdoCoseSign1Codec();
+        const FdoSignatureOperation operation = FdoSignatureOperation.OVEntry;
+        byte[] payload = [0x80];
+        ReadOnlyMemory<byte> signed = cose.Sign(operation, correct.Algorithm, signer, payload, FdoProtocolVersion.V11);
+
+        await Assert.That(correct.VerifySignature(cose, operation, signed, FdoProtocolVersion.V11)
+            .Span.SequenceEqual(payload)).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() =>
+            _ = inverse.VerifySignature(cose, operation, signed, FdoProtocolVersion.V11))).IsTrue();
+    }
+
+    private static byte[] EncodeCompressedEc2(int size, ReadOnlySpan<byte> x, bool odd)
+    {
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(3);
+        writer.WriteInt32(size == 256 ? 10 : 11);
+        writer.WriteInt32(3);
+        writer.WriteStartMap(4);
+        writer.WriteInt32(1);
+        writer.WriteInt32(2);
+        writer.WriteInt32(-1);
+        writer.WriteInt32(size == 256 ? 1 : 2);
+        writer.WriteInt32(-2);
+        writer.WriteByteString(x);
+        writer.WriteInt32(-3);
+        writer.WriteBoolean(odd);
+        writer.WriteEndMap();
+        writer.WriteEndArray();
+        return writer.Encode();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task Fdo11Ec2RejectsWrongCurveOrCoordinateWidth(bool wrongCurve)

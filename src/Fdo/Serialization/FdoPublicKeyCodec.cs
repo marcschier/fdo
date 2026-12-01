@@ -231,10 +231,13 @@ public sealed class FdoPublicKeyCodec
         byte[] x = ReadCoordinate(reader, size);
         if (!ReadCoseInteger(reader, -3))
         {
-            throw new CborContentException("The COSE key must contain the Y coordinate.");
+            throw new CborContentException("The COSE key must contain the Y coordinate or its parity.");
         }
 
-        byte[] y = ReadCoordinate(reader, size);
+        bool compressed = reader.PeekState() == CborReaderState.Boolean;
+        bool odd = compressed && reader.ReadBoolean();
+        byte[]? y = compressed ? null : ReadCoordinate(reader, size);
+
         if (reader.PeekState() != CborReaderState.EndMap)
         {
             throw new CborContentException("The COSE public key contains extra fields.");
@@ -244,7 +247,7 @@ public sealed class FdoPublicKeyCodec
         ECDsa key = ECDsa.Create(new ECParameters
         {
             Curve = p256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384,
-            Q = new ECPoint { X = x, Y = y },
+            Q = new ECPoint { X = x, Y = y ?? FdoEc2PublicPoint.ExpandY(x, odd) },
         });
         return new DecodedKey(keyType, algorithm, encoded, key, CoseKeyEncoding);
     }
