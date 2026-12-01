@@ -180,7 +180,7 @@ internal static partial class Program
         var commit = new ReverseReplacementCommit();
         using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, ownerKey,
             registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck,
-            replacementKey, rendezvousInfo, commit, restrictedReplacementRsa: replacementKey is RSA);
+            replacementKey, rendezvousInfo, commit, restrictedReplacementRsa: IsRestrictedRsa(replacementKey));
         using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, MaxMessageSize);
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
             ServeLookupAndReplacementAsync,
@@ -200,7 +200,12 @@ internal static partial class Program
         await VerifyGoDeviceCredentialAsync(credentialPath, persisted.ReplacementDeviceGuid,
             persisted.EncodedVoucherHeaderTag, persisted.EncodedVoucherHeaderHmac,
             EncodeReverseOwnerKey(replacementKey), rendezvousInfo, cancellationToken).ConfigureAwait(false);
-        string keyType = ownerKey is RSA ? "RSA2048RESTR" : $"P-{ownerKey.KeySize}";
+        string keyType = ownerKey switch
+        {
+            RSA { KeySize: 2048 } => "RSA2048RESTR",
+            RSA rsa => $"RSAPKCS-{rsa.KeySize}",
+            _ => $"P-{ownerKey.KeySize}",
+        };
         Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced " +
             $"device-key=P-256 current-owner-key={keyType} exchange={exchange}");
 
@@ -262,14 +267,15 @@ internal static partial class Program
             (ECDsa ec, false) => FdoManufacturerInitializeProposal.CreateFdo11(
                 ReverseDeviceInfo, ec, [certificate.RawData], rendezvousInfo),
             (RSA rsa, false) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
-                ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: true),
+                ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: IsRestrictedRsa(rsa)),
             _ => throw new InvalidOperationException("The fixture does not support this Manufacturer key encoding."),
         };
     }
 
     private static AsymmetricAlgorithm CreateReverseOwnerKey(string? exchange) => exchange switch
     {
-        "ASYMKEX2048" => RSA.Create(2048),
+        "ASYMKEX2048" or "DHKEXid14" => RSA.Create(2048),
+        "ASYMKEX3072" or "DHKEXid15" => RSA.Create(3072),
         "ECDH384" => ECDsa.Create(ECCurve.NamedCurves.nistP384),
         "ECDH256" or null => ECDsa.Create(ECCurve.NamedCurves.nistP256),
         _ => throw new ArgumentOutOfRangeException(nameof(exchange)),
@@ -278,9 +284,11 @@ internal static partial class Program
     private static ReadOnlyMemory<byte> EncodeReverseOwnerKey(AsymmetricAlgorithm key) => key switch
     {
         ECDsa ec => new FdoPublicKeyCodec().Encode(ec),
-        RSA rsa => new FdoPublicKeyCodec().EncodeRsa(rsa, restricted: true),
+        RSA rsa => new FdoPublicKeyCodec().EncodeRsa(rsa, restricted: IsRestrictedRsa(rsa)),
         _ => throw new ArgumentOutOfRangeException(nameof(key)),
     };
+
+    private static bool IsRestrictedRsa(AsymmetricAlgorithm key) => key is RSA { KeySize: 2048 };
 
     private static byte[] EncodeReverseDeviceRendezvous(Uri address)
     {

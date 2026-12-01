@@ -33,6 +33,9 @@ internal static partial class Program
             "--fdo11-replace-reverse" => "ECDH256",
             "--fdo11-replace-mixed-reverse" => "ECDH384",
             "--fdo11-replace-rsa-reverse" => "ASYMKEX2048",
+            "--fdo11-replace-rsa3072-reverse" => "ASYMKEX3072",
+            "--fdo11-replace-dh14-reverse" => "DHKEXid14",
+            "--fdo11-replace-dh15-reverse" => "DHKEXid15",
             _ => null,
         } : null;
         bool fdo11ReplaceReverse = reverseExchange is not null;
@@ -60,7 +63,8 @@ internal static partial class Program
                 "--fdo11-to0-rsa-reverse|--fdo11-to0-rsa-chain-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
                 "--fdo11-reuse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|" +
-                "--fdo11-replace-reverse|--fdo11-replace-mixed-reverse|--fdo11-replace-rsa-reverse]");
+                "--fdo11-replace-reverse|--fdo11-replace-mixed-reverse|--fdo11-replace-rsa-reverse|" +
+                "--fdo11-replace-rsa3072-reverse|--fdo11-replace-dh14-reverse|--fdo11-replace-dh15-reverse]");
             return 2;
         }
 
