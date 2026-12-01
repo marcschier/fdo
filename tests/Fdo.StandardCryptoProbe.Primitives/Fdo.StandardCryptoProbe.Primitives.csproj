@@ -12,6 +12,7 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoCoseAead.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
     <Compile Include="$(FdoPortableCtrProbeSource)" Condition="'$(FdoPortableCtrProbeSource)' != ''" />
+    <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" />
   </ItemGroup>
 </Project>

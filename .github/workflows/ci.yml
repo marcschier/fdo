@@ -81,13 +81,21 @@ jobs:
           $properties = @()
           if (!$IsMacOS) {
             $ctrSource = Join-Path $env:RUNNER_TEMP 'FdoAesCtr.Probe.cs'
-            ./eng/Write-StandardCtrProbeSource.ps1 -OutputPath $ctrSource
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ctr -OutputPath $ctrSource
             $properties += "-p:FdoPortableCtrProbeSource=$ctrSource"
+          }
+          if ($IsLinux) {
+            $dhSource = Join-Path $env:RUNNER_TEMP 'FdoDhKeyExchange.Probe.cs'
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource
+            $properties += "-p:FdoPortableDhProbeSource=$dhSource"
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Content -LiteralPath $report -ErrorAction Stop
           Get-Content -LiteralPath "$report.bc" -ErrorAction Stop
+          if (!$IsMacOS) {
+            Get-Content -LiteralPath "$report.ecdh" -ErrorAction Stop
+          }
       - name: Check the hosted OpenSSL DH provider
         if: runner.os != 'Windows'
         shell: pwsh

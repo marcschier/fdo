@@ -3,6 +3,9 @@
 extern alias PortablePrimitives;
 
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
@@ -54,6 +57,11 @@ public sealed class NativeEcdhTests
         {
             CryptographicOperations.ZeroMemory(actual);
         }
+
+        if (width == 32 && Environment.GetEnvironmentVariable("FDO_STANDARD_CRYPTO_REPORT") is { } report)
+        {
+            await RecordLoadedProviderAsync(report + ".ecdh");
+        }
     }
 
     [Test]
@@ -90,5 +98,27 @@ public sealed class NativeEcdhTests
         }
 
         await Assert.That(rejected).IsTrue();
+    }
+
+    private static async Task RecordLoadedProviderAsync(string report)
+    {
+        bool windows = OperatingSystem.IsWindows();
+        using Process process = Process.GetCurrentProcess();
+        string moduleName = windows ? "bcrypt.dll" : "libcrypto.so.3";
+        string path = process.Modules.Cast<ProcessModule>()
+            .Select(module => module.FileName)
+            .Distinct()
+            .Single(candidate => string.Equals(Path.GetFileName(candidate), moduleName,
+                windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+        if (!Path.IsPathFullyQualified(path) ||
+            (windows && !string.Equals(
+                Path.GetDirectoryName(path), Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("The native ECDH probe loaded a provider from an unexpected path.");
+        }
+
+        await using var library = File.OpenRead(path);
+        string hash = Convert.ToHexString(await SHA256.HashDataAsync(library));
+        await File.WriteAllTextAsync(report, $"Native ECDH provider: {path} (SHA-256 {hash})");
     }
 }
