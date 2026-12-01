@@ -339,6 +339,109 @@ public sealed class PrivateChainTests
         await Assert.That(listener.Pending()).IsFalse();
     }
 
+    [Test]
+    [Arguments("fixed")]
+    [Arguments("chunked")]
+    [Arguments("ambiguous")]
+    [Arguments("duplicate")]
+    [Arguments("oversized")]
+    [Arguments("truncated")]
+    [Arguments("truncated-chunk")]
+    [TUnit.Core.RunOn(NativeTlsHosts)]
+    public async Task PrivateTlsReadsBoundedHttpResponseWithoutReplayingPost(string framing)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 leaf = CreateLeaf(leafKey, root, now, issuerUri: null, clientOnly: false);
+        using X509Certificate2 certificate = StandardHttpCandidateTests.UseTlsServerKey(leaf, leafKey);
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
+        post = [.. post, 0x80];
+        Task<BoundedHttpResponseProbe.Response> exchange = LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
+            endpoint, DnsName, root.RawData, post, bodyLimit: 3, deadline.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var tls = new SslStream(new NetworkStream(peer));
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificateContext = SslStreamCertificateContext.Create(certificate, null, offline: true),
+            ApplicationProtocols = [SslApplicationProtocol.Http11],
+        }, deadline.Token);
+        var received = new byte[post.Length];
+        await tls.ReadExactlyAsync(received, deadline.Token);
+        await Assert.That(received.AsSpan().SequenceEqual(post)).IsTrue();
+
+        string status = framing == "chunked" ? "500 Internal Server Error" : "200 OK";
+        const string fields = "Content-Type: application/cbor\r\nMessage-Type: 255\r\n" +
+            "Authorization: Bearer fixture\r\n";
+        string framingHeader = framing switch
+        {
+            "chunked" or "truncated-chunk" => "Transfer-Encoding: chunked",
+            "ambiguous" => "Content-Length: 3\r\nTransfer-Encoding: chunked",
+            "duplicate" => "Content-Length: 3\r\ncontent-length: 3",
+            "oversized" => "Content-Length: 4",
+            _ => "Content-Length: 3",
+        };
+        await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{fields}{framingHeader}\r\n\r\n"),
+            deadline.Token);
+
+        if (framing is "fixed" or "chunked")
+        {
+            if (framing == "fixed")
+            {
+                await tls.WriteAsync(new byte[] { 0x82 }, deadline.Token);
+                await tls.WriteAsync(new byte[] { 0x01, 0x02 }, deadline.Token);
+            }
+            else
+            {
+                await tls.WriteAsync(new byte[] { (byte)'1', 13, 10, 0x82, 13, 10 }, deadline.Token);
+                await tls.WriteAsync(new byte[] { (byte)'2', 13, 10, 0x01, 0x02, 13, 10 }, deadline.Token);
+                await tls.WriteAsync("0\r\n\r\n"u8.ToArray(), deadline.Token);
+            }
+
+            BoundedHttpResponseProbe.Response response = await exchange;
+            await Assert.That(response.StatusCode).IsEqualTo(framing == "chunked" ? 500 : 200);
+            await Assert.That(response.Headers["content-type"]).IsEqualTo("application/cbor");
+            await Assert.That(response.Headers["message-type"]).IsEqualTo("255");
+            await Assert.That(response.Headers["authorization"]).IsEqualTo("Bearer fixture");
+            await Assert.That(response.Body.AsSpan().SequenceEqual(new byte[] { 0x82, 0x01, 0x02 })).IsTrue();
+        }
+        else if (framing is "truncated" or "truncated-chunk")
+        {
+            byte[] partial = framing == "truncated" ? [0x82] : [(byte)'3', 13, 10, 0x82];
+            await tls.WriteAsync(partial, deadline.Token);
+            await tls.ShutdownAsync().WaitAsync(deadline.Token);
+            await RequireResponseFailureAsync<EndOfStreamException>(exchange);
+        }
+        else
+        {
+            await RequireResponseFailureAsync<InvalidDataException>(exchange);
+        }
+
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    private static async Task RequireResponseFailureAsync<T>(Task response) where T : Exception
+    {
+        try
+        {
+            await response;
+        }
+        catch (T)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException($"Expected {typeof(T).Name} for invalid response framing.");
+    }
+
 #if FDO_WINDOWS_OPENSSL_TLS_PROBE
     private static async Task VerifyWindowsTlsModulesAsync()
     {

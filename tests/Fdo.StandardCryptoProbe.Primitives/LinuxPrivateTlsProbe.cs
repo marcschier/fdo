@@ -29,14 +29,28 @@ internal static class LinuxPrivateTlsProbe
 
     public static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
         Action beforeWrite, Task? received, CancellationToken token) =>
-        ExchangeAsync(endpoint, targetHost, root, request, beforeWrite, received, null, false, token);
+        ExchangeAsync(endpoint, targetHost, root, request, beforeWrite, received, null,
+            static (_, _) => Task.FromResult(true), token);
 
     public static Task<int> ExchangeFirstByteAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
         Action responseBlocked, CancellationToken token) =>
-        ExchangeAsync(endpoint, targetHost, root, request, null, null, responseBlocked, true, token);
+        ExchangeAsync(endpoint, targetHost, root, request, null, null, responseBlocked, ReadFirstByteAsync, token);
 
-    private static async Task<int> ExchangeAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
-        Action? beforeWrite, Task? received, Action? responseBlocked, bool readResponse, CancellationToken token)
+    public static Task<BoundedHttpResponseProbe.Response> ExchangeHttpResponseAsync(
+        IPEndPoint endpoint, string targetHost, byte[] root, byte[] request, int bodyLimit, CancellationToken token) =>
+        ExchangeAsync(endpoint, targetHost, root, request, null, null, null,
+            (read, cancellation) => BoundedHttpResponseProbe.ReadAsync(read, bodyLimit, cancellation), token);
+
+    private static async Task<int> ReadFirstByteAsync(
+        Func<byte[], CancellationToken, Task<int>> read, CancellationToken token)
+    {
+        var buffer = new byte[1];
+        return await read(buffer, token).ConfigureAwait(false) == 0 ? -1 : buffer[0];
+    }
+
+    private static async Task<T> ExchangeAsync<T>(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+        Action? beforeWrite, Task? received, Action? responseBlocked, ReadResponse<T> readResponse,
+        CancellationToken token)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
@@ -94,16 +108,11 @@ internal static class LinuxPrivateTlsProbe
                 await received.ConfigureAwait(false);
             }
 
-            if (!readResponse)
-            {
-                return -1;
-            }
+            return await readResponse(ReadAsync, token).ConfigureAwait(false);
 
-            var response = new byte[1];
-            int count = await RunAsync(network, networkBio, transportBuffer, tls,
-                () => SSL_read(tls, response, response.Length), token, readResponse: true,
-                responseBlocked: responseBlocked).ConfigureAwait(false);
-            return count == 0 ? -1 : response[0];
+            Task<int> ReadAsync(byte[] response, CancellationToken cancellation) =>
+                RunAsync(network, networkBio, transportBuffer, tls, () => SSL_read(tls, response, response.Length),
+                    cancellation, readResponse: true, responseBlocked: responseBlocked);
         }
         finally
         {
@@ -125,6 +134,8 @@ internal static class LinuxPrivateTlsProbe
             SSL_CTX_free(context);
         }
     }
+
+    private delegate Task<T> ReadResponse<T>(Func<byte[], CancellationToken, Task<int>> read, CancellationToken token);
 
     private static async Task<int> RunAsync(Stream network, nint bio, byte[] buffer, nint tls, Func<int> operation,
         CancellationToken token, bool readResponse = false, Action? responseBlocked = null)
