@@ -193,8 +193,9 @@ internal static partial class Program
         using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner, MaxMessageSize);
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
             token => ServeReverseDeviceTo2Async(listener, resolver, registration, binding, token),
-            token => RunGoPeerAsync(token, requireNoTo2Error: true, "client", "-blob", credentialPath,
-                "-kex", "ECDH256", "-cipher", "A128GCM"), cancellationToken).ConfigureAwait(false);
+            token => RunGoPeerAsync(requireNoTo2Error: true,
+                ["client", "-blob", credentialPath, "-kex", "ECDH256", "-cipher", "A128GCM"], token),
+            cancellationToken).ConfigureAwait(false);
         byte[] after = await HashCredentialAsync().ConfigureAwait(false);
         if (done.MessageType != (ushort)FdoTo2MessageType.Done2 || !binding.IsComplete ||
             !output.Contains("Credential not updated", StringComparison.Ordinal) ||

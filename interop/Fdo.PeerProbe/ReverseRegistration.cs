@@ -223,10 +223,10 @@ internal static partial class Program
         RunGoPeerAsync(cancellationToken, ["server", "-db", "reverse-owner.db", .. arguments]);
 
     private static Task<string> RunGoPeerAsync(CancellationToken cancellationToken, params string[] arguments) =>
-        RunGoPeerAsync(cancellationToken, false, arguments);
+        RunGoPeerAsync(false, arguments, cancellationToken);
 
     private static async Task<string> RunGoPeerAsync(
-        CancellationToken cancellationToken, bool requireNoTo2Error, params string[] arguments)
+        bool requireNoTo2Error, string[] arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo("/inputs/fdo-go-peer")
