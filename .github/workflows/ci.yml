@@ -133,7 +133,7 @@ jobs:
           if ($IsWindows -or $IsLinux) {
             dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f net11.0 `
               -p:FdoNativeTransportProbe=true @properties `
-              --treenode-filter '/*/*/FdoDeviceInitializeSessionTests/InitializesOverStandardNativeTls'
+              --treenode-filter '/*/*/*/*OverStandardNativeTls'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Check the hosted OpenSSL DH provider

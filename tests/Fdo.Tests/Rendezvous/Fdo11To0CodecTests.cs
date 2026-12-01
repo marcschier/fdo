@@ -1211,11 +1211,71 @@ public sealed class Fdo11To0CodecTests
     public Task HttpsRegistrationUsesOnlyTheApprovedBoundAddressAndKeepsTheDnsAuthority() =>
         CheckLiveConnectionsAsync(useTls: true, useBoundOwner: true);
 
+#if FDO_NATIVE_TRANSPORT_PROBE
+    [Test]
+    public async Task CompletesReplacementOverStandardNativeTls()
+    {
+        const string host = "standard-fdo-owner.invalid";
+        const int limit = 8192;
+        using var listener = new LoopbackHttpServer();
+        var address = new UriBuilder(Uri.UriSchemeHttps, host, listener.Address.Port).Uri;
+        using X509Certificate2 root = StandardNativeHttpProbe.CreateRoot();
+        using X509Certificate2 certificate = StandardNativeHttpProbe.CreateServerCertificate(root, host);
+        var signedAddress = new FdoRendezvousAddress(IPAddress.Loopback.GetAddressBytes(), host,
+            checked((ushort)address.Port), FdoRendezvousTransportProtocol.Https);
+        await CheckLiveConnectionsAsync(useTls: false, replacementProbe: new ReplacementWireProbe(signedAddress,
+            RunReplacementAsync));
+
+        async Task RunReplacementAsync(
+            Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, CancellationToken token)
+        {
+            using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, limit);
+            var authorities = new List<string?>();
+            Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+                binding, token, transformResponse: response =>
+                {
+                    if (response.MessageType == (ushort)FdoTo2MessageType.Done2 &&
+                        (binding.IsComplete || owner.CommittedReplacement is null))
+                    {
+                        throw new InvalidOperationException("Done2 must follow commit and precede HTTP handoff.");
+                    }
+
+                    return response.EncodedBody;
+                }, serverCertificate: certificate, onHost: authorities.Add, offerHttp11Alpn: true);
+            using var http = new FdoHttpClient(new StandardNativeHttpProbe.Handler(address, root.RawData, limit));
+            var transport = new FdoHttpClientSession(
+                http, address, FdoProtocolKind.TransferOwnership2, FdoProtocolVersion.V11, limit);
+            await Task.WhenAll(serving, device.RunAsync(transport.CreateDeviceTransport(), token).AsTask());
+            IReadOnlyList<RecordedRequest> requests = await serving;
+            await Assert.That(binding.IsComplete && device.Done2Authenticated).IsTrue();
+            await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/60");
+            await Assert.That(requests[0].Authorization).IsNull();
+            await Assert.That(requests[^1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/70");
+            await Assert.That(new CborReader(requests[^1].Body).ReadTag()).IsEqualTo((CborTag)16);
+            string? authorization = requests[1].Authorization;
+            await Assert.That(authorization?.StartsWith("Bearer ", StringComparison.Ordinal) == true).IsTrue();
+            await Assert.That(requests.Skip(1).All(request => request.Authorization == authorization)).IsTrue();
+            await Assert.That(authorities.Count).IsEqualTo(requests.Count);
+            await Assert.That(authorities.All(authority => authority == address.Authority)).IsTrue();
+            await Assert.That(listener.HasPendingConnection).IsFalse();
+        }
+    }
+#endif
+
+    private sealed record ReplacementWireProbe(FdoRendezvousAddress Address,
+        Func<Fdo11OwnerReplacementSession, Fdo11DeviceReplacementSession, CancellationToken, Task> RunAsync);
+
     private static async Task CheckLiveConnectionsAsync(
-        bool useTls, bool useHttpTo2 = false, bool usePinnedLookup = false, bool useBoundOwner = false)
+        bool useTls, bool useHttpTo2 = false, bool usePinnedLookup = false, bool useBoundOwner = false,
+        ReplacementWireProbe? replacementProbe = null)
     {
         using var keys = new AuthenticationFixture();
         var fixture = new RendezvousFixture(keys);
+        if (replacementProbe is not null)
+        {
+            fixture.Address = replacementProbe.Address;
+        }
+
         FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
             "stream-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
             Convert.FromHexString("818182054A696C6F63616C686F7374"));
@@ -1295,7 +1355,12 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(result.CandidateAddresses[2].Port).IsEqualTo(bareTls.Port);
         if (FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
-            await CheckLiveReplacementAsync(tls, keys, voucher, header, credential, result, useHttpTo2, timeout.Token);
+            await CheckLiveReplacementAsync(
+                tls, keys, voucher, header, credential, result, useHttpTo2, replacementProbe, timeout.Token);
+        }
+        else if (replacementProbe is not null)
+        {
+            throw new InvalidOperationException("The Standard transport replacement probe requires AES-128-GCM.");
         }
     }
 
@@ -1421,7 +1486,7 @@ public sealed class Fdo11To0CodecTests
     private static async Task CheckLiveReplacementAsync(
         StreamTlsFixture? tls, AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher,
         Fdo11VoucherHeader header, FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
-        bool useHttp, CancellationToken cancellationToken)
+        bool useHttp, ReplacementWireProbe? replacementProbe, CancellationToken cancellationToken)
     {
         using ECDsa owner2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var host = new ReplacementFixture();
@@ -1430,7 +1495,11 @@ public sealed class Fdo11To0CodecTests
         using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, keys.Voucher.FinalOwner,
             header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck,
             owner2, header.RendezvousInfo, host);
-        if (useHttp)
+        if (replacementProbe is not null)
+        {
+            await replacementProbe.RunAsync(owner, device, cancellationToken);
+        }
+        else if (useHttp)
         {
             await CheckHttpReplacementAsync(owner, device, tls, cancellationToken);
         }
@@ -1445,8 +1514,23 @@ public sealed class Fdo11To0CodecTests
                 }, cancellationToken);
         }
 
-        await Assert.That(device.TryGetCompletedCredential(out _)).IsTrue();
-        await Assert.That(owner.CommittedReplacement).IsNotNull();
+        if (!device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? completed) ||
+            owner.CommittedReplacement is not { } commit)
+        {
+            throw new InvalidOperationException("The exchange did not complete and commit a replacement.");
+        }
+
+        await Assert.That(host.Commits).IsEqualTo(1);
+        await Assert.That(completed.DeviceGuid.Span.SequenceEqual(commit.ReplacementDeviceGuid.Span)).IsTrue();
+        await Assert.That(completed.EncodedVoucherHeaderTag.Span.SequenceEqual(commit.EncodedVoucherHeaderTag.Span))
+            .IsTrue();
+        await Assert.That(completed.DeviceGuid.Span.SequenceEqual(credential.DeviceGuid.Span)).IsFalse();
+        Fdo11VoucherHeader completedHeader = Fdo11VoucherHeader.Decode(
+            completed.EncodedVoucherHeaderTag, new FdoCborCodec());
+        ReadOnlyMemory<byte> hmac = await completed.VoucherHmacSecret.ComputeAsync(
+            completedHeader.Contents, cancellationToken);
+        await Assert.That(hmac.Span.SequenceEqual(FdoHashValue.Decode(commit.EncodedVoucherHeaderHmac).Value))
+            .IsTrue();
     }
 
     private static async Task CheckHttpReplacementAsync(
@@ -2050,6 +2134,8 @@ public sealed class Fdo11To0CodecTests
         private FdoDeviceReplacementCredential? _staged;
         private bool _activated;
 
+        public int Commits { get; private set; }
+
         public ValueTask<IFdoDeviceInitializeHmacSecret> ReserveSecretAsync(
             FdoDeviceReplacementProposal proposal, CancellationToken cancellationToken) =>
             ValueTask.FromResult<IFdoDeviceInitializeHmacSecret>(_secret);
@@ -2083,6 +2169,7 @@ public sealed class Fdo11To0CodecTests
                 throw new InvalidOperationException("Device activation must precede the matching Owner commit.");
             }
 
+            Commits++;
             ownerWriter?.Record(replacement.RunId, "commit", Convert.ToHexString(replacement.EncodedVoucher.Span), 0);
             return ValueTask.CompletedTask;
         }
