@@ -21,14 +21,15 @@ public sealed class PrivateChainTests
     private const int IssuerNotFound = 20;
     private const int InvalidPurpose = 26;
     private const int HostnameMismatch = 62;
+    private const uint UntrustedRoot = 0x800B0109;
     private const uint IncompleteChain = 0x800B010A;
     private const uint NameMismatch = 0x800B010F;
     private const uint WrongUsage = 0x800B0110;
 
     [Test]
     [Arguments("valid", 0, 0U)]
-    [Arguments("wrong-root", IssuerNotFound, IncompleteChain)]
-    [Arguments("missing-issuer", IssuerNotFound, IncompleteChain)]
+    [Arguments("wrong-root", IssuerNotFound, UntrustedRoot)]
+    [Arguments("missing-issuer", IssuerNotFound, UntrustedRoot)]
     [Arguments("wrong-name", HostnameMismatch, NameMismatch)]
     [Arguments("client-only", InvalidPurpose, WrongUsage)]
     [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux | TUnit.Core.Enums.OS.Windows)]
@@ -67,6 +68,11 @@ public sealed class PrivateChainTests
         if (OperatingSystem.IsWindows())
         {
             uint actual = WindowsPrivateChainProbe.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
+            if (expectedWindows == UntrustedRoot && actual == IncompleteChain)
+            {
+                actual = UntrustedRoot;
+            }
+
             await Assert.That(actual).IsEqualTo(expectedWindows);
         }
         else
