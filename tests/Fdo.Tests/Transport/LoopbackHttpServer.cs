@@ -58,7 +58,8 @@ internal sealed class LoopbackHttpServer : IDisposable
         Action<RecordedRequest>? onRequest = null,
         X509Certificate2? serverCertificate = null,
         bool acceptFinalError = false,
-        Action<string?>? onHost = null)
+        Action<string?>? onHost = null,
+        bool offerHttp11Alpn = false)
     {
         var requests = new List<RecordedRequest>();
         while (!session.IsComplete || acceptFinalError)
@@ -71,6 +72,7 @@ internal sealed class LoopbackHttpServer : IDisposable
                 await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
                     ServerCertificate = serverCertificate,
+                    ApplicationProtocols = offerHttp11Alpn ? [SslApplicationProtocol.Http11] : null,
                 }, cancellationToken);
             }
 

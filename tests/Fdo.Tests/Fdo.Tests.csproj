@@ -16,8 +16,14 @@
     <PackageReference Include="TUnit" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(FdoNativeTransportProbe)' == 'true'">
+    <DefineConstants>$(DefineConstants);FDO_NATIVE_TRANSPORT_PROBE</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Fdo\Fdo.csproj" />
+    <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
+                      Aliases="PortablePrimitives" Condition="'$(FdoNativeTransportProbe)' == 'true'" />
   </ItemGroup>
 
 </Project>

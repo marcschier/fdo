@@ -3,6 +3,10 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(FdoNativeTransportProbe)' == 'true'">
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(FdoStrongNameKey)</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Fdo\Compatibility\FdoGuard.cs" />
     <Compile Include="..\..\src\Fdo\Compatibility\FdoIncrementalHash.cs" />
@@ -19,6 +23,7 @@
     <Compile Remove="LinuxPrivateTlsProbe.cs;LinuxPrivateChainProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
              Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
-    <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" />
+    <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />
+    <InternalsVisibleTo Include="Fdo.Tests" Key="$(FdoPublicKey)" Condition="'$(FdoNativeTransportProbe)' == 'true'" />
   </ItemGroup>
 </Project>

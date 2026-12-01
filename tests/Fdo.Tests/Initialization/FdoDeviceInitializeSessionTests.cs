@@ -1,15 +1,31 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if FDO_NATIVE_TRANSPORT_PROBE
+extern alias PortablePrimitives;
+#endif
+
 using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Globalization;
+#endif
 using System.IO;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Linq;
+#endif
 using System.Net;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Net.Http;
+#endif
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Text;
+#endif
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -21,12 +37,166 @@ using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using PortablePrimitives::Fdo.StandardCryptoProbe;
+#endif
 
 namespace Fdo.Tests.Initialization;
 
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoDeviceInitializeSessionTests
 {
+#if FDO_NATIVE_TRANSPORT_PROBE
+    [Test]
+    [Arguments(101)]
+    [Arguments(200)]
+    public async Task InitializesOverStandardNativeTls(int version)
+    {
+        const string host = "standard-fdo-di.invalid";
+        const int limit = 8192;
+        using var fixture = new Fixture(protocolVersion: (ushort)version);
+        using var listener = new LoopbackHttpServer();
+        var address = new UriBuilder(Uri.UriSchemeHttps, host, listener.Address.Port, "manufacturing/").Uri;
+        fixture.AuthorizedHttpAddress = address;
+        using X509Certificate2 root = CreateProbeRoot();
+        using X509Certificate2 server = CreateProbeCertificate(root, host);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer, limit, "/manufacturing");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var hosts = new List<string?>();
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, serverCertificate: server, onHost: hosts.Add, offerHttp11Alpn: true);
+        using var handler = new StandardNativeDiHandler(address, root.RawData, limit);
+        using var http = new FdoHttpClient(handler);
+        var httpSession = new FdoHttpClientSession(http, address, FdoProtocolKind.DeviceInitialize,
+            version == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20, limit);
+        Task<FdoDeviceInitializeCredential> installing = fixture.Device.RunAsync(
+            httpSession.CreateInitializeTransport(), timeout.Token).AsTask();
+
+        await Task.WhenAll(serving, installing);
+        IReadOnlyList<RecordedRequest> requests = await serving;
+        FdoDeviceInitializeCredential installed = await installing;
+        FdoManufacturerInitializeVoucher retained = fixture.HostVoucher
+            ?? throw new InvalidOperationException("The Manufacturer did not persist a voucher.");
+        await Assert.That(requests.Count).IsEqualTo(2);
+        string prefix = $"/manufacturing/fdo/{version.ToString(CultureInfo.InvariantCulture)}/msg/";
+        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo(prefix + "10");
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo(prefix + "12");
+        await Assert.That(requests[0].Authorization).IsNull();
+        await Assert.That(requests[1].Authorization!.StartsWith("Bearer ", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(hosts.SequenceEqual(new[] { address.Authority, address.Authority })).IsTrue();
+        await Assert.That(installed.ProtocolVersion).IsEqualTo((ushort)version);
+        await Assert.That(installed.DeviceGuid.Span.SequenceEqual(retained.DeviceGuid.Span)).IsTrue();
+        await Assert.That(fixture.HostInstalled == installed).IsTrue();
+        await Assert.That(fixture.Events.IndexOf("persist") < fixture.Events.IndexOf("install")).IsTrue();
+        byte[] expected = HMACSHA256.HashData(fixture.Secret, fixture.LastHmacInput!);
+        FdoHashValue persisted = FdoHashValue.Decode(retained.EncodedVoucherHeaderHmac);
+        await Assert.That(persisted.Encode().Span.SequenceEqual(
+            new FdoHashValue(FdoHashAlgorithm.HmacSha256, expected).Encode().Span)).IsTrue();
+        await Assert.That(binding.IsComplete && fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Device.DoneReceived).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+    }
+
+    private static X509Certificate2 CreateProbeRoot()
+    {
+        using RSA rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=FDO transport probe CA", rsa, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+    }
+
+    private static X509Certificate2 CreateProbeCertificate(X509Certificate2 root, string host)
+    {
+        using RSA rsa = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={host}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(host);
+        request.CertificateExtensions.Add(names.Build());
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 leaf = request.Create(root, now.AddHours(-1), now.AddHours(1), [1]);
+        X509Certificate2 certificate = leaf.CopyWithPrivateKey(rsa);
+        if (!OperatingSystem.IsWindows())
+        {
+            return certificate;
+        }
+
+        using (certificate)
+        {
+            const string password = "fdo-loopback-fixture";
+            byte[] pfx = certificate.Export(X509ContentType.Pkcs12, password);
+            try
+            {
+                return X509CertificateLoader.LoadPkcs12(pfx, password, X509KeyStorageFlags.UserKeySet);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pfx);
+            }
+        }
+    }
+
+    private sealed class StandardNativeDiHandler(Uri origin, byte[] root, int limit)
+        : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri is not { } target || request.Content is not { } content ||
+                !string.Equals(target.GetLeftPart(UriPartial.Authority), origin.GetLeftPart(UriPartial.Authority),
+                    StringComparison.Ordinal) ||
+                request.Method != HttpMethod.Post || request.Version != HttpVersion.Version11 ||
+                content.Headers.ContentType?.MediaType != "application/cbor")
+            {
+                throw new InvalidOperationException("The DI fixture accepts only a CBOR POST to the approved origin.");
+            }
+
+            byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
+            string authorization = request.Headers.TryGetValues("Authorization", out IEnumerable<string>? values)
+                ? values.Single() : string.Empty;
+            if (authorization.Any(character => character is < ' ' or > '~'))
+            {
+                throw new InvalidDataException("The DI fixture received a non-ASCII authorization value.");
+            }
+
+            string token = authorization.Length == 0 ? string.Empty : $"Authorization: {authorization}\r\n";
+            string length = body.Length.ToString(CultureInfo.InvariantCulture);
+            byte[] headers = Encoding.ASCII.GetBytes(
+                $"POST {target.PathAndQuery} HTTP/1.1\r\nHost: {target.Authority}\r\n" +
+                $"Content-Type: application/cbor\r\n{token}Content-Length: {length}\r\nConnection: close\r\n\r\n");
+            BoundedHttpResponseProbe.Response reply = await LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
+                new IPEndPoint(IPAddress.Loopback, origin.Port), origin.IdnHost, root, [.. headers, .. body],
+                limit, cancellationToken);
+            var response = new HttpResponseMessage((HttpStatusCode)reply.StatusCode)
+            {
+                Content = new ByteArrayContent(reply.Body),
+                RequestMessage = request,
+                Version = HttpVersion.Version11,
+            };
+            foreach (string field in new[] { "Content-Type", "Message-Type", "Authorization" })
+            {
+                if (reply.Headers.TryGetValue(field, out string? value))
+                {
+                    if (field == "Content-Type")
+                    {
+                        response.Content.Headers.Add(field, value);
+                    }
+                    else
+                    {
+                        response.Headers.TryAddWithoutValidation(field, value);
+                    }
+                }
+            }
+
+            return response;
+        }
+    }
+#endif
+
     [Test]
     [Arguments(256)]
     [Arguments(384)]

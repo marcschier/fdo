@@ -130,6 +130,12 @@ jobs:
           if ($IsWindows) {
             Get-Content -LiteralPath "$report.dh14", "$report.dh15" -ErrorAction Stop
           }
+          if ($IsWindows -or $IsLinux) {
+            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f net11.0 `
+              -p:FdoNativeTransportProbe=true @properties `
+              --treenode-filter '/*/*/FdoDeviceInitializeSessionTests/InitializesOverStandardNativeTls'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Check the hosted OpenSSL DH provider
         if: runner.os != 'Windows'
         shell: pwsh
