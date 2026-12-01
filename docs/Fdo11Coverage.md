@@ -423,11 +423,19 @@ An unrelated root, a missing intermediate, a wrong DNS name, and a
 client-auth-only leaf all failed validation. The leaf pointed to a local
 issuer URL and the verifier opened no connection to that listener.
 
-This qualifies standalone validation, not a TLS binding. In .NET 8,
+The [Windows private-chain probe][standard-windows-private-chain] passed
+the same cases on Windows x64 .NET 8. Its Standard assembly calls
+Crypt32 with an [exclusive root store][windows-chain-engine], disables
+AIA and automatic root updates, requests server authentication usage,
+and applies the SSL name policy. When the policy accepts, the probe
+compares the selected leaf, intermediate and root DER to the explicit
+inputs. Neither the Windows nor the Linux probe changes system trust.
+
+These runs qualify standalone validators, not a TLS binding. In .NET 8,
 [`SslStream` evaluates the certificate before invoking the validation
-callback][net8-ssl-callback-order]. Installing this verifier as a callback
-alone would not suppress that earlier validation. Windows private-chain
-validation and a TLS path that enforces the same trust rules remain open.
+callback][net8-ssl-callback-order]. Installing either verifier as a callback
+alone would not suppress that earlier validation. An integrated TLS path
+that enforces the same trust rules remains open.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -624,6 +632,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [net8-httpclienthandler]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/HttpClientHandler.cs
 [standard-tls-alpn]: https://github.com/marcschier/fdo/actions/runs/46739355933
 [standard-linux-private-chain]: https://github.com/marcschier/fdo/actions/runs/46739934157
+[standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
+[windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945

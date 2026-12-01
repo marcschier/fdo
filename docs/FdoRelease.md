@@ -62,9 +62,9 @@ cancellation on Windows and Linux. Its .NET 8 test host supplies the
 private-root policy; Standard cannot construct it with its own API
 surface. These checks do not qualify a complete transport, FDO session
 or the packed Standard asset. The probe reports when CCM is unavailable.
-The Linux OpenSSL probe also builds private chains from explicit
-certificates without issuer downloads. It runs outside the TLS handshake
-and does not qualify the production HTTPS trust policy.
+The Linux OpenSSL and Windows Crypt32 probes also validate private
+chains from explicit certificates without issuer downloads. They run
+outside the TLS handshake and do not qualify production HTTPS trust.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
