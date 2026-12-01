@@ -225,6 +225,15 @@ and transport, and the specified Error on a rejected TO2 Device proof.
 The [FDO 1.1 coverage matrix](Fdo11Coverage.md) tracks these separately
 from the FDO 2.0 limitations below.
 
+The [Standard compiler diagnostic][standard-release-diagnostic] separates
+native declaration errors from method-body errors. The full assembly
+still cannot compile. The method bodies need raw ECDH, private-root
+chain validation without issuer downloads, and a transport that owns
+HTTP/1.1 selection, the approved destination and cancellable response
+acquisition. The candidate probes cover portions of those contracts
+without changing the shipped library. Windows OpenSSL provisioning and
+servicing and the production bindings still need approval.
+
 | Area | Decision or evidence needed |
 |---|---|
 | Rendezvous | Non-null `RVPref` needs a decision on who supplies the signed value. Automatic DNS expansion and Device certificate-hash instructions need explicit host destination and TLS trust rules. |
@@ -238,3 +247,4 @@ from the FDO 2.0 limitations below.
 [infrastructure-ci]: https://github.com/marcschier/fdo/actions/runs/45825454836
 [dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46632726854
 [dual-version-peer]: https://github.com/marcschier/fdo/actions/runs/46631604985
+[standard-release-diagnostic]: https://github.com/marcschier/fdo/actions/runs/46747192443/job/143000094590

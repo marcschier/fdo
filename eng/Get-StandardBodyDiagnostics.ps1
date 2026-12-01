@@ -26,6 +26,11 @@ try {
             throw "Could not isolate all native declarations in $file."
         }
 
+        if ($file -eq 'FdoAesCtr.cs') {
+            # The removed attributes are the only interop use in this file.
+            $rewritten = $rewritten -replace '(?m)^using System\.Runtime\.InteropServices;\r?\n', ''
+        }
+
         [IO.File]::WriteAllText($path, $rewritten)
     }
 
