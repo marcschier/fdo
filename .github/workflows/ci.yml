@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       diagnose_standard:
-        description: Diagnose the Standard production compile and run isolated .NET 8 crypto tests
+        description: Diagnose the Standard production compile and run isolated .NET 8 tests
         type: boolean
         default: false
       diagnose_epid:
@@ -73,7 +73,7 @@ jobs:
           dotnet-version: |
             8.0.x
             11.0.100
-      - name: Run existing CBC and AEAD vectors against the Standard sources on .NET 8
+      - name: Run crypto and bound-socket tests against the Standard sources on .NET 8
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'fdo-standard-crypto.txt'

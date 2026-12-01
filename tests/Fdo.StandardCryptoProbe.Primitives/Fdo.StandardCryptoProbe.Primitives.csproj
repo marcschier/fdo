@@ -9,6 +9,7 @@
     <Compile Include="..\..\src\Fdo\Compatibility\UnsupportedOSPlatformAttribute.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCbc.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoCoseAead.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
     <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" />
   </ItemGroup>
 </Project>
