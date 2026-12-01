@@ -94,7 +94,8 @@ public sealed class PrivateChainTests
 
     private static CertificateRequest Authority(string name, RSA key, int pathLength)
     {
-        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var request = new CertificateRequest($"CN={name} {Guid.NewGuid():N}", key, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         return request;
@@ -126,8 +127,10 @@ public sealed class PrivateChainTests
         using X509Certificate2 issuerOnly = Authority("Fixture issuer", issuerKey, 0)
             .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
         using X509Certificate2 issuer = issuerOnly.CopyWithPrivateKey(issuerKey);
-        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now,
-            $"http://{issuerListener.LocalEndpoint}/issuer.der", scenario == "client-only");
+        // The Schannel test server must not attempt to retrieve its deliberately omitted certificate.
+        string? issuerUri = OperatingSystem.IsWindows() && scenario == "missing-issuer"
+            ? null : $"http://{issuerListener.LocalEndpoint}/issuer.der";
+        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now, issuerUri, scenario == "client-only");
         using X509Certificate2 serverCertificate = StandardHttpCandidateTests.UseTlsServerKey(leaf, leafKey);
         var chain = new X509Certificate2Collection();
         if (scenario != "missing-issuer")
