@@ -38,7 +38,7 @@ remove those rows.
 | [§§5.4.1–5.4.2][messages] | TO1.HelloRV (30), HelloRVAck (31) | Device, Rendezvous | The roles look up the GUID and exchange a fresh nonce and `SigInfo` without 2.0 capabilities. The Device sends a terminal Error for a malformed HelloRVAck or changed attestation type. The paired and [Go Rendezvous][peer-to0] fixtures complete lookup. |
 | [§5.4.3][messages] | TO1.ProveToRV (32) | Device, Rendezvous | The Rendezvous role verifies the ECDSA proof, nonce, and UEID with the key bound to the registration before returning the redirect. The [unmodified Go Device][peer-reverse-to1] used its DI credential to retrieve the exact stored redirect from .NET Rendezvous. Other attestation forms remain open. |
 | [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The certificate-backed server returns the original signed blob after a valid ECDSA proof. The Device exposes ordered HTTP(S), TCP and TLS candidates as untrusted and verifies the redirect against the voucher-proven Owner key during TO2. The [Go fixture][peer-replacement] exercised HTTP; the paired fixture checks mixed address order. |
-| [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | The exchange follows the voucher Owner key, independent of the Device attestation curve. Paired fixtures cover mixed ECDH curves and RSA-OAEP ASYMKEX2048/3072. Linux uses the existing OpenSSL provider for DHKEXid14/15; the 1.1 path accepts short public values and normalizes them before validation and agreement. Independent mixed-curve and RSA evidence remain open. |
+| [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | The exchange follows the voucher Owner key, independent of the Device attestation curve. The [unchanged Go Device][peer-reverse-rsa-dh-to2] completed replacement with the .NET Owner using both ASYMKEX and both DHKEX suites on Linux. Independent mixed-curve ECDH remains open. Linux DH accepts short public values and normalizes them before validation and agreement. |
 | [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The Device defaults to AES-128-GCM. The ECDH roles also support AES-256-GCM, both CCM key and nonce lengths, and CBC/CTR with HMAC-SHA-256/384 on supported platforms. The [Go AES-256-GCM fixture][peer-gcm256] verified replacement through Done2. CBC/CTR use the 1.1 Appendix C COSE algorithm IDs and §4.4 IV rules. The pinned Go peer uses different inner IDs and random CTR IVs per message, so paired tests cover CBC/CTR. Other key exchanges remain open. |
 | [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The roles send and check one selected KEX/cipher pair without 2.0 capabilities. The Owner returns `RESOURCE_NOT_FOUND` if the request names a different Device. Zero selects the default. Stream roles reserve nine bytes for the tokenless TO2 envelope at the frame ceiling; the HTTP Owner advertises the binding's configured receive limit. `ProveOVHdr` uses the default send limit; subsequent Owner bodies, including protected responses, must fit the Device's advertised receive limit. |
 | [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | The Owner signs the exact HelloDevice transcript. The Device binds the proof to the installed credential, ordered entries, and any TO1 redirect before using the exchange key. The Device can send a terminal clear Error for a malformed proof or entry before sending ProveDevice. Paired bypass also exercises a zero-entry voucher with the initial Owner key. |
@@ -208,6 +208,15 @@ chain against the independently configured private root. Go rejected
 the single-certificate byte string in an earlier diagnostic. This
 evidence does not extend to RSA-PSS, RSA COSE_Key or RSA Owner TO2.
 All thirteen [peer jobs][rsa-chain-matrix] passed at this commit.
+
+All 17 [peer jobs][peer-reverse-rsa-dh-to2] passed at `e338efb`. The
+unchanged P-256 Go Device completed TO2 replacement with a .NET
+RSA2048RESTR Owner using ASYMKEX2048 and DHKEXid14, and with an RSAPKCS
+3072-bit Owner using ASYMKEX3072 and DHKEXid15. Each fixture checked
+Done2, the .NET Owner commit, and the Device's saved credential, including
+its replacement GUID, rendezvous info, initial Owner key hash, and HMAC.
+This is Linux SPKI replacement evidence, not RSA-PSS, RSA COSE_Key or
+Standard-package evidence.
 
 At `0669f7c`, [Linux managed CI][coap-ci] checked that version-101 Device
 discovery preserves CoAP over TCP and UDP and that signed TO1 redirects
@@ -564,6 +573,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
+[peer-reverse-rsa-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46730751650
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [peer-gcm256]: https://github.com/marcschier/fdo/actions/runs/46396913166/job/141773164984

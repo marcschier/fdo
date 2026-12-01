@@ -88,6 +88,12 @@ requires the Device signature type to match the voucher manufacturer key type.
 FDO 1.1 §3.6.5 permits ECDSA Device attestation with an RSA Owner. The
 fixtures leave Go unchanged and do not count as passing RSA or DH interop.
 
+The [reverse RSA and DH fixtures][go-reverse-rsa-dh] use the unchanged Go
+P-256 Device and the .NET Manufacturer, Rendezvous and Owner. They complete
+replacement with RSA2048RESTR using ASYMKEX2048 or DHKEXid14, or with a
+3072-bit RSAPKCS Owner using ASYMKEX3072 or DHKEXid15. All four check Done2,
+the Owner commit, and the saved Go credential against the replacement voucher.
+
 The `--fdo11-replace-mixed-reverse` diagnostic provisions an unchanged Go
 P-256 Device against a .NET P-384 Manufacturer and Owner. In the [hosted
 attempt][go-mixed-reverse], DI ended with an FDO Error before TO2. The pinned
@@ -176,6 +182,7 @@ FDO Base Profile conformance.
 [go-replacement-run]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [go-to0-run]: https://github.com/marcschier/fdo/actions/runs/46395278438/job/141767609297
 [go-rsa-run]: https://github.com/marcschier/fdo/actions/runs/46402796747
+[go-reverse-rsa-dh]: https://github.com/marcschier/fdo/actions/runs/46730751650
 [go-mixed-reverse]: https://github.com/marcschier/fdo/actions/runs/46729369575/job/142936368470
 [go-hash-selection]: https://github.com/fido-device-onboard/go-fdo/blob/65061850e1c91a2cfe83c2dea748989a7e70c110/voucher.go#L537-L555
 [fdo11-hash-selection]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#hashhmac

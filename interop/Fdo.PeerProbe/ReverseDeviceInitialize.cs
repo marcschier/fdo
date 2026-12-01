@@ -23,7 +23,8 @@ internal static partial class Program
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, string? replacementExchange, bool useCoseKey, CancellationToken cancellationToken)
+        Uri address, bool runLookup, bool runReuse, string? replacementExchange, bool useCoseKey,
+        CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
         string phase = "DI";
@@ -68,11 +69,11 @@ internal static partial class Program
                 cancellationToken).ConfigureAwait(false);
             Console.WriteLine(
                 "version=101 phase=DI outcome=complete device=go manufacturer=dotnet credential=installed");
-            if (runLookup || replacementExchange is not null)
+            if (runLookup || runReuse || replacementExchange is not null)
             {
-                phase = replacementExchange is not null ? "TO2" : "TO1";
+                phase = runReuse || replacementExchange is not null ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    replacementExchange, cancellationToken).ConfigureAwait(false);
+                    replacementExchange, runReuse, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -88,7 +89,7 @@ internal static partial class Program
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original,
         AsymmetricAlgorithm manufacturerKey, X509Certificate2 trustAnchor, DateTimeOffset now,
-        string credentialPath, string? replacementExchange,
+        string credentialPath, string? replacementExchange, bool runReuse,
         CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
@@ -148,6 +149,18 @@ internal static partial class Program
 
         using var resolver = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.DeviceLookup);
         using var resolverBinding = FdoHttpServerSession.ForRendezvous(resolver, MaxMessageSize);
+        if (runReuse)
+        {
+            if (ownerKey is not ECDsa reuseKey)
+            {
+                throw new InvalidOperationException("The reuse fixture requires an ECDSA Owner.");
+            }
+
+            await RunReverseDeviceReuseAsync(listener, resolverBinding, registered, voucher, reuseKey,
+                trustAnchor, credentialPath, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         if (replacementExchange is not null)
         {
             await RunReverseDeviceReplacementAsync(listener, resolverBinding, registered, voucher, ownerKey,
@@ -169,6 +182,41 @@ internal static partial class Program
         Console.WriteLine("version=101 phase=TO1 outcome=complete device=go rendezvous=dotnet");
     }
 
+    private static async Task RunReverseDeviceReuseAsync(
+        HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
+        FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, X509Certificate2 trustAnchor,
+        string credentialPath, CancellationToken cancellationToken)
+    {
+        byte[] before = await HashCredentialAsync().ConfigureAwait(false);
+        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey,
+            registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck);
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner, MaxMessageSize);
+        (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
+            token => ServeReverseDeviceTo2Async(listener, resolver, registration, binding, token),
+            token => RunGoPeerAsync(token, requireNoTo2Error: true, "client", "-blob", credentialPath,
+                "-kex", "ECDH256", "-cipher", "A128GCM"), cancellationToken).ConfigureAwait(false);
+        byte[] after = await HashCredentialAsync().ConfigureAwait(false);
+        if (done.MessageType != (ushort)FdoTo2MessageType.Done2 || !binding.IsComplete ||
+            !output.Contains("Credential not updated", StringComparison.Ordinal) ||
+            !before.AsSpan().SequenceEqual(after))
+        {
+            throw new InvalidOperationException("The Go Device and .NET Owner did not complete credential reuse.");
+        }
+
+        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=reused");
+
+        async Task<byte[]> HashCredentialAsync()
+        {
+            await using FileStream file = File.OpenRead(credentialPath);
+            if (file.Length is <= 0 or > MaxMessageSize)
+            {
+                throw new InvalidOperationException("The Go Device credential file is empty or too large.");
+            }
+
+            return await SHA256.HashDataAsync(file, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private static async Task RunReverseDeviceReplacementAsync(
         HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
         FdoTransferredOwnershipVoucher voucher, AsymmetricAlgorithm ownerKey, string exchange,
@@ -183,7 +231,7 @@ internal static partial class Program
             replacementKey, rendezvousInfo, commit, restrictedReplacementRsa: IsRestrictedRsa(replacementKey));
         using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, MaxMessageSize);
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
-            ServeLookupAndReplacementAsync,
+            token => ServeReverseDeviceTo2Async(listener, resolver, registration, binding, token),
             token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-kex", exchange, "-cipher", "A128GCM"),
             cancellationToken).ConfigureAwait(false);
         FdoOwnerReplacementCommit persisted = commit.Voucher
@@ -208,19 +256,21 @@ internal static partial class Program
         };
         Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced " +
             $"device-key=P-256 current-owner-key={keyType} exchange={exchange}");
+    }
 
-        async Task<FdoHttpServerResponse> ServeLookupAndReplacementAsync(CancellationToken token)
+    private static async Task<FdoHttpServerResponse> ServeReverseDeviceTo2Async(
+        HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
+        FdoHttpServerSession binding, CancellationToken cancellationToken)
+    {
+        FdoHttpServerResponse redirect = await ServeReversePeerAsync(listener, resolver, cancellationToken)
+            .ConfigureAwait(false);
+        if (redirect.MessageType != (ushort)FdoRendezvousMessageType.Redirect ||
+            !redirect.EncodedBody.Span.SequenceEqual(registration.SignedRedirect.Span))
         {
-            FdoHttpServerResponse redirect = await ServeReversePeerAsync(listener, resolver, token)
-                .ConfigureAwait(false);
-            if (redirect.MessageType != (ushort)FdoRendezvousMessageType.Redirect ||
-                !redirect.EncodedBody.Span.SequenceEqual(registration.SignedRedirect.Span))
-            {
-                throw new InvalidOperationException("TO1 returned a different redirect from the registered voucher.");
-            }
-
-            return await ServeReversePeerAsync(listener, binding, token, maxRequests: 16).ConfigureAwait(false);
+            throw new InvalidOperationException("TO1 returned a different redirect from the registered voucher.");
         }
+
+        return await ServeReversePeerAsync(listener, binding, cancellationToken, maxRequests: 16).ConfigureAwait(false);
     }
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(

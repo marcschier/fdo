@@ -28,6 +28,7 @@ internal static partial class Program
         bool fdo11DiCoseReverse = args.Length == 2 && args[1] == "--fdo11-di-cose-reverse";
         bool fdo11DiReverse = fdo11DiCoseReverse || (args.Length == 2 && args[1] == "--fdo11-di-reverse");
         bool fdo11LookupReverse = args.Length == 2 && args[1] == "--fdo11-to1-reverse";
+        bool fdo11ReuseReverse = args.Length == 2 && args[1] == "--fdo11-reuse-reverse";
         string? reverseExchange = args.Length == 2 ? args[1] switch
         {
             "--fdo11-replace-reverse" => "ECDH256",
@@ -52,7 +53,7 @@ internal static partial class Program
         bool fdo11Replace = args.Length == 2 &&
             (args[1] == "--fdo11-replace" || fdo11ReplaceGcm256 || fdo11ReplaceAsym || fdo11ReplaceDh);
         bool fdo11 = fdo11DiOnly || fdo11DiReverse || fdo11LookupReverse || fdo11Register || fdo11RegisterReverse ||
-            fdo11Lookup || fdo11Reuse || fdo11Replace || fdo11ReplaceReverse;
+            fdo11Lookup || fdo11Reuse || fdo11Replace || fdo11ReplaceReverse || fdo11ReuseReverse;
         if ((args.Length != 1 && !fdo11) || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? address) ||
             address.Scheme != Uri.UriSchemeHttp || address.Host != "127.0.0.1" ||
             address.UserInfo.Length != 0 || address.PathAndQuery != "/" || address.Fragment.Length != 0)
@@ -61,7 +62,7 @@ internal static partial class Program
                 "Usage: Fdo.PeerProbe <loopback URL> " +
                 "[--fdo11-di|--fdo11-di-reverse|--fdo11-di-cose-reverse|--fdo11-to0|--fdo11-to0-reverse|" +
                 "--fdo11-to0-rsa-reverse|--fdo11-to0-rsa-chain-reverse|--fdo11-to1|--fdo11-to1-reverse|" +
-                "--fdo11-reuse|" +
+                "--fdo11-reuse|--fdo11-reuse-reverse|" +
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|" +
                 "--fdo11-replace-reverse|--fdo11-replace-mixed-reverse|--fdo11-replace-rsa-reverse|" +
                 "--fdo11-replace-rsa3072-reverse|--fdo11-replace-dh14-reverse|--fdo11-replace-dh15-reverse]");
@@ -69,10 +70,10 @@ internal static partial class Program
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-        if (fdo11DiReverse || fdo11LookupReverse || fdo11ReplaceReverse)
+        if (fdo11DiReverse || fdo11LookupReverse || fdo11ReplaceReverse || fdo11ReuseReverse)
         {
             return await RunReverseDeviceInitializeAsync(
-                address, fdo11LookupReverse, reverseExchange, fdo11DiCoseReverse, timeout.Token)
+                address, fdo11LookupReverse, fdo11ReuseReverse, reverseExchange, fdo11DiCoseReverse, timeout.Token)
                 .ConfigureAwait(false);
         }
 

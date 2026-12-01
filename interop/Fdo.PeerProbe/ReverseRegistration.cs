@@ -222,13 +222,18 @@ internal static partial class Program
     private static Task<string> RunGoOwnerAsync(CancellationToken cancellationToken, params string[] arguments) =>
         RunGoPeerAsync(cancellationToken, ["server", "-db", "reverse-owner.db", .. arguments]);
 
-    private static async Task<string> RunGoPeerAsync(CancellationToken cancellationToken, params string[] arguments)
+    private static Task<string> RunGoPeerAsync(CancellationToken cancellationToken, params string[] arguments) =>
+        RunGoPeerAsync(cancellationToken, false, arguments);
+
+    private static async Task<string> RunGoPeerAsync(
+        CancellationToken cancellationToken, bool requireNoTo2Error, params string[] arguments)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo("/inputs/fdo-go-peer")
         {
             UseShellExecute = false,
-            RedirectStandardOutput = true
+            RedirectStandardOutput = true,
+            RedirectStandardError = requireNoTo2Error,
         };
         foreach (string argument in arguments)
         {
@@ -238,6 +243,7 @@ internal static partial class Program
         using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start the pinned Go peer.");
         Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string>? error = requireNoTo2Error ? process.StandardError.ReadToEndAsync() : null;
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
@@ -257,6 +263,11 @@ internal static partial class Program
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"Go peer {arguments[0]} exited with code {process.ExitCode}.");
+        }
+
+        if (error is not null && (await error.ConfigureAwait(false)).Contains("TO2 failed", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The Go Device reported TO2 failure.");
         }
 
         return result;
