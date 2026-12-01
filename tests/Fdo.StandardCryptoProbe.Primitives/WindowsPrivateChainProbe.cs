@@ -39,9 +39,6 @@ internal static class WindowsPrivateChainProbe
             {
                 Size = (uint)sizeof(ChainEngineConfiguration),
                 ExclusiveRoot = roots,
-                RestrictedTrust = issuers,
-                RestrictedOther = issuers,
-                Flags = CacheOnlyUrlRetrieval | DisableAia,
             };
             Require(CertCreateCertificateChainEngine(in configuration, out engine),
                 nameof(CertCreateCertificateChainEngine));
@@ -144,7 +141,8 @@ internal static class WindowsPrivateChainProbe
     {
         if (!succeeded)
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"{operation} failed.");
+            int error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error, $"{operation} failed with 0x{error:X8}.");
         }
     }
 
@@ -163,7 +161,6 @@ internal static class WindowsPrivateChainProbe
         public uint CycleDetectionModulus;
         public nint ExclusiveRoot;
         public nint ExclusiveTrustedPeople;
-        public uint ExclusiveFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
