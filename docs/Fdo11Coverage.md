@@ -476,6 +476,16 @@ This reader is test-only. It does not accept informational responses,
 close-delimited bodies, content encodings, chunk extensions or trailers,
 and does not qualify the production HTTP transport.
 
+The [Device Initialize integration fixture][standard-native-di] uses
+the .NET 11 Device and Manufacturer implementations and production HTTP
+session code with a test-only Standard TLS transport. Both FDO 1.1 and
+2.0 passed on Windows x64, Linux x64 and Linux ARM64. Each exchange used
+the two expected POSTs, sent the server-issued authorization token on
+the second, and retained matching voucher and credential GUIDs. The
+fixture verified the voucher HMAC, persistence before credential
+installation, and `Done` on both roles. This checks DI composition;
+it does not run the FDO protocol from a packed Standard assembly.
+
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
 matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
@@ -675,6 +685,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
+[standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087

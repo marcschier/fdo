@@ -71,6 +71,10 @@ TLS close notifications without replay. The runner's Windows DLLs are
 not shipped or approved for deployment. The test-only response reader
 also checks bounded fixed-length and chunked responses. It supports a
 subset of HTTP/1.1 and does not qualify the production HTTPS path.
+The same hosted jobs run FDO 1.1 and 2.0 Device Initialize using the
+test-only Standard transport with the .NET 11 FDO roles. The fixture
+checks the actual wire handoff and persistence order. It does not
+replace either standalone .NET 8 package consumer.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
