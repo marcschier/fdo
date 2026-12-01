@@ -10,6 +10,7 @@
     <DefineConstants>$(DefineConstants);FDO_STANDARD_CRYPTO_PROBE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" PrivateAssets="all" />
     <PackageReference Include="TUnit" />
     <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
                       Aliases="PortablePrimitives" />
