@@ -461,9 +461,13 @@ search to the DLL's directory and System32, and verified the mapped
 module path. Both groups passed the existing agreement, fixed-width
 output, peer rejection, and single-use tests. The unchanged generation
 code checks the private exponent is exactly 256 or 768 bits before use.
-This proves the tested runner path, not deployment provenance, dependency
-identity, behavior with missing or incompatible binaries, or patch
-ownership. No Windows DH binding has been added to the library.
+The [loader follow-up][standard-windows-native-load] used a test-only
+Standard `LoadLibraryExW` binding with the same search flags. It
+rejected a missing absolute path even with an identically named OpenSSL
+module already loaded, a 32-bit DLL in the x64 process, and a 64-bit DLL
+without the required `BN_new` export. These runs do not establish
+deployment provenance, dependency identity, or patch ownership.
+No Windows DH binding has been added to the library.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -541,6 +545,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
+[standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
