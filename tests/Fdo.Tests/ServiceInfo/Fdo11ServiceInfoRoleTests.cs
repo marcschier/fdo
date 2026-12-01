@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
 using Fdo.Tests.Recovery;
@@ -255,6 +256,59 @@ public sealed class Fdo11ServiceInfoRoleTests
         await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.MessageBodyError);
         await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.ProveOVHdr11);
         await Assert.That(device.Done2Authenticated).IsFalse();
+    }
+
+    [Test]
+    public async Task DeviceReportsInvalidVoucherEntryBeforeSendingItsProof()
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        (FdoDeviceInitializeCredential credential, Fdo11VoucherHeader header, ReadOnlyMemory<byte> voucher) =
+            Provision(keys);
+        FdoTransferredOwnershipVoucher transferred =
+            FdoOwnershipVoucherTransfer.ExtendFdo11(voucher, keys.Voucher.Manufacturer, keys.Voucher.FinalOwner);
+        var device = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, BypassDirective, keys.DeviceSigningKey, Devmod);
+        using var owner = new Fdo11OwnerReuseSession(transferred.EncodedVoucher, keys.Voucher.FinalOwner,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+        using var listener = new LoopbackHttpServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+            {
+                if (response.MessageType != (ushort)FdoTo2MessageType.OVNextEntry11)
+                {
+                    return response.EncodedBody;
+                }
+
+                byte[] damaged = response.EncodedBody.ToArray();
+                damaged[^1] ^= 1;
+                return damaged;
+            });
+
+        bool rejected = false;
+        try
+        {
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, listener.Address, cancellationToken: timeout.Token);
+        }
+        catch (CryptographicException)
+        {
+            rejected = true;
+        }
+
+        IReadOnlyList<RecordedRequest> requests = await serving;
+        await Assert.That(rejected && !device.Done2Authenticated).IsTrue();
+        await Assert.That(requests.Select(request => request.Uri!.AbsolutePath)
+            .SequenceEqual(["/fdo/101/msg/60", "/fdo/101/msg/62", "/fdo/101/msg/255"])).IsTrue();
+        await Assert.That(requests[2].Authorization).IsEqualTo(requests[1].Authorization);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(requests[2].Body);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidMessageError);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.OVNextEntry11);
     }
 
     [Test]

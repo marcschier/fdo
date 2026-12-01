@@ -316,14 +316,27 @@ public sealed class Fdo11DeviceReuseSession
         FdoHashAlgorithm hmacAlgorithm = FdoInitializationFields.HmacAlgorithm(_credential.VoucherHmacAlgorithm);
         FdoInitializationFields.ValidateHmacSecretHandle(
             _credential.VoucherHmacSecret, _credential.VoucherHmacAlgorithm);
-        ReadOnlyMemory<byte> ownerKey = await Fdo11To2OwnerProofCodec.AuthenticateCandidateAsync(
-            candidate, entries, guid, manufacturerHash, hmacAlgorithm,
-            _credential.VoucherHmacSecret.ComputeAsync, redirect, cancellationToken).ConfigureAwait(false);
-        if (_ownerCertificateTrust is { } trust)
+        ReadOnlyMemory<byte> ownerKey;
+        try
         {
-            using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
-                .Decode(ownerKey);
-            trust.Validate(owner);
+            ownerKey = await Fdo11To2OwnerProofCodec.AuthenticateCandidateAsync(
+                candidate, entries, guid, manufacturerHash, hmacAlgorithm,
+                _credential.VoucherHmacSecret.ComputeAsync, redirect, cancellationToken).ConfigureAwait(false);
+            if (_ownerCertificateTrust is { } trust)
+            {
+                using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+                    .Decode(ownerKey);
+                trust.Validate(owner);
+            }
+        }
+        catch (Exception exception) when (
+            exception is CborContentException or CryptographicException or NotSupportedException)
+        {
+            FdoTo2MessageType previous = entries.Length == 0
+                ? FdoTo2MessageType.ProveOVHdr11 : FdoTo2MessageType.OVNextEntry11;
+            await ReportClearErrorAsync(transport, previous, exception, ownerLimit, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
 
         using IFdoPairedKeyExchange exchange = FdoKeyExchangeSuites.IsDh(_exchangeSuite)
