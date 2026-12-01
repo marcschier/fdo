@@ -3,6 +3,7 @@
 extern alias PortablePrimitives;
 
 using System;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -25,7 +26,6 @@ public sealed class RuntimeTests
         await Assert.That(Environment.Version.Major).IsEqualTo(8);
 
         bool ccm = FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.AesCcm16_128_128);
-        Console.WriteLine($"{RuntimeInformation.RuntimeIdentifier}: .NET {Environment.Version}, AES-CCM={ccm}");
         await Assert.That(FdoAesCbc.IsSupported).IsTrue();
         await Assert.That(FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm)).IsTrue();
         await Assert.That(FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A256Gcm)).IsTrue();
@@ -33,6 +33,12 @@ public sealed class RuntimeTests
         if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
         {
             await Assert.That(ccm).IsTrue();
+        }
+
+        if (Environment.GetEnvironmentVariable("FDO_STANDARD_CRYPTO_REPORT") is { } reportPath)
+        {
+            string capability = $"{RuntimeInformation.RuntimeIdentifier}: .NET {Environment.Version}, AES-CCM={ccm}";
+            await File.WriteAllTextAsync(reportPath, capability).ConfigureAwait(false);
         }
     }
 }

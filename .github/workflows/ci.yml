@@ -74,7 +74,13 @@ jobs:
             8.0.x
             11.0.100
       - name: Run existing CBC and AEAD vectors against the Standard sources on .NET 8
-        run: dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'fdo-standard-crypto.txt'
+          $env:FDO_STANDARD_CRYPTO_REPORT = $report
+          dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath $report -ErrorAction Stop
 
   epid-diagnostics:
     name: Intel EPID 1.1 SDK vectors (not FDO)
