@@ -78,8 +78,14 @@ can be staged.
 4. Run **Promote Fdo to NuGet.org** from `main` with the exact staged version
    and approved SHA-256. It verifies the download before requesting the
    short-lived trusted publishing token. It does not rebuild or ignore
-   duplicate versions. Verify the published version and contents on both
-   destinations before reporting success.
+   duplicate versions.
+5. Verify the GitHub release tag and downloads against the approved commit
+   and checksums. On the hosted validation runner, run
+   `eng/Test-StandardPackageConsumer.ps1 -RestoreFromNuGetOrg` with
+   `-Package` pointing to the qualified `.nupkg` and `-WorkDirectory`
+   pointing to a fresh scratch path. It downloads the public package,
+   verifies its contents and any repository signature, then restores
+   from NuGet.org only and repeats the loaded-assembly and protocol checks.
 
 The next preview requires full FDO 1.1 qualification and a standalone
 .NET 8 consumer of the exact packed `netstandard2.1` assembly. Do not tag

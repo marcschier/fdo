@@ -2,7 +2,8 @@
 
 param(
     [Parameter(Mandatory)][string]$Package,
-    [Parameter(Mandatory)][string]$WorkDirectory
+    [Parameter(Mandatory)][string]$WorkDirectory,
+    [switch]$RestoreFromNuGetOrg
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,8 +31,17 @@ try {
 }
 
 $work = (New-Item -Path $WorkDirectory -ItemType Directory).FullName
-$feed = (New-Item -Path (Join-Path $work 'feed') -ItemType Directory).FullName
-Copy-Item -LiteralPath $file.FullName -Destination $feed
+if ($RestoreFromNuGetOrg) {
+    $archiveName = "fdo.$version.nupkg"
+    $download = Join-Path $work $archiveName
+    $url = "https://api.nuget.org/v3-flatcontainer/fdo/$version/$archiveName"
+    Invoke-WebRequest -Uri $url -OutFile $download -TimeoutSec 60
+    & (Join-Path $PSScriptRoot 'Compare-NuGetPackagePayload.ps1') `
+        -QualifiedPackage $file.FullName -PublishedPackage $download
+} else {
+    $feed = (New-Item -Path (Join-Path $work 'feed') -ItemType Directory).FullName
+    Copy-Item -LiteralPath $file.FullName -Destination $feed
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $consumer = Join-Path $repo 'tests/Fdo.PackageConsumer'
 Copy-Item -LiteralPath (Join-Path $consumer 'Fdo.PackageConsumer.csproj'), (Join-Path $consumer 'Program.cs') `
@@ -41,7 +51,7 @@ New-Item -Path $recovery -ItemType Directory | Out-Null
 Copy-Item -Path (Join-Path $repo 'tests/Fdo.RecoveryProbe/*.cs') -Destination $recovery
 Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs') -Destination $work
 
-@'
+$config = @'
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
@@ -55,7 +65,16 @@ Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs'
     <packageSource key="nuget.org"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
-'@ | Set-Content -LiteralPath (Join-Path $work 'NuGet.Config') -Encoding utf8
+'@
+if ($RestoreFromNuGetOrg) {
+   [xml]$settings = $config
+   $source = $settings.SelectSingleNode('/configuration/packageSources/add[@key="qualified"]')
+   [void]$source.ParentNode.RemoveChild($source)
+   $mapping = $settings.SelectSingleNode('/configuration/packageSourceMapping/packageSource[@key="qualified"]')
+   [void]$mapping.ParentNode.RemoveChild($mapping)
+   $config = $settings.OuterXml
+}
+$config | Set-Content -LiteralPath (Join-Path $work 'NuGet.Config') -Encoding utf8
 
 Push-Location -LiteralPath $work
 try {
