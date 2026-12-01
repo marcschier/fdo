@@ -84,6 +84,8 @@ That response remains unimplemented: the Device expects a protected
 response after sending `ProveDevice`, and the Owner does not derive
 keys from the rejected proof. The Device does not accept a clear Error
 on that turn or stage credentials after receiving one.
+The [managed rejection fixtures][proof-rejection-ci] check malformed
+and wrong-key proofs at both Owner bindings.
 
 For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
 that names `HelloRV` ends that attempt and lets the plan offer the next
@@ -215,6 +217,12 @@ distributed fencing, or power-loss durability.
 | EPID10 (`StEPID10`) | No qualified signer or FDO-framed vector. | No candidate establishes EPID10 verification. Sending the proof to an EPID11 verifier does not establish equivalence. | No qualified source for the Sigma 1.0 group certificate and associated trust material. |
 | EPID11 (`StEPID11`) | The archived verifier does not supply FDO member signing. | Intel SDK 8.0.0 has an EPID 1.1 verifier with SDK-format vectors. No FDO TO1 or TO2 exchange is qualified. | SDK test data covers private-key, signature and group revocation. A deployment still needs trusted group certificates, current revocation material and a maintainer. |
 
+The [pinned EPID 1.1 verifier probe][epid-sdk-probe] passed five SDK tests
+on Ubuntu x64: a valid signature with all three revocation lists, a
+mismatched message, and one rejection for each revocation-list type.
+The runner used the unmodified archived source at `ceb0a9e`. This does
+not verify either exact FDO wire format or recommend production adoption.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -285,8 +293,9 @@ without providing native implementations. It exposed additional gaps:
 raw ECDH, certificate chain policy and CRL loading, AES-CBC one-shot APIs,
 and `SocketsHttpHandler` and related HTTP APIs. The portable CBC branch
 uses the platform `Aes` transform with PKCS#7 and clears temporary key and
-input copies. The modern one-shot paths are unchanged. Standard still
-needs runtime evidence for CBC.
+input copies. The [follow-up compile][standard-portable-fixes] no longer
+reports CBC errors. The modern one-shot paths are unchanged. Standard
+still needs runtime evidence for CBC.
 
 The [.NET 8 HTTP/1.1 handler][net8-http11] permits a connection retry on
 premature EOF before a request body starts, not after sending a nonempty
@@ -369,7 +378,10 @@ servicing, other platforms, or production bindings.
 [network-ci]: https://github.com/marcschier/fdo/actions/runs/46606173824
 [standard-compile]: https://github.com/marcschier/fdo/actions/runs/46611138344/job/142516395566
 [standard-bodies]: https://github.com/marcschier/fdo/actions/runs/46622081935/job/142554189713
+[standard-portable-fixes]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555445755
+[epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
+[proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
