@@ -88,8 +88,8 @@ public sealed class Fdo11OwnerReplacementSession : IDisposable
         AsymmetricAlgorithm owner2SigningKey, ReadOnlyMemory<byte> replacementRendezvousInfo,
         IFdoOwnerReplacementHandler handler, bool restrictedReplacementRsa, int? bypassDirectiveIndex)
     {
-        ArgumentNullException.ThrowIfNull(owner2SigningKey);
-        ArgumentNullException.ThrowIfNull(handler);
+        FdoGuard.ThrowIfNull(owner2SigningKey);
+        FdoGuard.ThrowIfNull(handler);
         if (restrictedReplacementRsa && owner2SigningKey is not RSA)
         {
             throw new ArgumentException("RSA2048RESTR requires an RSA replacement key.", nameof(owner2SigningKey));

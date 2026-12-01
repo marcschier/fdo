@@ -55,7 +55,7 @@ public sealed class Fdo11DeviceReplacementSession
         ECDsa attestationKey, FdoDeviceMetadata metadata, IFdoDeviceReplacementHandler replacementHandler,
         Fdo11CipherSuite cipherSuite, bool useFiniteFieldDh = false)
     {
-        ArgumentNullException.ThrowIfNull(replacementHandler);
+        FdoGuard.ThrowIfNull(replacementHandler);
         _session = new Fdo11DeviceReuseSession(
             credential, redirect, attestationKey, metadata, cipherSuite, replacementHandler, useFiniteFieldDh);
     }
@@ -80,7 +80,7 @@ public sealed class Fdo11DeviceReplacementSession
         IFdoDeviceReplacementHandler replacementHandler, Fdo11CipherSuite cipherSuite = Fdo11CipherSuite.A128Gcm,
         bool useFiniteFieldDh = false)
     {
-        ArgumentNullException.ThrowIfNull(replacementHandler);
+        FdoGuard.ThrowIfNull(replacementHandler);
         return new Fdo11DeviceReplacementSession(new Fdo11DeviceReuseSession(
             credential, null, attestationKey, metadata, cipherSuite, replacementHandler, useFiniteFieldDh,
             directiveIndex));

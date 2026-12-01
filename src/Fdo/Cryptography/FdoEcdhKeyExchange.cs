@@ -241,7 +241,7 @@ internal sealed class FdoEcdhKeyExchange : IFdoPairedKeyExchange
 
     private void ThrowIfUnavailable()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FdoGuard.ThrowIfDisposed(_disposed, this);
         if (_attempted)
         {
             throw new InvalidOperationException("The ephemeral ECDH key has already been consumed.");

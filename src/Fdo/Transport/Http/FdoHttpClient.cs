@@ -129,7 +129,7 @@ internal sealed class FdoHttpClient : IDisposable
     /// <param name="handler">The host callbacks for this session.</param>
     public FdoHttpClient(HttpMessageHandler handler)
     {
-        ArgumentNullException.ThrowIfNull(handler);
+        FdoGuard.ThrowIfNull(handler);
         ValidateHandler(handler);
         _handler = handler;
         _client = new HttpClient(handler);

@@ -96,7 +96,7 @@ public sealed class FdoRendezvousAddress
             throw new ArgumentException("An Owner IP address or DNS name is required.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(port);
+        FdoGuard.ThrowIfZero(port);
         if (protocol is < FdoRendezvousTransportProtocol.Tcp or > FdoRendezvousTransportProtocol.Coaps)
         {
             throw new ArgumentOutOfRangeException(nameof(protocol));

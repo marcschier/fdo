@@ -112,7 +112,7 @@ internal static class FdoInitializationFields
         bool restrictedRsa = false,
         ushort protocolVersion = 200)
     {
-        ArgumentNullException.ThrowIfNull(manufacturerKey);
+        FdoGuard.ThrowIfNull(manufacturerKey);
         ReadOnlyMemory<byte> encodedKey = manufacturerKey switch
         {
             ECDsa ec => Keys.Encode(ec),
@@ -126,8 +126,8 @@ internal static class FdoInitializationFields
         string deviceInfo, ReadOnlyMemory<byte> encodedKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
         ReadOnlyMemory<byte>? encodedRendezvousInfo, ushort protocolVersion)
     {
-        ArgumentNullException.ThrowIfNull(deviceInfo);
-        ArgumentNullException.ThrowIfNull(deviceCertificates);
+        FdoGuard.ThrowIfNull(deviceInfo);
+        FdoGuard.ThrowIfNull(deviceCertificates);
         if (Encoding.UTF8.GetByteCount(deviceInfo) > ushort.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(deviceInfo));

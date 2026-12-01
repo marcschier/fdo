@@ -230,10 +230,10 @@ public static class FdoOwnershipVoucherTransfer
         ReadOnlyMemory<byte>? encodedNewOwnerPublicKey = null,
         FdoProtocolVersion? protocolVersion = null)
     {
-        ArgumentNullException.ThrowIfNull(currentOwnerSigningKey);
+        FdoGuard.ThrowIfNull(currentOwnerSigningKey);
         if (encodedNewOwnerPublicKey is null)
         {
-            ArgumentNullException.ThrowIfNull(approvedNewOwnerPublicKey);
+            FdoGuard.ThrowIfNull(approvedNewOwnerPublicKey);
         }
 
         var cbor = new FdoCborCodec();

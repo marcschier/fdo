@@ -12,7 +12,7 @@ internal static class FdoCsrAttributesRequestCodec
 
     public static void Validate(Entry entry)
     {
-        ArgumentNullException.ThrowIfNull(entry);
+        FdoGuard.ThrowIfNull(entry);
         if (!string.Equals(entry.Key, "fdo.csr:csrattrs-req", StringComparison.Ordinal))
         {
             throw new ArgumentException("The ServiceInfo key does not identify a CSR attributes request.", nameof(entry));

@@ -55,8 +55,8 @@ internal sealed class FdoPinnedDeviceTrustPolicy : IFdoOwnerDeviceTrustPolicy
 
     public void Validate(FdoOwnerDeviceTrustEvidence evidence)
     {
-        ArgumentNullException.ThrowIfNull(evidence);
-        ArgumentNullException.ThrowIfNull(evidence.DeviceCertificates);
+        FdoGuard.ThrowIfNull(evidence);
+        FdoGuard.ThrowIfNull(evidence.DeviceCertificates);
         if (evidence.DeviceCertificates.Count == 0)
         {
             throw new CryptographicException("A Device certificate chain is required.");

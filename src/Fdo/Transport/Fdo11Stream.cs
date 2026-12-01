@@ -34,7 +34,7 @@ public static class Fdo11Stream
     public static ValueTask<uint> RunOwnerRendezvousAsync(
         FdoOwnerRendezvousSession owner, Stream stream, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         RequireConnection(stream, owner.WireVersion);
         return owner.RunAsync(new ClientTransport(stream), cancellationToken);
     }
@@ -46,7 +46,7 @@ public static class Fdo11Stream
     public static ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
         FdoDeviceRendezvousSession device, Stream stream, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         RequireConnection(stream, device.WireVersion);
         return device.RunAsync(new ClientTransport(stream), cancellationToken);
     }
@@ -70,7 +70,7 @@ public static class Fdo11Stream
         FdoRendezvousServerSession server, Stream stream, TimeSpan finalErrorWindow,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(server);
+        FdoGuard.ThrowIfNull(server);
         RequireConnection(stream, server.WireVersion);
         if (server.FinalResponseHandoffConfirmed)
         {
@@ -96,7 +96,7 @@ public static class Fdo11Stream
     public static ValueTask<FdoDeviceInitializeCredential> RunDeviceInitializeAsync(
         FdoDeviceInitializeSession device, Stream stream, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         RequireConnection(stream, device.WireVersion);
         return device.RunAsync(new ClientTransport(stream), cancellationToken);
     }
@@ -120,7 +120,7 @@ public static class Fdo11Stream
         FdoManufacturerInitializeSession manufacturer, Stream stream, TimeSpan finalErrorWindow,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(manufacturer);
+        FdoGuard.ThrowIfNull(manufacturer);
         RequireConnection(stream, manufacturer.WireVersion);
         if (manufacturer.DoneHandoffConfirmed)
         {
@@ -145,7 +145,7 @@ public static class Fdo11Stream
     public static ValueTask RunDeviceReuseAsync(
         Fdo11DeviceReuseSession device, Stream stream, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         RequireConnection(stream, Version);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         RequireBypassPins(stream, pins);
@@ -160,7 +160,7 @@ public static class Fdo11Stream
     public static ValueTask RunDeviceReplacementAsync(
         Fdo11DeviceReplacementSession device, Stream stream, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         RequireConnection(stream, Version);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         RequireBypassPins(stream, pins);
@@ -184,7 +184,7 @@ public static class Fdo11Stream
     public static ValueTask ServeOwnerReuseAsync(
         Fdo11OwnerReuseSession owner, Stream stream, TimeSpan finalErrorWindow, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         RequireConnection(stream, Version);
         return ServeAsync(stream, owner, null,
             (request, token) =>
@@ -214,7 +214,7 @@ public static class Fdo11Stream
         Fdo11OwnerReplacementSession owner, Stream stream, TimeSpan finalErrorWindow,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         RequireConnection(stream, Version);
         return ServeAsync(stream, owner, null,
             async (request, token) => To2Response(await owner.ProcessAsync(
@@ -358,7 +358,7 @@ public static class Fdo11Stream
 
     private static void RequireConnection(Stream stream, ushort version)
     {
-        ArgumentNullException.ThrowIfNull(stream);
+        FdoGuard.ThrowIfNull(stream);
         if (version != Version)
         {
             throw new NotSupportedException("The stream binding requires FDO version 101.");

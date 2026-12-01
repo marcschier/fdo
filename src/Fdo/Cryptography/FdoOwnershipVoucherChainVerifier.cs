@@ -213,7 +213,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         bool completed = false;
         try
         {
-            ArgumentNullException.ThrowIfNull(computeHmac);
+            FdoGuard.ThrowIfNull(computeHmac);
             _ = FdoDeviceHmacSecretPolicy.GetRequiredLength(expectedHmacAlgorithm);
             CheckDeviceAnchors(expectedGuid.Span, expectedManufacturerKeyHash);
             if (_headerHmac.Algorithm != expectedHmacAlgorithm)
@@ -463,7 +463,7 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
 
     private void CheckDeviceAnchors(ReadOnlySpan<byte> expectedGuid, FdoHashValue expectedManufacturerKeyHash)
     {
-        ArgumentNullException.ThrowIfNull(expectedManufacturerKeyHash);
+        FdoGuard.ThrowIfNull(expectedManufacturerKeyHash);
         if (expectedGuid.Length != GuidLength)
         {
             throw new ArgumentException("The provisioned Device GUID must contain 16 bytes.", nameof(expectedGuid));
@@ -573,5 +573,5 @@ internal sealed class FdoOwnershipVoucherChainVerifier : IDisposable
         return reader.ReadDefiniteLengthByteString();
     }
 
-    private void ThrowIfClosed() => ObjectDisposedException.ThrowIf(_closed, this);
+    private void ThrowIfClosed() => FdoGuard.ThrowIfDisposed(_closed, this);
 }

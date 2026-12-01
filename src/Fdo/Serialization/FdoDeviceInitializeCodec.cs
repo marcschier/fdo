@@ -90,7 +90,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeAppStart(AppStart message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         ReadOnlyMemory<byte> deviceMfgInfo = message.EncodedDeviceMfgInfo is ReadOnlyMemory<byte> value
             ? _cbor.ValidateAndCopy(value)
             : EncodedNull;
@@ -125,7 +125,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeSetCredentials(SetCredentials message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         ReadOnlyMemory<byte> headerTag = ValidateHeaderTag(message.EncodedHeaderTag);
         FdoCapabilityFields.Prepared fields = FdoCapabilityFields.Prepare(
             message.CapabilityFlags, message.VendorCapabilities, _maxEncodedBytes, _maxItems,
@@ -151,7 +151,7 @@ internal sealed class FdoDeviceInitializeCodec
         ReadOnlySpan<byte> deviceHmacSecret,
         SetCredentials credentials)
     {
-        ArgumentNullException.ThrowIfNull(credentials);
+        FdoGuard.ThrowIfNull(credentials);
         FdoDeviceHmacSecretPolicy.ValidateLength(algorithm, deviceHmacSecret.Length);
 
         ReadOnlyMemory<byte> headerTag = ValidateHeaderTag(credentials.EncodedHeaderTag);
@@ -174,7 +174,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeSetHmac(FdoHashValue hmac)
     {
-        ArgumentNullException.ThrowIfNull(hmac);
+        FdoGuard.ThrowIfNull(hmac);
         if (!hmac.IsHmac)
         {
             throw new ArgumentException("DI.SetHMAC must contain an HMAC algorithm.", nameof(hmac));

@@ -261,15 +261,15 @@ public sealed class FdoDeviceInitializeSession
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceInitializeSession(FdoDeviceInitializeOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
-        ArgumentNullException.ThrowIfNull(options.Handler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
+        FdoGuard.ThrowIfNull(options.Handler);
         if (!options.UseVoucherHeaderHmac)
         {
             throw new InvalidOperationException("The selected Device Initialize HMAC convention requires explicit opt-in.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(options.MaxMessageSize);
+        FdoGuard.ThrowIfZero(options.MaxMessageSize);
         if (options.ProtocolVersion is not (101 or 200))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Device Initialize supports versions 101 and 200.");
@@ -334,7 +334,7 @@ public sealed class FdoDeviceInitializeSession
         IFdoDeviceInitializeTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Device Initialize session has already been started.");
@@ -463,7 +463,7 @@ public sealed class FdoDeviceInitializeSession
         FdoDeviceInitializeResponse response,
         FdoDeviceInitializeMessageType expected)
     {
-        ArgumentNullException.ThrowIfNull(response);
+        FdoGuard.ThrowIfNull(response);
         if (response.ProtocolVersion != WireVersion || response.MessageType != expected)
         {
             throw new CborContentException("The Device Initialize response version or message type is unexpected.");

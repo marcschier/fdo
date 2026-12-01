@@ -214,9 +214,9 @@ public sealed class FdoRendezvousAttemptPlan
     /// <param name="options">The attempt and deadline bounds.</param>
     public FdoRendezvousAttemptPlan(FdoRendezvousDirectiveSet directives, FdoRendezvousAttemptPlanOptions options)
     {
-        ArgumentNullException.ThrowIfNull(directives);
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.TimeProvider, nameof(options));
+        FdoGuard.ThrowIfNull(directives);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.TimeProvider, nameof(options));
         if (options.MaxAttempts is < 1 or > FdoRendezvousAttemptPlanOptions.MaxAttemptLimit)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "MaxAttempts must be from 1 to 65,536.");
@@ -305,7 +305,7 @@ public sealed class FdoRendezvousAttemptPlan
     /// <exception cref="ArgumentOutOfRangeException">The result is not a defined attempt outcome.</exception>
     public void Report(FdoRendezvousAttempt attempt, FdoRendezvousAttemptResult result)
     {
-        ArgumentNullException.ThrowIfNull(attempt);
+        FdoGuard.ThrowIfNull(attempt);
         if (result is < FdoRendezvousAttemptResult.Succeeded or > FdoRendezvousAttemptResult.Stop)
         {
             throw new ArgumentOutOfRangeException(nameof(result));

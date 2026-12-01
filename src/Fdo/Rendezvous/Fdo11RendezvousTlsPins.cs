@@ -31,8 +31,8 @@ public sealed class Fdo11RendezvousTlsPins
     public bool Matches(
         X509Certificate2 serverCertificate, IReadOnlyList<X509Certificate2> peerAuthorities)
     {
-        ArgumentNullException.ThrowIfNull(serverCertificate);
-        ArgumentNullException.ThrowIfNull(peerAuthorities);
+        FdoGuard.ThrowIfNull(serverCertificate);
+        FdoGuard.ThrowIfNull(peerAuthorities);
         ReadOnlySpan<byte> leaf = serverCertificate.RawData;
         if (!MatchesServerLeaf(leaf))
         {

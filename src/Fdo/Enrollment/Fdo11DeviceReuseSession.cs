@@ -96,13 +96,13 @@ public sealed class Fdo11DeviceReuseSession
         ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite,
         IFdoDeviceReplacementHandler? replacementHandler, bool useFiniteFieldDh, int? bypassDirectiveIndex = null)
     {
-        ArgumentNullException.ThrowIfNull(credential);
-        ArgumentNullException.ThrowIfNull(attestationKey);
-        ArgumentNullException.ThrowIfNull(metadata);
+        FdoGuard.ThrowIfNull(credential);
+        FdoGuard.ThrowIfNull(attestationKey);
+        FdoGuard.ThrowIfNull(metadata);
         Fdo11DeviceModuleInventory.RequireOneSerialNumber(metadata);
         if (bypassDirectiveIndex is null)
         {
-            ArgumentNullException.ThrowIfNull(redirect);
+            FdoGuard.ThrowIfNull(redirect);
         }
 
         if (credential.ProtocolVersion != Version || (redirect is not null && redirect.ProtocolVersion != Version))
@@ -163,7 +163,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <exception cref="InvalidOperationException">The session already started or a policy is already set.</exception>
     public void SetOwnerCertificateTrust(Fdo11OwnerCertificateTrust trust)
     {
-        ArgumentNullException.ThrowIfNull(trust);
+        FdoGuard.ThrowIfNull(trust);
         lock (_sync)
         {
             if (_started || _ownerCertificateTrust is not null)
@@ -245,7 +245,7 @@ public sealed class Fdo11DeviceReuseSession
         IFdoDeviceTransport transport, X509Certificate2 serverCertificate,
         IReadOnlyList<X509Certificate2> peerAuthorities, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         cancellationToken.ThrowIfCancellationRequested();
         Fdo11RendezvousTlsPins pins = BypassTlsPins ??
             throw new InvalidOperationException("The selected FDO 1.1 bypass does not pin the TLS peer.");
@@ -261,7 +261,7 @@ public sealed class Fdo11DeviceReuseSession
         IFdoDeviceTransport transport, Fdo11RendezvousTlsPins? enforcedPins, CancellationToken cancellationToken,
         ushort transportLimit = ushort.MaxValue)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (BypassTlsPins is not null && !ReferenceEquals(BypassTlsPins, enforcedPins))
         {
             throw new NotSupportedException("The selected FDO 1.1 bypass requires TLS certificate pin validation.");

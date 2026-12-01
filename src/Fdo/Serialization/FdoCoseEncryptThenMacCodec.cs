@@ -122,7 +122,7 @@ internal sealed class FdoCoseEncryptThenMacCodec
     /// <param name="plaintextLength">The plaintext length in bytes.</param>
     public static long GetEncodedLength(FdoCoseAeadAlgorithm suite, int plaintextLength)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(plaintextLength);
+        FdoGuard.ThrowIfNegative(plaintextLength);
         FdoTo2CipherSuites.EncryptThenMacParameters parameters = GetParameters(suite);
         int innerProtectedLength = EncodeProtectedAlgorithm((int)suite).Length;
         int outerProtectedLength = EncodeProtectedAlgorithm(parameters.CoseMacAlgorithm).Length;
@@ -261,7 +261,7 @@ internal sealed class FdoCoseEncryptThenMacCodec
         ReadOnlySpan<byte> encryptionKey,
         AuthenticatedMessage message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         if (encryptionKey.Length != GetParameters(suite).EncryptionKeySize)
         {
             throw new ArgumentException("The encryption key length does not match the suite.", nameof(encryptionKey));

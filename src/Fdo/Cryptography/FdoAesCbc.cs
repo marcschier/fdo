@@ -20,7 +20,7 @@ internal static class FdoAesCbc
 
     public static int GetCiphertextLength(int plaintextLength)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(plaintextLength);
+        FdoGuard.ThrowIfNegative(plaintextLength);
         long length = (((long)plaintextLength / BlockSize) + 1) * BlockSize;
         if (length > int.MaxValue)
         {

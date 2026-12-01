@@ -113,7 +113,7 @@ internal sealed class Fdo11To2AeadChannel : IFdoTo2PairedChannel
 
     private void RequireTurn(bool send)
     {
-        ObjectDisposedException.ThrowIf(_closed, this);
+        FdoGuard.ThrowIfDisposed(_closed, this);
         if (_expectSend != send || _nonces.Count >= MessageLimit)
         {
             throw new InvalidOperationException(

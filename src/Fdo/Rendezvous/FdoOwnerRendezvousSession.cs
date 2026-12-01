@@ -104,10 +104,10 @@ public sealed class FdoOwnerRendezvousSession
     /// </exception>
     public FdoOwnerRendezvousSession(FdoOwnerRendezvousOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.EncodedVoucherEntries);
-        ArgumentNullException.ThrowIfNull(options.OwnerSigningKey);
-        ArgumentNullException.ThrowIfNull(options.OwnerAddress);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.EncodedVoucherEntries);
+        FdoGuard.ThrowIfNull(options.OwnerSigningKey);
+        FdoGuard.ThrowIfNull(options.OwnerAddress);
         if (options.ProtocolVersion is not (101 or 200))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "TO0 supports versions 101 and 200.");
@@ -246,7 +246,7 @@ public sealed class FdoOwnerRendezvousSession
         IFdoRendezvousTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Owner rendezvous session has already been started.");

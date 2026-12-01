@@ -105,7 +105,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         AsymmetricAlgorithm? replacementKey, ReadOnlyMemory<byte> replacementRoutes, int? replacementKeyType = null,
         int? bypassDirectiveIndex = null)
     {
-        ArgumentNullException.ThrowIfNull(signingKey);
+        FdoGuard.ThrowIfNull(signingKey);
         if (replacementKey is not null)
         {
             _replacementRoutes = _cbor.ValidateAndCopy(replacementRoutes);

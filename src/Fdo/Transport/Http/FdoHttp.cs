@@ -58,7 +58,7 @@ public static class FdoHttp
         FdoDeviceSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoDeviceTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership2, maxResponseBytes).CreateDeviceTransport();
@@ -93,7 +93,7 @@ public static class FdoHttp
         FdoDeviceInitializeSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoDeviceInitializeTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.DeviceInitialize, maxResponseBytes,
@@ -118,7 +118,7 @@ public static class FdoHttp
         Fdo11DeviceReuseSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins);
         IFdoDeviceTransport transport = CreateSession(client, baseAddress,
@@ -143,7 +143,7 @@ public static class FdoHttp
         Fdo11DeviceReplacementSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins);
         IFdoDeviceTransport transport = CreateSession(client, baseAddress,
@@ -174,7 +174,7 @@ public static class FdoHttp
         FdoOwnerRendezvousSession owner, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes,
@@ -217,8 +217,8 @@ public static class FdoHttp
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, FdoHttpPrivateTrust? privateTrust,
         Fdo11RendezvousTlsPins? tlsPins, IPAddress? resolvedAddress, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        ArgumentNullException.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
         IPEndPoint? resolvedEndpoint = resolvedAddress is null
             ? null : new IPEndPoint(resolvedAddress, baseAddress.Port);
@@ -240,7 +240,7 @@ public static class FdoHttp
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes = ushort.MaxValue,
         CancellationToken cancellationToken = default, FdoHttpPrivateTrust? privateTrust = null)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes).CreateRendezvousTransport();
@@ -502,9 +502,9 @@ public static class FdoHttp
         int maxResponseBytes,
         FdoRendezvousProtocol protocol)
     {
-        ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(createSession);
-        ArgumentNullException.ThrowIfNull(authorizeDestination);
+        FdoGuard.ThrowIfNull(plan);
+        FdoGuard.ThrowIfNull(createSession);
+        FdoGuard.ThrowIfNull(authorizeDestination);
         if (plan.Directives.Protocol != protocol)
         {
             throw new ArgumentException("The plan was created for the other Rendezvous role.", nameof(plan));
@@ -519,7 +519,7 @@ public static class FdoHttp
     private static FdoHttpClient CreateClient(
         Uri baseAddress, FdoHttpPrivateTrust? privateTrust, Fdo11RendezvousTlsPins? pins = null)
     {
-        ArgumentNullException.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
         if (pins is not null && (!baseAddress.IsAbsoluteUri || baseAddress.Scheme != Uri.UriSchemeHttps))
         {
@@ -542,7 +542,7 @@ public static class FdoHttp
         FdoHttpClient client, Uri baseAddress, FdoProtocolKind protocol, int maxResponseBytes,
         FdoProtocolVersion? version = null)
     {
-        ArgumentNullException.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(baseAddress);
         if (baseAddress.IsAbsoluteUri && baseAddress.UserInfo.Length != 0)
         {
             throw new ArgumentException("The HTTP base address must not contain user information.", nameof(baseAddress));

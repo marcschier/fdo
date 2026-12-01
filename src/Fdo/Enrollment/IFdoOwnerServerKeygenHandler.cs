@@ -61,7 +61,7 @@ public sealed class FdoServerKeygenCredential : IDisposable
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            FdoGuard.ThrowIfDisposed(_disposed, this);
             return _privateKey;
         }
     }

@@ -123,7 +123,7 @@ internal static partial class FdoAesCtr
     /// <param name="followingCounter">The counter immediately after the reserved blocks.</param>
     public static bool TryReserve(ulong nextCounter, int length, out uint initialCounter, out ulong followingCounter)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        FdoGuard.ThrowIfNegative(length);
         ulong blocks = Math.Max(1UL, (ulong)BlockCount(length));
         if (nextCounter >= CounterSpace || blocks > CounterSpace - nextCounter)
         {

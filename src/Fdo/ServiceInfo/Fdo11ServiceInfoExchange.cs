@@ -63,7 +63,7 @@ internal static class Fdo11ServiceInfoExchange
             ReadOnlyMemory<byte> ownerNonce, Limits limits, FdoDeviceMetadata metadata, MetadataModule? module = null,
             IReadOnlyList<KeyValuePair<string, IFdo11DeviceServiceInfoModule>>? modules = null)
         {
-            ArgumentNullException.ThrowIfNull(metadata);
+            FdoGuard.ThrowIfNull(metadata);
             string[] inventoryValues =
                 [metadata.Os, metadata.Architecture, metadata.Version, metadata.Device, metadata.Separator,
                     metadata.BinaryFormats];
@@ -350,7 +350,7 @@ internal static class Fdo11ServiceInfoExchange
     private static List<Entry> EncodeMetadata(
         string moduleName, IReadOnlyList<KeyValuePair<string, string>> fields)
     {
-        ArgumentNullException.ThrowIfNull(fields);
+        FdoGuard.ThrowIfNull(fields);
         if (fields.Count >= FdoServiceInfoBatches.MaxAssembledEntries)
         {
             throw new CborContentException("The metadata module exceeds the ServiceInfo entry limit.");
@@ -441,7 +441,7 @@ internal static class Fdo11ServiceInfoExchange
 
     private static void ValidateTextSize(string value)
     {
-        ArgumentNullException.ThrowIfNull(value);
+        FdoGuard.ThrowIfNull(value);
         if (value.Length > FdoServiceInfoBatches.MaxAssembledBytes ||
             StrictUtf8.GetByteCount(value) > FdoServiceInfoBatches.MaxAssembledBytes)
         {
@@ -505,14 +505,14 @@ internal static class Fdo11ServiceInfoExchange
 
         public Wire(ReadOnlyMemory<byte> ownerNonce, Limits limits)
         {
-            ArgumentNullException.ThrowIfNull(limits);
-            ArgumentNullException.ThrowIfNull(limits.SealedLength);
-            ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxDevicePlaintextBytes, 3);
-            ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxOwnerPlaintextBytes, 4);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(limits.MaxDevicePlaintextBytes, ushort.MaxValue);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(limits.MaxOwnerPlaintextBytes, ushort.MaxValue);
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limits.MaxDeviceSealedBytes);
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limits.MaxOwnerSealedBytes);
+            FdoGuard.ThrowIfNull(limits);
+            FdoGuard.ThrowIfNull(limits.SealedLength);
+            FdoGuard.ThrowIfLessThan(limits.MaxDevicePlaintextBytes, 3);
+            FdoGuard.ThrowIfLessThan(limits.MaxOwnerPlaintextBytes, 4);
+            FdoGuard.ThrowIfGreaterThan(limits.MaxDevicePlaintextBytes, ushort.MaxValue);
+            FdoGuard.ThrowIfGreaterThan(limits.MaxOwnerPlaintextBytes, ushort.MaxValue);
+            FdoGuard.ThrowIfNegativeOrZero(limits.MaxDeviceSealedBytes);
+            FdoGuard.ThrowIfNegativeOrZero(limits.MaxOwnerSealedBytes);
             _limits = limits;
             State = new FdoTo2ServiceInfoState(ownerNonce, limits.MaxDevicePlaintextBytes,
                 limits.MaxOwnerPlaintextBytes, FdoProtocolVersion.V11);

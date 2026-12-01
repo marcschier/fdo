@@ -20,7 +20,7 @@ internal static class Fdo11DeviceModuleInventory
     /// <exception cref="ArgumentOutOfRangeException">The module count is negative.</exception>
     public static IReadOnlyList<Entry> EncodeMetadata(FdoDeviceMetadata metadata, int moduleCount)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(moduleCount);
+        FdoGuard.ThrowIfNegative(moduleCount);
         RequireOneSerialNumber(metadata);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
@@ -101,7 +101,7 @@ internal static class Fdo11DeviceModuleInventory
 
     public static IReadOnlyList<string> Read(IReadOnlyList<Entry> entries, int maxModules)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(maxModules);
+        FdoGuard.ThrowIfNegative(maxModules);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var modules = new Dictionary<int, string>();

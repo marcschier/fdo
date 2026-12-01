@@ -131,7 +131,7 @@ public sealed class FdoRendezvousDirectiveSet
     /// <exception cref="ArgumentException">A DNS candidate did not receive a valid bounded address list.</exception>
     public FdoRendezvousDirectiveSet BindDeviceDnsAddresses(Func<Uri, IReadOnlyList<IPAddress>> resolveAddresses)
     {
-        ArgumentNullException.ThrowIfNull(resolveAddresses);
+        FdoGuard.ThrowIfNull(resolveAddresses);
         if (Protocol != FdoRendezvousProtocol.DeviceLookup)
         {
             throw new InvalidOperationException("Only a Device plan can bind resolved Rendezvous destinations.");

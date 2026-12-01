@@ -56,16 +56,16 @@ public sealed class FdoDeviceSession : IDisposable
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceSession(FdoDeviceSessionOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
-        ArgumentNullException.ThrowIfNull(options.Metadata);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Os);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Architecture);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Version);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Device);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Separator);
-        ArgumentNullException.ThrowIfNull(options.Metadata.BinaryFormats);
-        ArgumentNullException.ThrowIfNull(options.EnrollmentHandler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
+        FdoGuard.ThrowIfNull(options.Metadata);
+        FdoGuard.ThrowIfNull(options.Metadata.Os);
+        FdoGuard.ThrowIfNull(options.Metadata.Architecture);
+        FdoGuard.ThrowIfNull(options.Metadata.Version);
+        FdoGuard.ThrowIfNull(options.Metadata.Device);
+        FdoGuard.ThrowIfNull(options.Metadata.Separator);
+        FdoGuard.ThrowIfNull(options.Metadata.BinaryFormats);
+        FdoGuard.ThrowIfNull(options.EnrollmentHandler);
         if (options.RendezvousResult is { ProtocolVersion: not 200 })
         {
             throw new NotSupportedException("The selected TO2 role requires an FDO 2.0 rendezvous result.");
@@ -310,9 +310,9 @@ public sealed class FdoDeviceSession : IDisposable
         IFdoDeviceTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         int previous = Interlocked.CompareExchange(ref _state, Running, Ready);
-        ObjectDisposedException.ThrowIf(previous == Disposed, this);
+        FdoGuard.ThrowIfDisposed(previous == Disposed, this);
         if (previous != Ready)
         {
             throw new InvalidOperationException("The Device session has already been started.");
@@ -927,7 +927,7 @@ public sealed class FdoDeviceSession : IDisposable
         FdoOwnerResponse response = await transport.SendAsync(
             200, (FdoTo2MessageType)requestType, requestBody.ToArray(), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(response);
+        FdoGuard.ThrowIfNull(response);
         if (channel is not null && response.ProtocolVersion == 200 &&
             response.MessageType == FdoTo2MessageType.Error)
         {

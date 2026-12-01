@@ -155,7 +155,7 @@ public sealed class FdoHttpServerSession : IDisposable
         ushort protocolVersion = 200,
         bool acceptFinalTo2Error = false)
     {
-        ArgumentNullException.ThrowIfNull(pathPrefix);
+        FdoGuard.ThrowIfNull(pathPrefix);
         if (maxRequestBytes is <= 0 or > ushort.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(maxRequestBytes));
@@ -194,7 +194,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForOwner(
         FdoOwnerSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) =>
@@ -224,7 +224,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForFdo11OwnerReuse(
         Fdo11OwnerReuseSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             (type, body, _, cancellationToken) =>
@@ -254,7 +254,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForFdo11OwnerReplacement(
         Fdo11OwnerReplacementSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) => FromOwnerResponse(await owner.ProcessAsync(
@@ -274,7 +274,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForManufacturer(
         FdoManufacturerInitializeSession manufacturer, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(manufacturer);
+        FdoGuard.ThrowIfNull(manufacturer);
         return new FdoHttpServerSession(
             FdoProtocolKind.DeviceInitialize, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) =>
@@ -294,7 +294,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForRendezvous(
         FdoRendezvousServerSession server, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(server);
+        FdoGuard.ThrowIfNull(server);
         FdoProtocolKind protocol = server.Protocol == FdoRendezvousProtocol.OwnerRegistration
             ? FdoProtocolKind.TransferOwnership0 : FdoProtocolKind.TransferOwnership1;
         return new FdoHttpServerSession(
@@ -331,7 +331,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public async ValueTask<FdoHttpServerResponse> ProcessAsync(
         FdoHttpServerRequest request, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        FdoGuard.ThrowIfNull(request);
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             throw new InvalidOperationException("The HTTP server session is already processing a request.");
@@ -546,11 +546,11 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private ushort ValidateRequest(FdoHttpServerRequest request)
     {
-        ArgumentNullException.ThrowIfNull(request.Method);
-        ArgumentNullException.ThrowIfNull(request.Target);
-        ArgumentNullException.ThrowIfNull(request.AuthorizationValues);
-        ArgumentNullException.ThrowIfNull(request.ContentTypeValues);
-        ArgumentNullException.ThrowIfNull(request.Body);
+        FdoGuard.ThrowIfNull(request.Method);
+        FdoGuard.ThrowIfNull(request.Target);
+        FdoGuard.ThrowIfNull(request.AuthorizationValues);
+        FdoGuard.ThrowIfNull(request.ContentTypeValues);
+        FdoGuard.ThrowIfNull(request.Body);
         if (!string.Equals(request.Method, "POST", StringComparison.Ordinal) ||
             !request.Target.StartsWith(_routePrefix, StringComparison.Ordinal))
         {
@@ -639,7 +639,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private void RequireUsable(bool allowCompleted)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FdoGuard.ThrowIfDisposed(_disposed, this);
         if (_complete && !allowCompleted)
         {
             throw new InvalidOperationException("The HTTP server session has completed.");

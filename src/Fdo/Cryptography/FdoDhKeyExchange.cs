@@ -402,7 +402,7 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
 
     private void ThrowIfUnavailable()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FdoGuard.ThrowIfDisposed(_disposed, this);
         if (_attempted)
         {
             throw new InvalidOperationException("The ephemeral DH key has already been consumed.");

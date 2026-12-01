@@ -31,8 +31,8 @@ internal sealed class FdoCborCodec
     /// <param name="maxItems">The maximum number of CBOR items to process.</param>
     public FdoCborCodec(int maxEncodedBytes = ushort.MaxValue, int maxDepth = 32, int maxItems = ushort.MaxValue)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEncodedBytes);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxItems);
+        FdoGuard.ThrowIfNegativeOrZero(maxEncodedBytes);
+        FdoGuard.ThrowIfNegativeOrZero(maxItems);
         if (maxDepth is < 1 or > 128)
         {
             throw new ArgumentOutOfRangeException(nameof(maxDepth));

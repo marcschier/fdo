@@ -174,7 +174,7 @@ public sealed class FdoPublicKeyCodec
     /// <exception cref="NotSupportedException">The key does not use a supported named curve.</exception>
     public ReadOnlyMemory<byte> Encode(ECDsa key)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        FdoGuard.ThrowIfNull(key);
         return EncodeKey(GetEcKeyType(key), key.ExportSubjectPublicKeyInfo());
     }
 
@@ -183,7 +183,7 @@ public sealed class FdoPublicKeyCodec
     /// <exception cref="CryptographicException">The EC public key does not supply both coordinates.</exception>
     public ReadOnlyMemory<byte> EncodeFdo11CoseKey(ECDsa key)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        FdoGuard.ThrowIfNull(key);
         int keyType = GetEcKeyType(key);
         ECPoint point = key.ExportParameters(false).Q;
         var writer = new CborWriter(CborConformanceMode.Canonical);
@@ -480,7 +480,7 @@ public sealed class FdoPublicKeyCodec
     /// <remarks>This conversion does not establish trust in the key.</remarks>
     public ReadOnlyMemory<byte> EncodeRsa(RSA key, bool restricted = false)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        FdoGuard.ThrowIfNull(key);
         _ = RequireRsaParameters(key, restricted);
         return EncodeKey(restricted ? Rsa2048Restricted : RsaPkcs, key.ExportSubjectPublicKeyInfo());
     }
@@ -497,7 +497,7 @@ public sealed class FdoPublicKeyCodec
 
     private ReadOnlyMemory<byte> EncodeCoseRsa(RSA key, int keyType)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        FdoGuard.ThrowIfNull(key);
         var (_, modulus, exponent) = GetValidatedRsaParameters(
             key.KeySize, key.ExportParameters(false), keyType == Rsa2048Restricted);
         bool pss = keyType == RsaPss;
@@ -539,7 +539,7 @@ public sealed class FdoPublicKeyCodec
     /// <param name="key">The independently configured 2048- or 3072-bit RSA key.</param>
     public ReadOnlyMemory<byte> EncodeFdo11RsaPss(RSA key)
     {
-        ArgumentNullException.ThrowIfNull(key);
+        FdoGuard.ThrowIfNull(key);
         _ = RequireRsaParameters(key, restricted: false);
         return EncodeKey(RsaPss, FdoRsaPssPublicKey.Encode(key));
     }
@@ -806,7 +806,7 @@ public sealed class FdoPublicKeyCodec
             ReadOnlyMemory<byte> encodedSignature,
             FdoProtocolVersion? protocolVersion = null)
         {
-            ArgumentNullException.ThrowIfNull(codec);
+            FdoGuard.ThrowIfNull(codec);
             return codec.Verify(operation, Algorithm, _key, encodedSignature, protocolVersion);
         }
 
@@ -866,7 +866,7 @@ public sealed class FdoPublicKeyCodec
         /// </exception>
         public bool HasSamePublicKey(DecodedKey other)
         {
-            ArgumentNullException.ThrowIfNull(other);
+            FdoGuard.ThrowIfNull(other);
             if (KeyType != other.KeyType || Algorithm != other.Algorithm)
             {
                 return false;

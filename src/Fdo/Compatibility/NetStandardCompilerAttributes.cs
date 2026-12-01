@@ -7,6 +7,12 @@ namespace System.Runtime.CompilerServices;
 
 internal static class IsExternalInit;
 
+[AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+internal sealed class CallerArgumentExpressionAttribute(string parameterName) : Attribute
+{
+    public string ParameterName { get; } = parameterName;
+}
+
 [AttributeUsage(
     AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Field | AttributeTargets.Property,
     Inherited = false)]

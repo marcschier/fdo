@@ -59,8 +59,8 @@ public sealed class FdoRendezvousServerSession : IDisposable
     /// <param name="protocol">The selected FDO subprotocol.</param>
     public FdoRendezvousServerSession(FdoRendezvousServerOptions options, FdoRendezvousProtocol protocol)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.TimeProvider);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.TimeProvider);
         if (options.ProtocolVersion is not (101 or 200))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Rendezvous supports versions 101 and 200.");
@@ -878,7 +878,7 @@ public sealed class FdoRendezvousServerSession : IDisposable
 
     private void RequireUsable()
     {
-        ObjectDisposedException.ThrowIf(_phase == Phase.Disposed, this);
+        FdoGuard.ThrowIfDisposed(_phase == Phase.Disposed, this);
         if (_phase is Phase.Complete or Phase.Failed)
         {
             throw new InvalidOperationException("The Rendezvous Server session has ended.");

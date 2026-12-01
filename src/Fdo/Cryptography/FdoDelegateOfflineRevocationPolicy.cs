@@ -101,11 +101,11 @@ public sealed class FdoDelegateOfflineRevocationPolicy
     public FdoDelegateOfflineRevocationPolicy(
         IFdoDelegateOfflineStatusSource source, TimeSpan maximumAge, TimeSpan maximumLifetime)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maximumAge, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumAge, TimeSpan.FromDays(30));
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maximumLifetime, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumLifetime, TimeSpan.FromDays(30));
+        FdoGuard.ThrowIfNull(source);
+        FdoGuard.ThrowIfLessThanOrEqual(maximumAge, TimeSpan.Zero);
+        FdoGuard.ThrowIfGreaterThan(maximumAge, TimeSpan.FromDays(30));
+        FdoGuard.ThrowIfLessThanOrEqual(maximumLifetime, TimeSpan.Zero);
+        FdoGuard.ThrowIfGreaterThan(maximumLifetime, TimeSpan.FromDays(30));
         _source = source;
         _maximumAge = maximumAge;
         _maximumLifetime = maximumLifetime;

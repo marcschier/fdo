@@ -103,9 +103,9 @@ internal sealed class FdoHttpClientSession
         FdoProtocolVersion version,
         int maxResponseBytes = DefaultMaxResponseBytes)
     {
-        ArgumentNullException.ThrowIfNull(httpClient);
-        ArgumentNullException.ThrowIfNull(baseAddress);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxResponseBytes);
+        FdoGuard.ThrowIfNull(httpClient);
+        FdoGuard.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNegativeOrZero(maxResponseBytes);
 
         if (!baseAddress.IsAbsoluteUri || !IsHttpScheme(baseAddress))
         {

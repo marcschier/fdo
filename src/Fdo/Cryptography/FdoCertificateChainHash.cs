@@ -59,7 +59,7 @@ internal sealed class FdoCertificateChainHash
         ReadOnlyMemory<byte> encodedChain,
         FdoHashValue expectedDigest)
     {
-        ArgumentNullException.ThrowIfNull(expectedDigest);
+        FdoGuard.ThrowIfNull(expectedDigest);
         FdoHashValue actual = Compute(expectedAlgorithm, encodedChain);
         return expectedDigest.Algorithm == expectedAlgorithm
             && CryptographicOperations.FixedTimeEquals(actual.Value, expectedDigest.Value);

@@ -126,7 +126,7 @@ internal sealed class FdoTo2PairedEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             bool completed = false;
             try
             {
@@ -169,7 +169,7 @@ internal sealed class FdoTo2PairedEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             byte[]? plaintext = null;
             bool completed = false;
             try

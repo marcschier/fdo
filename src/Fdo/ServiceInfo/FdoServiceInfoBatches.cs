@@ -43,8 +43,8 @@ internal static class FdoServiceInfoBatches
     /// <param name="entry">The entry to encode, process, or verify.</param>
     public static long GetFramedSize(Entry entry)
     {
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(entry.Key);
+        FdoGuard.ThrowIfNull(entry);
+        FdoGuard.ThrowIfNull(entry.Key);
         int keyLength = StrictUtf8.GetByteCount(entry.Key);
         int valueLength = entry.EncodedValue.Length;
         return 1L + FdoCborCodec.GetHeaderSize((ulong)keyLength) + keyLength +
@@ -72,8 +72,8 @@ internal static class FdoServiceInfoBatches
         long maxSealedBytes,
         bool fdo11Device = false)
     {
-        ArgumentNullException.ThrowIfNull(entries);
-        ArgumentNullException.ThrowIfNull(sealedLength);
+        FdoGuard.ThrowIfNull(entries);
+        FdoGuard.ThrowIfNull(sealedLength);
         if (entries.Count > MaxAssembledEntries)
         {
             throw new CborContentException("The ServiceInfo transfer exceeds the entry limit.");
@@ -144,7 +144,7 @@ internal static class FdoServiceInfoBatches
         /// <exception cref="CborContentException">The limits would be exceeded.</exception>
         public void Append(IReadOnlyList<Entry> entries)
         {
-            ArgumentNullException.ThrowIfNull(entries);
+            FdoGuard.ThrowIfNull(entries);
             long count = (long)_entries.Count + entries.Count;
             long size = _size;
             foreach (Entry entry in entries)

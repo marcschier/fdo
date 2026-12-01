@@ -31,7 +31,7 @@ public sealed class FdoCaCertificates
         IReadOnlyList<ReadOnlyMemory<byte>> certificates,
         IReadOnlyList<ReadOnlyMemory<byte>>? certificateRevocationLists = null)
     {
-        ArgumentNullException.ThrowIfNull(certificates);
+        FdoGuard.ThrowIfNull(certificates);
         int remaining = ushort.MaxValue;
         _certificates = Snapshot(certificates, ref remaining);
         _certificateRevocationLists = Snapshot(

@@ -34,7 +34,7 @@ internal static class FdoCsrCaCertificatesCodec
 
     public static ulong DecodeRequest(Entry entry)
     {
-        ArgumentNullException.ThrowIfNull(entry);
+        FdoGuard.ThrowIfNull(entry);
         if (!string.Equals(entry.Key, "fdo.csr:cacerts-req", StringComparison.Ordinal))
         {
             throw new ArgumentException("The ServiceInfo key does not identify a CA request.", nameof(entry));
@@ -57,7 +57,7 @@ internal static class FdoCsrCaCertificatesCodec
 
     public static byte[] Encode(FdoCaCertificates certificates)
     {
-        ArgumentNullException.ThrowIfNull(certificates);
+        FdoGuard.ThrowIfNull(certificates);
         var writer = new AsnWriter(AsnEncodingRules.DER);
         writer.PushSequence();
         writer.WriteObjectIdentifier(SignedDataOid);

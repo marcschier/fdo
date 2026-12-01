@@ -85,7 +85,7 @@ internal sealed class FdoTo2OwnerProofCodec
         DelegateSigner? delegateSigner = null,
         ReadOnlyMemory<byte>? encodedVoucherOwnerKey = null)
     {
-        ArgumentNullException.ThrowIfNull(ownerKey);
+        FdoGuard.ThrowIfNull(ownerKey);
         AsymmetricAlgorithm ownerPrivateKey = ownerKey;
         if (entryCount is < 1 or > byte.MaxValue)
         {
@@ -163,8 +163,8 @@ internal sealed class FdoTo2OwnerProofCodec
         FdoKeyExchangeSuite exchange,
         DelegateSigner delegateSigner)
     {
-        ArgumentNullException.ThrowIfNull(ownerKey);
-        ArgumentNullException.ThrowIfNull(delegateSigner);
+        FdoGuard.ThrowIfNull(ownerKey);
+        FdoGuard.ThrowIfNull(delegateSigner);
         FdoTo2DelegatePolicy.RequireExchange(exchange);
         ReadOnlyMemory<byte> header = _cbor.ValidateAndCopy(encodedHeaderTag);
         FdoOwnershipVoucherHeader voucherHeader = FdoOwnershipVoucherHeader.Decode(header, _cbor);
@@ -191,8 +191,8 @@ internal sealed class FdoTo2OwnerProofCodec
     internal FdoCoseSignatureAlgorithm RequireDelegateSigningKey(
         FdoVerifiedDelegateChain verified, AsymmetricAlgorithm signingKey)
     {
-        ArgumentNullException.ThrowIfNull(verified);
-        ArgumentNullException.ThrowIfNull(signingKey);
+        FdoGuard.ThrowIfNull(verified);
+        FdoGuard.ThrowIfNull(signingKey);
         using FdoPublicKeyCodec.DecodedKey leaf = _keys.Decode(verified.DelegateKey);
         using FdoPublicKeyCodec.DecodedKey signer = _keys.Decode(_keys.EncodeOwnerKey(signingKey, leaf.KeyType));
         if (!leaf.HasSamePublicKey(signer))
@@ -537,7 +537,7 @@ internal sealed class FdoTo2OwnerProofCodec
 
         public void AppendEntry(int index, ReadOnlyMemory<byte> encodedEntry)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             bool completed = false;
             try
             {
@@ -560,7 +560,7 @@ internal sealed class FdoTo2OwnerProofCodec
         /// </summary>
         public OwnerProof CompleteDeviceChecks()
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             try
             {
                 ReadOnlyMemory<byte> exactOwnerKey = _voucher.CompleteDeviceChecks(_ownerKey);

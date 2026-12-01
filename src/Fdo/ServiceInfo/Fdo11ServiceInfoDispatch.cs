@@ -20,7 +20,7 @@ internal static class Fdo11ServiceInfoDispatch
     public static KeyValuePair<string, T>[] Snapshot<T>(IReadOnlyList<T> modules, Func<T, string> getName)
         where T : class
     {
-        ArgumentNullException.ThrowIfNull(modules);
+        FdoGuard.ThrowIfNull(modules);
         if (modules.Count > MaxModules)
         {
             throw new ArgumentOutOfRangeException(nameof(modules), "The ServiceInfo module count is out of range.");
@@ -270,7 +270,7 @@ internal static class Fdo11ServiceInfoDispatch
 
             Fdo11ServiceInfoStep step = selected.Value.Receive(Array.AsReadOnly(values), _inventory)
                 ?? throw new InvalidOperationException("The Owner module returned no ServiceInfo step.");
-            ArgumentNullException.ThrowIfNull(step.Values);
+            FdoGuard.ThrowIfNull(step.Values);
             if (step.Deactivate && (!step.IsComplete || step.Values.Count != 0))
             {
                 throw new InvalidOperationException("Only a completed Owner module can request deactivation.");

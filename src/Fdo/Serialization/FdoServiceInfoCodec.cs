@@ -77,7 +77,7 @@ internal sealed class FdoServiceInfoCodec
     /// </exception>
     public ReadOnlyMemory<byte> Encode(IReadOnlyList<Entry> entries)
     {
-        ArgumentNullException.ThrowIfNull(entries);
+        FdoGuard.ThrowIfNull(entries);
         int count = entries.Count;
         if (count < 0 || count > _maxEncodedBytes || 1L + (3L * count) > _maxItems)
         {

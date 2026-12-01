@@ -168,12 +168,12 @@ internal static class FdoPairedProtocol
 
     public static IReadOnlyList<Entry> EncodeInventory(FdoDeviceMetadata metadata)
     {
-        ArgumentNullException.ThrowIfNull(metadata.Os);
-        ArgumentNullException.ThrowIfNull(metadata.Architecture);
-        ArgumentNullException.ThrowIfNull(metadata.Version);
-        ArgumentNullException.ThrowIfNull(metadata.Device);
-        ArgumentNullException.ThrowIfNull(metadata.Separator);
-        ArgumentNullException.ThrowIfNull(metadata.BinaryFormats);
+        FdoGuard.ThrowIfNull(metadata.Os);
+        FdoGuard.ThrowIfNull(metadata.Architecture);
+        FdoGuard.ThrowIfNull(metadata.Version);
+        FdoGuard.ThrowIfNull(metadata.Device);
+        FdoGuard.ThrowIfNull(metadata.Separator);
+        FdoGuard.ThrowIfNull(metadata.BinaryFormats);
         var modules = new CborWriter(CborConformanceMode.Canonical);
         modules.WriteStartArray(4);
         modules.WriteInt32(0);

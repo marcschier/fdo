@@ -192,8 +192,10 @@ the big-endian `Guid` constructor. It exposes `RandomNumberGenerator.Fill`,
 `HashAlgorithm.TryComputeHash`, `CryptographicOperations.FixedTimeEquals`,
 and `RuntimeInformation.IsOSPlatform`. Internal wrappers now cover the
 random-byte allocation and big-endian GUID constructor. The modern targets
-continue to use the original BCL paths; the Standard paths still need a
-compiled consumer and GUID byte-order vectors.
+continue to use the original BCL paths. Internal guards preserve the
+rejected values and parameter names, and the disposed-object name; the
+Standard implementations still need validation from the packed asset.
+The Standard GUID path also needs compiled consumer evidence.
 
 Cold-path diagnostics and already-completed asynchronous responses use
 Standard-compatible BCL calls. The default discovery jitter still uses

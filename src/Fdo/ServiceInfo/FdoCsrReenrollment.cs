@@ -49,7 +49,7 @@ internal static class FdoCsrReenrollment
 
     public static void CheckResponse(FdoReenrollmentDetails details, ReadOnlyMemory<byte> certificate)
     {
-        ArgumentNullException.ThrowIfNull(details);
+        FdoGuard.ThrowIfNull(details);
         using X509Certificate2 issued = FdoDerEncoding.LoadCertificate(certificate);
         using X509Certificate2 prior = FdoDerEncoding.LoadCertificate(details.PriorCertificate);
         FdoReenrollmentIdentityChange? change = details.IdentityChange;

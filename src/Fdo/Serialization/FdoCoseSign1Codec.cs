@@ -44,7 +44,7 @@ internal sealed class FdoCoseSign1Codec
         ReadOnlyMemory<byte> encodedPayload,
         FdoProtocolVersion? protocolVersion = null)
     {
-        ArgumentNullException.ThrowIfNull(privateKey);
+        FdoGuard.ThrowIfNull(privateKey);
         ReadOnlyMemory<byte> payload = _cbor.ValidateEmbeddedValueAndCopy(encodedPayload);
         byte[] protectedHeader = EncodeProtectedAlgorithm(algorithm);
         byte[] signature = _signature.Sign(operation, algorithm, privateKey, protectedHeader, payload, protocolVersion);
@@ -85,7 +85,7 @@ internal sealed class FdoCoseSign1Codec
         ReadOnlyMemory<byte> encoded,
         FdoProtocolVersion? protocolVersion = null)
     {
-        ArgumentNullException.ThrowIfNull(trustedPublicKey);
+        FdoGuard.ThrowIfNull(trustedPublicKey);
         var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.Tag || reader.ReadTag() != Sign1Tag)
         {

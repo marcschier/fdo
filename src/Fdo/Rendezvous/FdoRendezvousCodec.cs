@@ -82,7 +82,7 @@ internal sealed class FdoRendezvousCodec
         ReadOnlyMemory<byte> chain,
         IReadOnlyList<ReadOnlyMemory<byte>> entries)
     {
-        ArgumentNullException.ThrowIfNull(entries);
+        FdoGuard.ThrowIfNull(entries);
         if (entries.Count is < 1 or > byte.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(entries), "Rendezvous requires 1 to 255 voucher entries.");
@@ -163,8 +163,8 @@ internal sealed class FdoRendezvousCodec
         FdoProtocolVersion? version = null,
         bool initialFdo11Owner = false)
     {
-        ArgumentNullException.ThrowIfNull(voucher);
-        ArgumentNullException.ThrowIfNull(trustPolicy);
+        FdoGuard.ThrowIfNull(voucher);
+        FdoGuard.ThrowIfNull(trustPolicy);
         using var verifier = new FdoOwnershipVoucherChainVerifier(
             voucher.Header, voucher.Hmac, voucher.Entries.Count, version: version);
         for (int i = 0; i < voucher.Entries.Count; i++)
@@ -226,8 +226,8 @@ internal sealed class FdoRendezvousCodec
         ReadOnlyMemory<byte> delegateChain = default,
         IReadOnlyList<FdoRendezvousAddress>? additionalAddresses = null)
     {
-        ArgumentNullException.ThrowIfNull(address);
-        ArgumentNullException.ThrowIfNull(ownerKey);
+        FdoGuard.ThrowIfNull(address);
+        FdoGuard.ThrowIfNull(ownerKey);
         if (waitSeconds == 0 || nonce.Length != IdentifierLength)
         {
             throw new ArgumentException("Registration requires a nonzero wait and a 16-byte nonce.");
@@ -470,7 +470,7 @@ internal sealed class FdoRendezvousCodec
 
     public ReadOnlyMemory<byte> EncodeAcceptOwner(uint waitSeconds)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(waitSeconds);
+        FdoGuard.ThrowIfZero(waitSeconds);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(1);
@@ -498,7 +498,7 @@ internal sealed class FdoRendezvousCodec
         ReadOnlyMemory<byte> nonce,
         ECDsa deviceKey)
     {
-        ArgumentNullException.ThrowIfNull(deviceKey);
+        FdoGuard.ThrowIfNull(deviceKey);
         if (guid.Length != IdentifierLength || nonce.Length != IdentifierLength)
         {
             throw new ArgumentException("The TO1 GUID and nonce must contain 16 bytes.");
@@ -524,7 +524,7 @@ internal sealed class FdoRendezvousCodec
         ReadOnlyMemory<byte> expectedNonce,
         ECDsa deviceKey)
     {
-        ArgumentNullException.ThrowIfNull(deviceKey);
+        FdoGuard.ThrowIfNull(deviceKey);
         if (expectedGuid.Length != IdentifierLength || expectedNonce.Length != IdentifierLength)
         {
             throw new ArgumentException("The TO1 GUID and nonce must contain 16 bytes.");

@@ -45,9 +45,9 @@ internal sealed class FdoTo2OwnerDeviceAuthenticator
         int maxDepth = 32,
         int maxItems = ushort.MaxValue)
     {
-        ArgumentNullException.ThrowIfNull(entries);
-        ArgumentNullException.ThrowIfNull(ownerSigningKey);
-        ArgumentNullException.ThrowIfNull(trustPolicy);
+        FdoGuard.ThrowIfNull(entries);
+        FdoGuard.ThrowIfNull(ownerSigningKey);
+        FdoGuard.ThrowIfNull(trustPolicy);
         int count = entries.Count;
         if (count is < 1 or > byte.MaxValue)
         {

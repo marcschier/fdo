@@ -375,14 +375,14 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     /// <param name="options">The configuration for this operation.</param>
     public FdoManufacturerInitializeSession(FdoManufacturerInitializeOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.Handler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.Handler);
         if (!options.UseVoucherHeaderHmac)
         {
             throw new InvalidOperationException("The selected Device Initialize HMAC convention requires explicit opt-in.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(options.MaxMessageSize);
+        FdoGuard.ThrowIfZero(options.MaxMessageSize);
         if (options.ProtocolVersion is not (101 or 200))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Device Initialize supports versions 101 and 200.");
@@ -652,7 +652,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
 
     private void RequireUsable()
     {
-        ObjectDisposedException.ThrowIf(_phase == Phase.Disposed, this);
+        FdoGuard.ThrowIfDisposed(_phase == Phase.Disposed, this);
         if (_phase is Phase.Complete or Phase.Failed)
         {
             throw new InvalidOperationException("The manufacturing session has ended.");

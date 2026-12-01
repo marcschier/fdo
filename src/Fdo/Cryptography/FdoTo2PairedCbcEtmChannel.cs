@@ -66,7 +66,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
             throw new ArgumentException("The session key length does not match the selected suite.", nameof(sessionKey));
         }
 
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxIvs);
+        FdoGuard.ThrowIfNegativeOrZero(maxIvs);
         if (!FdoAesCbc.IsSupported)
         {
             throw new PlatformNotSupportedException("AES-CBC is not available on this platform.");
@@ -88,7 +88,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             bool completed = false;
             try
             {
@@ -120,7 +120,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             byte[]? plaintext = null;
             bool completed = false;
             try

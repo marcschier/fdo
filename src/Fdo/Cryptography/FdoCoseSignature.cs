@@ -32,7 +32,7 @@ internal sealed class FdoCoseSignature
 
     public FdoCoseSignature(int maxSignedBytes = ushort.MaxValue)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSignedBytes);
+        FdoGuard.ThrowIfNegativeOrZero(maxSignedBytes);
         _maxSignedBytes = maxSignedBytes;
         _cbor = new FdoCborCodec(maxEncodedBytes: maxSignedBytes);
     }
@@ -59,7 +59,7 @@ internal sealed class FdoCoseSignature
         ReadOnlyMemory<byte> payload,
         FdoProtocolVersion? protocolVersion = null)
     {
-        ArgumentNullException.ThrowIfNull(privateKey);
+        FdoGuard.ThrowIfNull(privateKey);
         int signatureLength = GetSignatureLength(algorithm);
         byte[] toBeSigned = PrepareSignedInput(
             operation, algorithm, protectedHeader, payload, signatureLength, out _, protocolVersion);
@@ -113,7 +113,7 @@ internal sealed class FdoCoseSignature
         out ReadOnlyMemory<byte> verifiedPayload,
         FdoProtocolVersion? protocolVersion = null)
     {
-        ArgumentNullException.ThrowIfNull(publicKey);
+        FdoGuard.ThrowIfNull(publicKey);
         verifiedPayload = default;
         byte[] toBeSigned = PrepareSignedInput(
             operation, expectedAlgorithm, protectedHeader, payload, signature.Length,

@@ -171,8 +171,8 @@ public sealed class FdoDeviceRendezvousSession
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceRendezvousSession(FdoDeviceRendezvousOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
         if (options.ProtocolVersion is not (101 or 200))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "TO1 supports versions 101 and 200.");
@@ -282,7 +282,7 @@ public sealed class FdoDeviceRendezvousSession
     private async ValueTask<ReadOnlyMemory<byte>> StartLookupAsync(
         IFdoRendezvousTransport transport, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Device rendezvous session has already been started.");
