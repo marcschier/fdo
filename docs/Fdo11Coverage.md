@@ -297,6 +297,12 @@ input copies. The [follow-up compile][standard-portable-fixes] no longer
 reports CBC errors. The modern one-shot paths are unchanged. Standard
 still needs runtime evidence for CBC.
 
+For CA distribution, the portable CRL reader checks the DER
+`CertificateList` structure and exact input boundary without verifying
+the signature, trust, or freshness. The host still owns those decisions,
+and distribution preserves the original bytes. Modern targets keep
+the platform CRL loader.
+
 The [.NET 8 HTTP/1.1 handler][net8-http11] permits a connection retry on
 premature EOF before a request body starts, not after sending a nonempty
 body without `Expect: 100-continue`. This is source evidence for one

@@ -4,7 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Runtime.Versioning;
+#if !NETSTANDARD2_1
 using System.Security.Cryptography;
+#endif
 using System.Security.Cryptography.X509Certificates;
 using Fdo.Cryptography;
 
@@ -48,11 +50,15 @@ public sealed class FdoCaCertificates
 
         foreach (ReadOnlyMemory<byte> encoded in _certificateRevocationLists)
         {
+#if NETSTANDARD2_1
+            FdoPortableCrl.Validate(encoded);
+#else
             _ = CertificateRevocationListBuilder.Load(encoded.Span, out _, out int bytesConsumed);
             if (bytesConsumed != encoded.Length)
             {
                 throw new CryptographicException("A CRL must contain exactly one DER value.");
             }
+#endif
         }
     }
 
