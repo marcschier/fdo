@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ inputs.diagnose_standard && '-standard-diagnostics' || '' }}
   cancel-in-progress: true
 
 jobs:
