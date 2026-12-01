@@ -25,6 +25,7 @@ internal static class LinuxPrivateTlsProbe
     private const int SetServerName = 55;
     private const int SetMinimumProtocol = 123;
     private const int Tls12 = 0x0303;
+    private const int ShutdownBioWriter = 142;
 
     public static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
         Action beforeWrite, Task? received, CancellationToken token) =>
@@ -44,10 +45,12 @@ internal static class LinuxPrivateTlsProbe
 
         using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         await FdoSocketConnect.ConnectPortableAsync(socket, endpoint, token).ConfigureAwait(false);
-        socket.Blocking = false;
+        using var network = new NetworkStream(socket);
         nint context = SSL_CTX_new(TLS_client_method());
         Require(context != 0, "allocate a context");
         nint tls = 0;
+        nint tlsBio = 0;
+        nint networkBio = 0;
         try
         {
             nint store = SSL_CTX_get_cert_store(context);
@@ -58,13 +61,17 @@ internal static class LinuxPrivateTlsProbe
 
             tls = SSL_new(context);
             Require(tls != 0, "allocate a TLS session");
-            Require(SSL_set_fd(tls, socket.Handle.ToInt32()) == 1, "bind the approved socket");
+            Require(BIO_new_bio_pair(out tlsBio, 0, out networkBio, 0) == 1, "allocate the memory BIO pair");
+            SSL_set_bio(tls, tlsBio, tlsBio);
+            tlsBio = 0; // SSL_free now owns this half.
+            byte[] transportBuffer = new byte[16 * 1024];
             Require(SSL_ctrl(tls, SetServerName, 0, targetHost) == 1, "set SNI");
             Require(SSL_set1_host(tls, targetHost) == 1, "set the verification name");
             byte[] protocols = "\bhttp/1.1"u8.ToArray();
             Require(SSL_set_alpn_protos(tls, protocols, (uint)protocols.Length) == 0, "offer HTTP/1.1");
 
-            await RunAsync(socket, tls, () => SSL_connect(tls), token).ConfigureAwait(false);
+            await RunAsync(network, networkBio, transportBuffer, tls, () => SSL_connect(tls), token)
+                .ConfigureAwait(false);
             Require(SSL_get_verify_result(tls) == 0, "validate the exclusive-root chain");
             Require(NegotiatedHttp11(tls), "negotiate explicit HTTP/1.1 before writing");
             token.ThrowIfCancellationRequested();
@@ -73,8 +80,8 @@ internal static class LinuxPrivateTlsProbe
             try
             {
                 nint address = buffer.AddrOfPinnedObject();
-                int written = await RunAsync(socket, tls, () => SSL_write(tls, address, request.Length), token)
-                    .ConfigureAwait(false);
+                int written = await RunAsync(network, networkBio, transportBuffer, tls,
+                    () => SSL_write(tls, address, request.Length), token).ConfigureAwait(false);
                 Require(written == request.Length, "write the full request");
             }
             finally
@@ -93,8 +100,9 @@ internal static class LinuxPrivateTlsProbe
             }
 
             var response = new byte[1];
-            int count = await RunAsync(socket, tls, () => SSL_read(tls, response, response.Length), token,
-                readResponse: true, responseBlocked: responseBlocked).ConfigureAwait(false);
+            int count = await RunAsync(network, networkBio, transportBuffer, tls,
+                () => SSL_read(tls, response, response.Length), token, readResponse: true,
+                responseBlocked: responseBlocked).ConfigureAwait(false);
             return count == 0 ? -1 : response[0];
         }
         finally
@@ -104,24 +112,36 @@ internal static class LinuxPrivateTlsProbe
                 SSL_free(tls);
             }
 
+            if (tlsBio != 0)
+            {
+                BIO_free(tlsBio);
+            }
+
+            if (networkBio != 0)
+            {
+                BIO_free(networkBio);
+            }
+
             SSL_CTX_free(context);
         }
     }
 
-    private static async Task<int> RunAsync(Socket socket, nint tls, Func<int> operation,
+    private static async Task<int> RunAsync(Stream network, nint bio, byte[] buffer, nint tls, Func<int> operation,
         CancellationToken token, bool readResponse = false, Action? responseBlocked = null)
     {
+        bool inputClosed = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
             ERR_clear_error();
             int result = operation();
+            int error = result > 0 ? 0 : SSL_get_error(tls, result);
+            await FlushAsync(network, bio, buffer, token).ConfigureAwait(false);
             if (result > 0)
             {
                 return result;
             }
 
-            int error = SSL_get_error(tls, result);
             if (readResponse && error == ZeroReturn)
             {
                 return 0;
@@ -138,13 +158,51 @@ internal static class LinuxPrivateTlsProbe
                     $"OpenSSL TLS stopped: SSL error {error}, verification result {SSL_get_verify_result(tls)}.");
             }
 
+            if (error == WantWrite)
+            {
+                continue;
+            }
+
+            if (inputClosed)
+            {
+                throw new IOException("OpenSSL requested more TLS input after the transport closed.");
+            }
+
+            int capacity = ClampSize(BIO_ctrl_get_write_guarantee(bio), buffer.Length);
+            if (capacity == 0)
+            {
+                throw new IOException("The OpenSSL BIO could not accept more ciphertext.");
+            }
+
             responseBlocked?.Invoke();
             responseBlocked = null;
-            SelectMode mode = error == WantRead ? SelectMode.SelectRead : SelectMode.SelectWrite;
-            while (!socket.Poll(0, mode))
+            int length = await network.ReadAsync(buffer, 0, capacity, token).ConfigureAwait(false);
+            if (length == 0)
             {
-                await Task.Delay(5, token).ConfigureAwait(false);
+                Require(BIO_ctrl(bio, ShutdownBioWriter, 0, 0) == 1, "signal the end of TLS input");
+                inputClosed = true;
             }
+            else if (BIO_write(bio, buffer, length) != length)
+            {
+                throw new IOException("The OpenSSL BIO did not accept the full ciphertext block.");
+            }
+        }
+    }
+
+    private static async Task FlushAsync(Stream network, nint bio, byte[] buffer, CancellationToken token)
+    {
+        int pending;
+        while ((pending = ClampSize(BIO_ctrl_pending(bio), buffer.Length)) != 0)
+        {
+            int count = BIO_read(bio, buffer, pending);
+            if (count <= 0)
+            {
+                throw new IOException("Could not read the OpenSSL BIO's pending ciphertext.");
+            }
+
+            private static int ClampSize(nuint size, int limit) => size < (nuint)limit ? (int)size : limit;
+
+            await network.WriteAsync(buffer, 0, count, token).ConfigureAwait(false);
         }
     }
 
@@ -196,7 +254,7 @@ internal static class LinuxPrivateTlsProbe
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static extern int SSL_set_fd(nint tls, int fd);
+    private static extern void SSL_set_bio(nint tls, nint input, nint output);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -238,4 +296,33 @@ internal static class LinuxPrivateTlsProbe
     [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern void ERR_clear_error();
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int BIO_new_bio_pair(
+        out nint first, nuint firstCapacity, out nint second, nuint secondCapacity);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int BIO_free(nint bio);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nuint BIO_ctrl_pending(nint bio);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nuint BIO_ctrl_get_write_guarantee(nint bio);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint BIO_ctrl(nint bio, int command, nint value, nint opt);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int BIO_read(nint bio, [Out] byte[] buffer, int length);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int BIO_write(nint bio, byte[] buffer, int length);
 }
