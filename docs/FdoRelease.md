@@ -125,6 +125,11 @@ Only artifacts from a tagged run that passes both consumers can be staged.
    commit and digest before sending the existing artifact, then checks the
    copy downloaded from the feed. A version collision is an error, not
    evidence that the desired bytes are already staged.
+
+   From a checkout with the tag and `origin/main`, run
+   `./eng/Test-ReleaseRun.ps1 -Repository marcschier/fdo -Version <version> -RunId <id>`
+   to check the same CI-run eligibility without downloading or publishing
+   anything. The digest check still runs separately during staging.
 3. After publication approval, create the GitHub release from the existing
    tag. Attach the inspected package and symbols. Mark prerelease versions
    as prereleases.
