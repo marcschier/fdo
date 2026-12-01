@@ -1,0 +1,294 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+
+namespace Fdo.StandardCryptoProbe;
+
+[UnsupportedOSPlatform("browser")]
+internal static class NativeEcdhProbe
+{
+    public static (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerPoint, byte[] peerSpki)
+    {
+        if (width is not (32 or 48) || peerPoint.Length != (2 * width))
+        {
+            throw new ArgumentException("Expected a complete P-256 or P-384 affine point.", nameof(peerPoint));
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return Cng.Derive(width, peerPoint);
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            return OpenSsl.Derive(width, peerSpki);
+        }
+
+        throw new PlatformNotSupportedException("The native ECDH probe covers Windows and Linux only.");
+    }
+
+    private static class Cng
+    {
+        private const string Library = "bcrypt.dll";
+
+        public static (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerPoint)
+        {
+            Check(BCryptOpenAlgorithmProvider(out Algorithm provider, width == 32 ? "ECDH_P256" : "ECDH_P384",
+                null, 0), "open the ECDH provider");
+            using (provider)
+            {
+                Check(BCryptGenerateKeyPair(provider, out Key local, width * 8, 0), "generate the ephemeral key");
+                using (local)
+                {
+                    Check(BCryptFinalizeKeyPair(local, 0), "finalize the ephemeral key");
+                    byte[] localBlob = new byte[8 + peerPoint.Length];
+                    Check(BCryptExportKey(local, IntPtr.Zero, "ECCPUBLICBLOB", localBlob, localBlob.Length,
+                        out int blobLength, 0), "export only the public point");
+                    uint magic = width == 32 ? 0x314B4345U : 0x334B4345U;
+                    if (blobLength != localBlob.Length || BinaryPrimitives.ReadUInt32LittleEndian(localBlob) != magic ||
+                        BinaryPrimitives.ReadUInt32LittleEndian(localBlob.AsSpan(4)) != (uint)width)
+                    {
+                        throw new CryptographicException("CNG returned an unexpected public point.");
+                    }
+
+                    byte[] peerBlob = new byte[localBlob.Length];
+                    localBlob.AsSpan(0, 8).CopyTo(peerBlob);
+                    peerPoint.CopyTo(peerBlob.AsSpan(8));
+                    Check(BCryptImportKeyPair(provider, IntPtr.Zero, "ECCPUBLICBLOB", out Key peer, peerBlob,
+                        peerBlob.Length, 0), "import the peer public point");
+                    using (peer)
+                    {
+                        Check(BCryptSecretAgreement(local, peer, out Agreement agreement, 0), "agree a secret");
+                        using (agreement)
+                        {
+                            byte[] secret = new byte[width];
+                            try
+                            {
+                                Check(BCryptDeriveKey(agreement, "TRUNCATE", IntPtr.Zero, secret, secret.Length,
+                                    out int written, 0), "derive the raw secret");
+                                if (written != width)
+                                {
+                                    throw new CryptographicException("CNG returned an unexpected raw secret width.");
+                                }
+                            }
+                            catch
+                            {
+                                CryptographicOperations.ZeroMemory(secret);
+                                throw;
+                            }
+
+                            Array.Reverse(secret); // BCrypt returns the raw secret in little-endian order.
+                            return (localBlob.AsSpan(8).ToArray(), secret);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void Check(int status, string operation)
+        {
+            if (status != 0)
+            {
+                throw new CryptographicException($"CNG could not {operation}: 0x{status:X8}.");
+            }
+        }
+
+        private sealed class Algorithm() : SafeHandleZeroOrMinusOneIsInvalid(true)
+        {
+            protected override bool ReleaseHandle() => BCryptCloseAlgorithmProvider(handle, 0) == 0;
+        }
+
+        private sealed class Key() : SafeHandleZeroOrMinusOneIsInvalid(true)
+        {
+            protected override bool ReleaseHandle() => BCryptDestroyKey(handle) == 0;
+        }
+
+        private sealed class Agreement() : SafeHandleZeroOrMinusOneIsInvalid(true)
+        {
+            protected override bool ReleaseHandle() => BCryptDestroySecret(handle) == 0;
+        }
+
+        [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptOpenAlgorithmProvider(
+            out Algorithm provider, string algorithm, string? implementation, uint flags);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptCloseAlgorithmProvider(IntPtr provider, uint flags);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptGenerateKeyPair(Algorithm provider, out Key key, int bits, uint flags);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptFinalizeKeyPair(Key key, uint flags);
+
+        [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptExportKey(
+            Key key, IntPtr wrappingKey, string type, [Out] byte[] output, int capacity, out int written, uint flags);
+
+        [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptImportKeyPair(
+            Algorithm provider, IntPtr wrappingKey, string type, out Key key, byte[] input, int length, uint flags);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptSecretAgreement(Key local, Key peer, out Agreement secret, uint flags);
+
+        [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptDeriveKey(
+            Agreement secret, string kdf, IntPtr parameters, [Out] byte[] output, int capacity, out int written,
+            uint flags);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptDestroyKey(IntPtr key);
+
+        [DllImport(Library, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptDestroySecret(IntPtr secret);
+    }
+
+    private static class OpenSsl
+    {
+        private const string Library = "libcrypto.so.3";
+
+        public static unsafe (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerSpki)
+        {
+            using Context generator = EVP_PKEY_CTX_new_from_name(IntPtr.Zero, "EC", IntPtr.Zero);
+            Check(generator.IsInvalid ? 0 : 1, "open the EC provider");
+            Check(EVP_PKEY_keygen_init(generator), "initialize key generation");
+            Check(EVP_PKEY_CTX_set_group_name(generator, width == 32 ? "prime256v1" : "secp384r1"), "select the group");
+            Check(EVP_PKEY_generate(generator, out Key local), "generate the ephemeral key");
+            using (local)
+            {
+                byte[] point = new byte[1 + (2 * width)];
+                Check(EVP_PKEY_get_octet_string_param(local, "pub", point, (nuint)point.Length, out nuint pointLength),
+                    "export only the public point");
+                if (pointLength != (nuint)point.Length || point[0] != 4)
+                {
+                    throw new CryptographicException("OpenSSL returned an unexpected public point.");
+                }
+
+                fixed (byte* encoded = peerSpki)
+                {
+                    byte* cursor = encoded;
+                    using Key peer = d2i_PUBKEY(IntPtr.Zero, ref cursor, peerSpki.Length);
+                    if (peer.IsInvalid || cursor - encoded != peerSpki.Length)
+                    {
+                        throw new CryptographicException("OpenSSL could not import the complete peer key.");
+                    }
+
+                    using Context agreement = EVP_PKEY_CTX_new_from_pkey(IntPtr.Zero, local, IntPtr.Zero);
+                    Check(agreement.IsInvalid ? 0 : 1, "create the agreement context");
+                    Check(EVP_PKEY_derive_init(agreement), "initialize agreement");
+                    Check(EVP_PKEY_derive_set_peer(agreement, peer), "validate the peer key");
+                    byte[] secret = new byte[width];
+                    try
+                    {
+                        nuint length = (nuint)secret.Length;
+                        Check(EVP_PKEY_derive(agreement, secret, ref length), "derive the raw secret");
+                        if (length != (nuint)secret.Length)
+                        {
+                            throw new CryptographicException("OpenSSL returned an unexpected raw secret width.");
+                        }
+                    }
+                    catch
+                    {
+                        CryptographicOperations.ZeroMemory(secret);
+                        throw;
+                    }
+
+                    return (point.AsSpan(1).ToArray(), secret);
+                }
+            }
+        }
+
+        private static void Check(int status, string operation)
+        {
+            if (status != 1)
+            {
+                throw new CryptographicException($"OpenSSL could not {operation}.");
+            }
+        }
+
+        private sealed class Context() : SafeHandleZeroOrMinusOneIsInvalid(true)
+        {
+            protected override bool ReleaseHandle()
+            {
+                EVP_PKEY_CTX_free(handle);
+                return true;
+            }
+        }
+
+        private sealed class Key() : SafeHandleZeroOrMinusOneIsInvalid(true)
+        {
+            protected override bool ReleaseHandle()
+            {
+                EVP_PKEY_free(handle);
+                return true;
+            }
+        }
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern Context EVP_PKEY_CTX_new_from_name(IntPtr context,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, IntPtr properties);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern Context EVP_PKEY_CTX_new_from_pkey(IntPtr context, Key key, IntPtr properties);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_keygen_init(Context context);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_CTX_set_group_name(Context context,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_generate(Context context, out Key key);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_get_octet_string_param(Key key,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] output, nuint capacity, out nuint length);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern unsafe Key d2i_PUBKEY(IntPtr key, ref byte* input, nint length);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_derive_init(Context context);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_derive_set_peer(Context context, Key peer);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int EVP_PKEY_derive(Context context, [Out] byte[] secret, ref nuint length);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern void EVP_PKEY_CTX_free(IntPtr context);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern void EVP_PKEY_free(IntPtr key);
+    }
+}
