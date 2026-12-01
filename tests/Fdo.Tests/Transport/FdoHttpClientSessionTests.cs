@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Formats.Cbor;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -131,12 +132,14 @@ public sealed class FdoHttpClientSessionTests
     }
 
     [Test]
-    [Arguments(1, 32, null, true)]
-    [Arguments(1, 30, null, false)]
-    [Arguments(6, 32, null, false)]
-    [Arguments(1, 32, "other-token", false)]
+    [Arguments(1, 32, null, true, true)]
+    [Arguments(1, 30, null, true, false)]
+    [Arguments(6, 32, null, true, false)]
+    [Arguments(1, 32, "other-token", true, false)]
+    [Arguments(1, 32, null, false, true)]
+    [Arguments(1, 30, null, false, false)]
     public async Task Fdo11PairedClientAcceptsOnlyTheCorrelatedTokenlessAuthorizationError(
-        int code, int previous, string? replyToken, bool correlated)
+        int code, int previous, string? replyToken, bool hasDiagnosticId, bool correlated)
     {
         var handler = new ScriptedHandler()
             .Respond(_ =>
@@ -148,8 +151,24 @@ public sealed class FdoHttpClientSessionTests
             })
             .Respond(_ =>
             {
-                byte[] wire = new FdoErrorMessageCodec().Encode((ushort)code, (byte)previous, 7).ToArray();
-                HttpResponseMessage response = ScriptedHandler.Message(FdoMessageTypes.Error, wire, replyToken);
+                var writer = new CborWriter();
+                writer.WriteStartArray(5);
+                writer.WriteInt32(code);
+                writer.WriteInt32(previous);
+                writer.WriteTextString(string.Empty);
+                writer.WriteNull();
+                if (hasDiagnosticId)
+                {
+                    writer.WriteUInt64(7);
+                }
+                else
+                {
+                    writer.WriteNull();
+                }
+
+                writer.WriteEndArray();
+                HttpResponseMessage response =
+                    ScriptedHandler.Message(FdoMessageTypes.Error, writer.Encode(), replyToken);
                 response.StatusCode = HttpStatusCode.InternalServerError;
                 return response;
             });
