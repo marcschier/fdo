@@ -94,7 +94,8 @@ public sealed class StandardHttpCandidateTests
         using X509Certificate2 certificate = CreateTlsCertificate(root);
         IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
         string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
-        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, onSending: null, deadline.Token);
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, null, received.Task, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var tls = new SslStream(new NetworkStream(peer));
@@ -109,7 +110,15 @@ public sealed class StandardHttpCandidateTests
             },
         }, deadline.Token);
 
-        await VerifyRequestAsync(tls, authority, deadline.Token);
+        try
+        {
+            await VerifyRequestAsync(tls, authority, deadline.Token);
+        }
+        finally
+        {
+            received.SetResult();
+        }
+
         await request;
         await Assert.That(serverName).IsEqualTo(TlsHost);
         await Assert.That(tls.NegotiatedApplicationProtocol).IsEqualTo(SslApplicationProtocol.Http11);
@@ -135,7 +144,7 @@ public sealed class StandardHttpCandidateTests
         string authority = FormattableString.Invariant($"{target}:{endpoint.Port}");
         bool sendingStarted = false;
         Task request = SendTlsPostAsync(endpoint, target, authority, fault == "wrong-root" ? otherRoot : root,
-            () => sendingStarted = true, deadline.Token);
+            () => sendingStarted = true, received: null, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var tls = new SslStream(new NetworkStream(peer));
@@ -173,7 +182,7 @@ public sealed class StandardHttpCandidateTests
         using X509Certificate2 root = CreateAuthority("FDO Standard TLS test root");
         IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
         string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
-        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, onSending: null, cancellation.Token);
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, null, null, cancellation.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var connection = new NetworkStream(peer);
@@ -188,7 +197,7 @@ public sealed class StandardHttpCandidateTests
 
     private static async Task SendTlsPostAsync(
         IPEndPoint endpoint, string targetHost, string authority, X509Certificate2 trustedRoot,
-        Action? onSending, CancellationToken token)
+        Action? onSending, Task? received, CancellationToken token)
     {
         var policy = new X509ChainPolicy
         {
@@ -205,6 +214,10 @@ public sealed class StandardHttpCandidateTests
         onSending?.Invoke();
         await tls.WriteAsync(headers, token);
         await tls.WriteAsync(s_postBody, token);
+        if (received is not null)
+        {
+            await received.WaitAsync(token);
+        }
     }
 
     private static X509Certificate2 CreateAuthority(string name)
