@@ -446,12 +446,26 @@ native read to block. It then read the first response byte, distinguished
 a TLS `close_notify` from an abrupt TCP close, and canceled a stalled
 read. None of those cases opened a second connection or resent the POST.
 
+The [Windows native TLS run][standard-windows-native-tls] passed the same
+handshake and response cases on Windows x64 .NET 8 without changing
+system trust. The probe drives OpenSSL through memory BIOs
+on the approved .NET socket stream rather than passing a Windows socket
+handle through OpenSSL's `int` descriptor interface. It verified that the
+configured OpenSSL 3.6.5 `libssl-3-x64.dll` and `libcrypto-3-x64.dll`
+were mapped from the runner's Program Files directory. The job logs both
+DLL SHA-256 values. Linux x64 and ARM64 passed the same probe.
+
+The Windows TLS fixture omits the issuer URL in the missing-intermediate
+case to prevent the Schannel **test server** from trying to complete its
+own chain. The Windows standalone chain case retains the URL and checks
+that it is not contacted. The Windows TLS run is not evidence that a
+Windows deployment has an approved source or patch owner for either DLL.
+
 The standalone validators cannot enforce this policy inside `SslStream`. In .NET 8,
 [`SslStream` evaluates the certificate before invoking the validation
 callback][net8-ssl-callback-order]. Installing either verifier as a callback
-alone would not suppress that earlier validation. The native Linux
-probe is test-only. It does not qualify Windows native TLS, full HTTP
-response framing, or replay handling for any production transport.
+alone would not suppress that earlier validation. The native probes
+do not qualify full HTTP response framing or a production transport.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -650,6 +664,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-private-chain]: https://github.com/marcschier/fdo/actions/runs/46739934157
 [standard-linux-private-tls]: https://github.com/marcschier/fdo/actions/runs/46742003553
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
+[standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
