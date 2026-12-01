@@ -24,11 +24,17 @@ internal static partial class Program
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
         Uri address, bool runLookup, bool runReuse, string? replacementExchange, bool useCoseKey,
-        bool provisionMixedReuse, CancellationToken cancellationToken)
+        int? provisionedDeviceKeySize, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
-        string phase = provisionMixedReuse ? "provision" : "DI";
-        string? exchange = provisionMixedReuse ? "ECDH384" : replacementExchange;
+        string phase = provisionedDeviceKeySize.HasValue ? "provision" : "DI";
+        string? exchange = provisionedDeviceKeySize switch
+        {
+            256 => "ECDH384",
+            384 => "ECDH256",
+            null => replacementExchange,
+            _ => throw new ArgumentOutOfRangeException(nameof(provisionedDeviceKeySize)),
+        };
         try
         {
             using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -40,19 +46,21 @@ internal static partial class Program
             using X509Certificate2 ca = authority.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
             byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(address);
             using HttpListener listener = StartReverseListener(address);
-            if (provisionMixedReuse)
+            if (provisionedDeviceKeySize is int deviceKeySize)
             {
-                if (manufacturerKey is not ECDsa { KeySize: 384 } p384)
+                if (manufacturerKey is not ECDsa ecKey || ecKey.KeySize == deviceKeySize)
                 {
-                    throw new InvalidOperationException("The mixed-curve fixture requires a P-384 Manufacturer.");
+                    throw new InvalidOperationException("Expected different Device and Manufacturer curves.");
                 }
 
                 FdoManufacturerInitializeVoucher seeded = await ProvisionReverseMixedCredentialAsync(
-                    credentialPath, p384, ca, now, rendezvousInfo, cancellationToken).ConfigureAwait(false);
-                Console.WriteLine("version=101 phase=provision outcome=complete device-key=P-256 owner-key=P-384");
+                    credentialPath, ecKey, ca, now, rendezvousInfo, deviceKeySize, cancellationToken)
+                    .ConfigureAwait(false);
+                Console.WriteLine("version=101 phase=provision outcome=complete " +
+                    $"device-key=P-{deviceKeySize} manufacturer-key=P-{ecKey.KeySize}");
                 phase = "TO2";
-                await RunReverseDeviceLookupAsync(listener, address, seeded, p384, ca, now, credentialPath,
-                    exchange, runReuse, cancellationToken).ConfigureAwait(false);
+                await RunReverseDeviceLookupAsync(listener, address, seeded, ecKey, ca, now, credentialPath,
+                    exchange, runReuse, deviceKeySize, cancellationToken).ConfigureAwait(false);
                 return 0;
             }
 
@@ -90,7 +98,7 @@ internal static partial class Program
             {
                 phase = runReuse || replacementExchange is not null ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    replacementExchange, runReuse, cancellationToken).ConfigureAwait(false);
+                    replacementExchange, runReuse, 256, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -105,14 +113,15 @@ internal static partial class Program
 
     private static async Task<FdoManufacturerInitializeVoucher> ProvisionReverseMixedCredentialAsync(
         string credentialPath, ECDsa manufacturerKey, X509Certificate2 ca, DateTimeOffset now,
-        ReadOnlyMemory<byte> rendezvousInfo, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte> rendezvousInfo, int deviceKeySize, CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsLinux())
         {
             throw new PlatformNotSupportedException("The Go peer provisioning fixture requires Linux.");
         }
 
-        using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa deviceKey = ECDsa.Create(deviceKeySize == 256
+            ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
         var request = new CertificateRequest("CN=FDO Go Device fixture", deviceKey, HashAlgorithmName.SHA256);
         using X509Certificate2 certificate = IssueReverseDeviceCertificate(request.PublicKey, ca, now);
         var station = new RegistrationStation(_ => FdoManufacturerInitializeProposal.CreateFdo11(
@@ -207,7 +216,7 @@ internal static partial class Program
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original,
         AsymmetricAlgorithm manufacturerKey, X509Certificate2 trustAnchor, DateTimeOffset now,
-        string credentialPath, string? replacementExchange, bool runReuse,
+        string credentialPath, string? replacementExchange, bool runReuse, int deviceKeySize,
         CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
@@ -275,7 +284,7 @@ internal static partial class Program
             }
 
             await RunReverseDeviceReuseAsync(listener, resolverBinding, registered, voucher, reuseKey,
-                trustAnchor, credentialPath, cancellationToken).ConfigureAwait(false);
+                trustAnchor, credentialPath, deviceKeySize, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -303,7 +312,7 @@ internal static partial class Program
     private static async Task RunReverseDeviceReuseAsync(
         HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
         FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, X509Certificate2 trustAnchor,
-        string credentialPath, CancellationToken cancellationToken)
+        string credentialPath, int deviceKeySize, CancellationToken cancellationToken)
     {
         byte[] before = await HashCredentialAsync().ConfigureAwait(false);
         using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey,
@@ -324,7 +333,7 @@ internal static partial class Program
         }
 
         Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=reused " +
-            $"device-key=P-256 current-owner-key=P-{ownerKey.KeySize} exchange={exchange}");
+            $"device-key=P-{deviceKeySize} current-owner-key=P-{ownerKey.KeySize} exchange={exchange}");
 
         async Task<byte[]> HashCredentialAsync()
         {
