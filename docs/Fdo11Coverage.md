@@ -438,8 +438,8 @@ were unchanged. The same run exercised the existing Linux DH14/15
 source this way and passed the padded-width, invalid peer, and
 single-use tests on both Linux architectures. The run logged the
 actual `bcrypt.dll` and `libcrypto.so.3` paths and SHA-256 values.
-These observations do not qualify production library loading, missing
-or incompatible binaries, or Windows DH.
+These observations do not qualify production library loading or
+behavior with missing or incompatible binaries.
 
 Windows CNG documents custom DH parameters but does not document control
 of the generated private exponent width. The [Windows generation
@@ -450,6 +450,20 @@ disposable key blobs and reported only lengths. This CNG path does not
 preserve the existing exact-width policy on the tested host. A
 host-provisioned OpenSSL route on Windows remains a candidate only if its
 binary provenance, load location, and servicing owner can be established.
+
+The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
+existing DH14/15 implementation compiled against Standard on Windows x64
+with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
+`C:\Program Files\OpenSSL\bin\libcrypto-3-x64.dll` (SHA-256
+`510787885ADDF2AE963E2A0CE37D278592074EC2FCA8CDEF914E531852C54EAE`).
+The probe bound its imports to that absolute path, limited dependency
+search to the DLL's directory and System32, and verified the mapped
+module path. Both groups passed the existing agreement, fixed-width
+output, peer rejection, and single-use tests. The unchanged generation
+code checks the private exponent is exactly 256 or 768 bits before use.
+This proves the tested runner path, not deployment provenance, dependency
+identity, behavior with missing or incompatible binaries, or patch
+ownership. No Windows DH binding has been added to the library.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -526,6 +540,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-ecdh-lifecycle]: https://github.com/marcschier/fdo/actions/runs/46662132624
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
+[standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
