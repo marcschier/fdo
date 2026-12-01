@@ -421,6 +421,15 @@ on both curves with the parties swapped and preserved a leading zero
 in the fixed-width secret. Only the fixed public test fixtures were
 imported as private keys; production-generated keys were not involved.
 
+The [FDO exchange probe][standard-native-ecdh-lifecycle] compiled the
+existing ECDH exchange sources against Standard, substituting only the
+test-only native key backend. The existing tests passed on Windows
+x64 and Linux x64 and ARM64. They verify the role-ordered KDF input,
+derived-key protection, rejection of malformed and reflected peer
+parameters, and consumption of the key on success and failure.
+This tests the proposed backend with the existing exchange logic,
+not the complete TO2 flow or a production binding.
+
 The [native Standard projection][standard-native-ctr-dh] also ran the
 existing AES-CTR tests on Windows x64, Linux x64 and Linux ARM64. It
 compiled the production source into the isolated probe with `DllImport`
@@ -514,6 +523,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-bc-platform-aes]: https://github.com/marcschier/fdo/actions/runs/46649899682
 [standard-native-ecdh]: https://github.com/marcschier/fdo/actions/runs/46655992528
 [standard-native-ecdh-vectors]: https://github.com/marcschier/fdo/actions/runs/46658503554
+[standard-native-ecdh-lifecycle]: https://github.com/marcschier/fdo/actions/runs/46662132624
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
