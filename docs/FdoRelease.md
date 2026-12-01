@@ -64,9 +64,12 @@ asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
 OpenSSL CLI's padded DH agreement and wrong-group rejection. This does
 not qualify a production native binding. The same isolated tests also
-exercise candidate CNG/OpenSSL raw ECDH and the existing CTR (Windows and
-Linux) and DH (Linux) source with Standard-compatible P/Invoke declarations.
-No native libraries are packaged by these probes.
+exercise candidate CNG/OpenSSL raw ECDH and the existing CTR and DH sources
+on Windows and Linux with Standard-compatible P/Invoke declarations.
+The Windows DH probe uses the runner's installed OpenSSL DLL by absolute
+path. The loader probe also checks a missing path, wrong architecture, and
+missing export. These runs do not establish production provisioning or
+servicing. No native libraries are packaged by these probes.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.

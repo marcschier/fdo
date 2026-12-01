@@ -23,16 +23,14 @@ internal static partial class Program
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, bool runReplacement, bool useCoseKey, bool useP384Owner,
-        CancellationToken cancellationToken)
+        Uri address, bool runLookup, string? replacementExchange, bool useCoseKey, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
         string phase = "DI";
         try
         {
             using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            ECCurve ownerCurve = useP384Owner ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256;
-            using ECDsa manufacturerKey = ECDsa.Create(ownerCurve);
+            using AsymmetricAlgorithm manufacturerKey = CreateReverseOwnerKey(replacementExchange);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             var authority = new CertificateRequest("CN=FDO Go Device fixture CA", caKey, HashAlgorithmName.SHA256);
             authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -63,18 +61,18 @@ internal static partial class Program
             }
 
             var keys = new FdoPublicKeyCodec();
-            ReadOnlyMemory<byte> manufacturerPublicKey = useCoseKey
-                ? keys.EncodeFdo11CoseKey(manufacturerKey) : keys.Encode(manufacturerKey);
+            ReadOnlyMemory<byte> manufacturerPublicKey = useCoseKey && manufacturerKey is ECDsa ec
+                ? keys.EncodeFdo11CoseKey(ec) : EncodeReverseOwnerKey(manufacturerKey);
             await VerifyGoDeviceCredentialAsync(credentialPath, voucher.DeviceGuid, voucher.EncodedVoucherHeaderTag,
                 voucher.EncodedVoucherHeaderHmac, manufacturerPublicKey, rendezvousInfo,
                 cancellationToken).ConfigureAwait(false);
             Console.WriteLine(
                 "version=101 phase=DI outcome=complete device=go manufacturer=dotnet credential=installed");
-            if (runLookup || runReplacement)
+            if (runLookup || replacementExchange is not null)
             {
-                phase = runReplacement ? "TO2" : "TO1";
+                phase = replacementExchange is not null ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    runReplacement, ownerCurve, cancellationToken).ConfigureAwait(false);
+                    replacementExchange, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -88,15 +86,22 @@ internal static partial class Program
     }
 
     private static async Task RunReverseDeviceLookupAsync(
-        HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original, ECDsa manufacturerKey,
-        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement,
-        ECCurve ownerCurve, CancellationToken cancellationToken)
+        HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original,
+        AsymmetricAlgorithm manufacturerKey, X509Certificate2 trustAnchor, DateTimeOffset now,
+        string credentialPath, string? replacementExchange,
+        CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
-        using ECDsa ownerKey = ECDsa.Create(ownerCurve);
-        FdoTransferredOwnershipVoucher voucher =
-            FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturerKey, ownerKey);
-        ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
+        using AsymmetricAlgorithm ownerKey = CreateReverseOwnerKey(replacementExchange);
+        FdoTransferredOwnershipVoucher voucher = (manufacturerKey, ownerKey) switch
+        {
+            (ECDsa manufacturer, ECDsa ownerSigning) =>
+                FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturer, ownerSigning),
+            (RSA manufacturer, RSA ownerSigning) =>
+                FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(original.EncodedVoucher, manufacturer, ownerSigning),
+            _ => throw new InvalidOperationException("The fixture Owner and Manufacturer key types do not match."),
+        };
+        ReadOnlyMemory<byte> manufacturerPublicKey = EncodeReverseOwnerKey(manufacturerKey);
         var store = new ReverseRegistrationStore();
         var options = new FdoRendezvousServerOptions
         {
@@ -143,10 +148,10 @@ internal static partial class Program
 
         using var resolver = new FdoRendezvousServerSession(options, FdoRendezvousProtocol.DeviceLookup);
         using var resolverBinding = FdoHttpServerSession.ForRendezvous(resolver, MaxMessageSize);
-        if (runReplacement)
+        if (replacementExchange is not null)
         {
             await RunReverseDeviceReplacementAsync(listener, resolverBinding, registered, voucher, ownerKey,
-                ownerCurve, trustAnchor, address, credentialPath, cancellationToken).ConfigureAwait(false);
+                replacementExchange, trustAnchor, address, credentialPath, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -166,18 +171,17 @@ internal static partial class Program
 
     private static async Task RunReverseDeviceReplacementAsync(
         HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
-        FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, ECCurve ownerCurve, X509Certificate2 trustAnchor,
-        Uri address, string credentialPath, CancellationToken cancellationToken)
+        FdoTransferredOwnershipVoucher voucher, AsymmetricAlgorithm ownerKey, string exchange,
+        X509Certificate2 trustAnchor, Uri address, string credentialPath, CancellationToken cancellationToken)
     {
-        using ECDsa replacementKey = ECDsa.Create(ownerCurve);
+        using AsymmetricAlgorithm replacementKey = CreateReverseOwnerKey(exchange);
         var nextAddress = new UriBuilder(address) { Port = address.Port == 8081 ? 8080 : 8081 };
         byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(nextAddress.Uri);
         var commit = new ReverseReplacementCommit();
         using var owner = new Fdo11OwnerReplacementSession(voucher.EncodedVoucher, ownerKey,
             registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck,
-            replacementKey, rendezvousInfo, commit);
+            replacementKey, rendezvousInfo, commit, restrictedReplacementRsa: replacementKey is RSA);
         using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, MaxMessageSize);
-        string exchange = ownerKey.KeySize == 384 ? "ECDH384" : "ECDH256";
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
             ServeLookupAndReplacementAsync,
             token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-kex", exchange, "-cipher", "A128GCM"),
@@ -195,9 +199,10 @@ internal static partial class Program
 
         await VerifyGoDeviceCredentialAsync(credentialPath, persisted.ReplacementDeviceGuid,
             persisted.EncodedVoucherHeaderTag, persisted.EncodedVoucherHeaderHmac,
-            new FdoPublicKeyCodec().Encode(replacementKey), rendezvousInfo, cancellationToken).ConfigureAwait(false);
+            EncodeReverseOwnerKey(replacementKey), rendezvousInfo, cancellationToken).ConfigureAwait(false);
+        string keyType = ownerKey is RSA ? "RSA2048RESTR" : $"P-{ownerKey.KeySize}";
         Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced " +
-            $"device-key=P-256 current-owner-key=P-{ownerKey.KeySize} exchange={exchange}");
+            $"device-key=P-256 current-owner-key={keyType} exchange={exchange}");
 
         async Task<FdoHttpServerResponse> ServeLookupAndReplacementAsync(CancellationToken token)
         {
@@ -214,7 +219,7 @@ internal static partial class Program
     }
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(
-        FdoManufacturerInitializeRequest request, ECDsa manufacturerKey, X509Certificate2 ca,
+        FdoManufacturerInitializeRequest request, AsymmetricAlgorithm manufacturerKey, X509Certificate2 ca,
         ReadOnlyMemory<byte> rendezvousInfo, DateTimeOffset now, bool useCoseKey)
     {
         var reader = new CborReader(request.EncodedDeviceMfgInfo ?? throw new CborContentException("Missing CSR."),
@@ -250,12 +255,32 @@ internal static partial class Program
         leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         using X509Certificate2 certificate = leaf.Create(
             ca, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
-        return useCoseKey
-            ? FdoManufacturerInitializeProposal.CreateFdo11WithCoseKey(
-                ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo)
-            : FdoManufacturerInitializeProposal.CreateFdo11(
-                ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo);
+        return (manufacturerKey, useCoseKey) switch
+        {
+            (ECDsa ec, true) => FdoManufacturerInitializeProposal.CreateFdo11WithCoseKey(
+                ReverseDeviceInfo, ec, [certificate.RawData], rendezvousInfo),
+            (ECDsa ec, false) => FdoManufacturerInitializeProposal.CreateFdo11(
+                ReverseDeviceInfo, ec, [certificate.RawData], rendezvousInfo),
+            (RSA rsa, false) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
+                ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: true),
+            _ => throw new InvalidOperationException("The fixture does not support this Manufacturer key encoding."),
+        };
     }
+
+    private static AsymmetricAlgorithm CreateReverseOwnerKey(string? exchange) => exchange switch
+    {
+        "ASYMKEX2048" => RSA.Create(2048),
+        "ECDH384" => ECDsa.Create(ECCurve.NamedCurves.nistP384),
+        "ECDH256" or null => ECDsa.Create(ECCurve.NamedCurves.nistP256),
+        _ => throw new ArgumentOutOfRangeException(nameof(exchange)),
+    };
+
+    private static ReadOnlyMemory<byte> EncodeReverseOwnerKey(AsymmetricAlgorithm key) => key switch
+    {
+        ECDsa ec => new FdoPublicKeyCodec().Encode(ec),
+        RSA rsa => new FdoPublicKeyCodec().EncodeRsa(rsa, restricted: true),
+        _ => throw new ArgumentOutOfRangeException(nameof(key)),
+    };
 
     private static byte[] EncodeReverseDeviceRendezvous(Uri address)
     {

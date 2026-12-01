@@ -230,7 +230,7 @@ from the FDO 2.0 limitations below.
 | Rendezvous | Non-null `RVPref` needs a decision on who supplies the signed value. Automatic DNS expansion and Device certificate-hash instructions need explicit host destination and TLS trust rules. |
 | Version and Errors | Client selection, no-common-version handling, vendor negotiation, and mixed-version voucher versus session AAD need explicit protocol rules. Other earlier-phase Errors still need a disclosure policy and validated framing. Do not retry an alternate version or encoding on rejection. |
 | Delegated dispositions and trust | `DispDisable` needs host authorization and durable Device deactivation and recovery semantics. NOM and CA Owner need separate trust and identity rules. The offline status interface does not itself authenticate CRL or OCSP evidence. |
-| Platform and interoperability | Windows and macOS lack a verified exact-width DH provider. macOS CCM is unsupported. The configured Go fixture completes one paired onboarding path; this does not establish Base Profile conformance. |
+| Platform and interoperability | Built-in exact-width DH is Linux-only. The Windows OpenSSL test does not qualify a production provider or its servicing. macOS CCM is unsupported. The configured Go fixtures exercise specific wire exchanges, not Base Profile conformance. |
 | Delivery | The preview is for evaluation. A local package or a published preview does not qualify additional protocol or platform behavior. |
 
 [go]: https://github.com/fido-device-onboard/go-fdo/pull/285

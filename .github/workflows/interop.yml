@@ -73,10 +73,10 @@ jobs:
             id: fdo11-replace-reverse
             builder: build-go-peer-v11.sh
             mode: --fdo11-replace-reverse
-          - name: FDO 1.1 upstream Go P-256 Device (.NET P-384 Owner TO2 replacement)
-            id: fdo11-replace-mixed-reverse
+          - name: FDO 1.1 upstream Go Device (.NET RSA Owner TO2 replacement)
+            id: fdo11-replace-rsa-reverse
             builder: build-go-peer-v11.sh
-            mode: --fdo11-replace-mixed-reverse
+            mode: --fdo11-replace-rsa-reverse
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

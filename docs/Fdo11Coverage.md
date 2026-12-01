@@ -114,6 +114,12 @@ macOS managed attempt was canceled before it obtained a runner; the retry
 ran but three loopback tests timed out. A passing forward Go fixture does not establish
 reverse-role, independent bypass, or independent RSA/DH evidence.
 
+The [mixed-curve diagnostic](../interop/README.md#fdo-11-candidate)
+left the Go peer unchanged. A P-256 Go Device reached DI against a P-384
+.NET Manufacturer but failed before TO2. The peer selects SHA-256 from the
+smaller key; the pinned edition specifies SHA-384/HMAC-SHA384 for these
+curves. The paired .NET evidence is unchanged.
+
 At `9681aca`, [managed CI and all six NativeAOT jobs][ec2-ci] passed,
 including the macOS .NET 11 job on its same-commit retry. [All eleven
 Go jobs][ec2-peer] passed at `97d09dd`, whose only difference from
