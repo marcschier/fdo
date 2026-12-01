@@ -132,6 +132,15 @@ public static class FdoOwnershipVoucherTransfer
         ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
             new FdoPublicKeyCodec().EncodeFdo11CoseKey(approvedNewOwnerPublicKey, restricted), FdoProtocolVersion.V11);
 
+    /// <summary>Extends a version-101 RSA-PSS COSE_Key voucher to an approved signing-only Owner.</summary>
+    /// <param name="encodedVoucher">The retained version-101 voucher.</param>
+    /// <param name="currentOwnerSigningKey">The private RSA-PSS key of the current voucher Owner.</param>
+    /// <param name="approvedNewOwnerPublicKey">The approved signing-only public key of the next Owner.</param>
+    public static FdoTransferredOwnershipVoucher ExtendFdo11WithCoseRsaPssKey(
+        ReadOnlyMemory<byte> encodedVoucher, RSA currentOwnerSigningKey, RSA approvedNewOwnerPublicKey) =>
+        ExtendCore(encodedVoucher, currentOwnerSigningKey, null,
+            new FdoPublicKeyCodec().EncodeFdo11RsaPssCoseKey(approvedNewOwnerPublicKey), FdoProtocolVersion.V11);
+
     /// <summary>Restores the first signed voucher prefix for an Owner to whom the Device was returned.</summary>
     /// <remarks>
     /// The host must authorize the exact return, verify that the Device still uses this voucher credential,

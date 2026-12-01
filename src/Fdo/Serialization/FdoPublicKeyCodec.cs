@@ -81,11 +81,11 @@ public sealed class FdoPublicKeyCodec
             throw new NotSupportedException("The FDO public key type is not supported.");
         }
         ulong encoding = ReadUnsigned(reader);
-        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding && keyType != RsaPss)
+        if (_allowFdo11CoseKey && encoding == CoseKeyEncoding)
         {
             ReadOnlyMemory<byte> body = reader.ReadEncodedValue();
             reader.ReadEndArray();
-            return keyType is Rsa2048Restricted or RsaPkcs
+            return keyType is Rsa2048Restricted or RsaPkcs or RsaPss
                 ? DecodeFdo11CoseRsa((int)keyType, copy, body)
                 : DecodeFdo11CoseKey((int)keyType, copy, body);
         }
@@ -215,7 +215,7 @@ public sealed class FdoPublicKeyCodec
             throw new CborContentException("An FDO COSE public key must use the supported EC2 field set.");
         }
 
-        var (advertisedAlgorithm, _) = ReadCosePublicFields(reader, rsa: false);
+        var (advertisedAlgorithm, _) = ReadCosePublicFields(reader, allowKeyTransport: false);
         if (advertisedAlgorithm is int selected && selected != (int)algorithm)
         {
             throw new CborContentException("The COSE key algorithm must match the FDO key type.");
@@ -255,7 +255,8 @@ public sealed class FdoPublicKeyCodec
             : reader.PeekState() == CborReaderState.NegativeInteger &&
                 reader.ReadCborNegativeIntegerRepresentation() == (ulong)(-1 - value);
 
-    private static (int? Algorithm, bool AllowsEncryption) ReadCosePublicFields(CborReader reader, bool rsa)
+    private static (int? Algorithm, bool AllowsEncryption) ReadCosePublicFields(
+        CborReader reader, bool allowKeyTransport)
     {
         ulong? label = ReadCoseLabel(reader);
         if (label == 2)
@@ -287,7 +288,7 @@ public sealed class FdoPublicKeyCodec
             label = ReadCoseLabel(reader);
         }
 
-        bool allowsEncryption = rsa && algorithm is null;
+        bool allowsEncryption = allowKeyTransport && algorithm is null;
         if (label == 4)
         {
             allowsEncryption = ReadCoseKeyOperations(reader, allowsEncryption);
@@ -487,17 +488,36 @@ public sealed class FdoPublicKeyCodec
     /// <summary>Encodes an RSA public key as an FDO 1.1 COSE_Key, without private parameters.</summary>
     /// <param name="key">The independently configured RSA key.</param>
     /// <param name="restricted">Selects RSA2048RESTR instead of RSAPKCS.</param>
-    public ReadOnlyMemory<byte> EncodeFdo11CoseKey(RSA key, bool restricted = false)
+    public ReadOnlyMemory<byte> EncodeFdo11CoseKey(RSA key, bool restricted = false) =>
+        EncodeCoseRsa(key, restricted ? Rsa2048Restricted : RsaPkcs);
+
+    /// <summary>Encodes a signing-only RSA-PSS public key as a version-101 COSE_Key.</summary>
+    /// <param name="key">The independently configured 2048- or 3072-bit RSA key.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11RsaPssCoseKey(RSA key) => EncodeCoseRsa(key, RsaPss);
+
+    private ReadOnlyMemory<byte> EncodeCoseRsa(RSA key, int keyType)
     {
         ArgumentNullException.ThrowIfNull(key);
-        var (_, modulus, exponent) = GetValidatedRsaParameters(key.KeySize, key.ExportParameters(false), restricted);
+        var (_, modulus, exponent) = GetValidatedRsaParameters(
+            key.KeySize, key.ExportParameters(false), keyType == Rsa2048Restricted);
+        bool pss = keyType == RsaPss;
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(3);
-        writer.WriteInt32(restricted ? Rsa2048Restricted : RsaPkcs);
+        writer.WriteInt32(keyType);
         writer.WriteInt32(CoseKeyEncoding);
-        writer.WriteStartMap(3);
+        writer.WriteStartMap(pss ? 5 : 3);
         writer.WriteInt32(1);
         writer.WriteInt32(3);
+        if (pss)
+        {
+            writer.WriteInt32(3);
+            writer.WriteInt32((int)GetPssAlgorithm(key.KeySize));
+            writer.WriteInt32(4);
+            writer.WriteStartArray(1);
+            writer.WriteInt32(2);
+            writer.WriteEndArray();
+        }
+
         writer.WriteInt32(-1);
         writer.WriteByteString(modulus);
         writer.WriteInt32(-2);
@@ -561,7 +581,7 @@ public sealed class FdoPublicKeyCodec
             FdoCoseSignatureAlgorithm algorithm = RequireRsaParameters(key, keyType == Rsa2048Restricted);
             if (pss)
             {
-                algorithm = key.KeySize == 2048 ? FdoCoseSignatureAlgorithm.PS256 : FdoCoseSignatureAlgorithm.PS384;
+                algorithm = GetPssAlgorithm(key.KeySize);
             }
 
             var result = new DecodedKey(keyType, algorithm, encoded, key,
@@ -588,7 +608,8 @@ public sealed class FdoPublicKeyCodec
             throw new CborContentException("An FDO RSA COSE public key must use the RSA public field set.");
         }
 
-        (int? advertisedAlgorithm, bool allowsEncryption) = ReadCosePublicFields(reader, rsa: true);
+        bool pss = keyType == RsaPss;
+        (int? advertisedAlgorithm, bool allowsEncryption) = ReadCosePublicFields(reader, allowKeyTransport: !pss);
         byte[] modulus = ReadCoseRsaInteger(reader, -1, 384);
         byte[] exponent = ReadCoseRsaInteger(reader, -2, modulus.Length);
         if (reader.PeekState() != CborReaderState.EndMap)
@@ -609,6 +630,11 @@ public sealed class FdoPublicKeyCodec
         {
             key.ImportParameters(new RSAParameters { Modulus = modulus, Exponent = exponent });
             FdoCoseSignatureAlgorithm algorithm = RequireRsaParameters(key, keyType == Rsa2048Restricted);
+            if (pss)
+            {
+                algorithm = GetPssAlgorithm(key.KeySize);
+            }
+
             if (advertisedAlgorithm is int selected && selected != (int)algorithm)
             {
                 throw new CborContentException("The RSA COSE key algorithm does not match the FDO key.");
@@ -646,6 +672,9 @@ public sealed class FdoPublicKeyCodec
 
     private static FdoCoseSignatureAlgorithm RequireRsaParameters(RSA key, bool restricted) =>
         GetValidatedRsaParameters(key.KeySize, key.ExportParameters(false), restricted).Algorithm;
+
+    private static FdoCoseSignatureAlgorithm GetPssAlgorithm(int keySize) =>
+        keySize == 2048 ? FdoCoseSignatureAlgorithm.PS256 : FdoCoseSignatureAlgorithm.PS384;
 
     private static (FdoCoseSignatureAlgorithm Algorithm, byte[] Modulus, byte[] Exponent) GetValidatedRsaParameters(
         int keySize, RSAParameters parameters, bool restricted)

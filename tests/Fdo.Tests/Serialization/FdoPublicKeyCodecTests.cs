@@ -31,6 +31,40 @@ public sealed class FdoPublicKeyCodecTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task Fdo11RsaPssCoseKeyRejectsIncompatibleAlgorithmsAndOperations(bool declareEncryption)
+    {
+        using RSA rsa = RSA.Create(2048);
+        var codec = new FdoPublicKeyCodec(allowFdo11CoseKey: true);
+        byte[] incompatible = AddCoseMetadata(codec.EncodeFdo11CoseKey(rsa), 1, writer =>
+        {
+            if (declareEncryption)
+            {
+                writer.WriteInt32(4);
+                writer.WriteStartArray(2);
+                writer.WriteInt32(2);
+                writer.WriteInt32(3);
+                writer.WriteEndArray();
+            }
+            else
+            {
+                writer.WriteInt32(3);
+                writer.WriteInt32((int)FdoCoseSignatureAlgorithm.RS256);
+            }
+        });
+        incompatible[1] = FdoPublicKeyCodec.RsaPss;
+
+        await Assert.That(Throws<CborContentException>(() =>
+        {
+            using FdoPublicKeyCodec.DecodedKey rejected = codec.Decode(incompatible);
+        })).IsTrue();
+        using FdoPublicKeyCodec.DecodedKey key = codec.Decode(codec.EncodeFdo11RsaPssCoseKey(rsa));
+        await Assert.That(key.Algorithm).IsEqualTo(FdoCoseSignatureAlgorithm.PS256);
+        await Assert.That(Throws<CryptographicException>(() => _ = key.RsaKeyTransportPublicKey)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task Fdo11RsaCertificateRetainsTheLeafAndHonorsEnciphermentUsage(bool encipherment)
     {
         using RSA rsa = RSA.Create(2048);

@@ -155,6 +155,12 @@ the single-certificate byte string in an earlier diagnostic. This
 evidence does not extend to RSA-PSS, RSA COSE_Key or RSA Owner TO2.
 All thirteen [peer jobs][rsa-chain-matrix] passed at this commit.
 
+At `0669f7c`, [Linux managed CI][coap-ci] checked that version-101 Device
+discovery preserves CoAP over TCP and UDP and that signed TO1 redirects
+retain CoAP and secure CoAP as separate Owner transport identifiers.
+These routes require a host-supplied transport. The [13 peer regressions][coap-peer]
+do not establish a CoAP exchange.
+
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
 processes and interrupts replacement after staging, activation, Owner
@@ -271,6 +277,8 @@ servicing, other platforms, or production bindings.
 [rsa-chain-ci]: https://github.com/marcschier/fdo/actions/runs/46487776692
 [rsa-chain-peer]: https://github.com/marcschier/fdo/actions/runs/46487766314/job/142091838583
 [rsa-chain-matrix]: https://github.com/marcschier/fdo/actions/runs/46487766314
+[coap-ci]: https://github.com/marcschier/fdo/actions/runs/46604195178/job/142492690557
+[coap-peer]: https://github.com/marcschier/fdo/actions/runs/46604185724
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034

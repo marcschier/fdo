@@ -163,6 +163,11 @@ provider. The library never uses an RSA-PSS key for OAEP. If the current
 Owner uses RSA-PSS and the replacement key is RSA, the replacement
 retains RSA-PSS unless the host explicitly selects RSA2048RESTR.
 
+Use `CreateFdo11WithCoseRsaPssKey` and `ExtendFdo11WithCoseRsaPssKey`
+for a voucher using RSA-PSS COSE_Key throughout. The key permits
+signature verification only. The library rejects declarations that
+allow key transport or identify a different signature algorithm.
+
 For a version-101 RSA Owner certificate, use
 `CreateFdo11WithRsaOwnerCertificateChain` and `ExtendFdo11WithRsaCertificateChain`.
 If the leaf has a Key Usage extension, it must permit digital signatures.
