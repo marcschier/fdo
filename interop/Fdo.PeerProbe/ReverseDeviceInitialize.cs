@@ -23,7 +23,8 @@ internal static partial class Program
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, bool runReplacement, bool useCoseKey, CancellationToken cancellationToken)
+        Uri address, bool runLookup, bool runReplacement, bool useCoseKey, bool useP384Owner,
+        CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
         string phase = "DI";
@@ -72,7 +73,7 @@ internal static partial class Program
             {
                 phase = runReplacement ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    runReplacement, cancellationToken).ConfigureAwait(false);
+                    runReplacement, useP384Owner, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -87,11 +88,11 @@ internal static partial class Program
 
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original, ECDsa manufacturerKey,
-        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement,
+        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement, bool useP384Owner,
         CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
-        using ECDsa ownerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa ownerKey = ECDsa.Create(useP384Owner ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
         FdoTransferredOwnershipVoucher voucher =
             FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturerKey, ownerKey);
         ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
@@ -175,9 +176,10 @@ internal static partial class Program
             registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck,
             replacementKey, rendezvousInfo, commit);
         using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner, MaxMessageSize);
+        string exchange = ownerKey.KeySize == 384 ? "ECDH384" : "ECDH256";
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
             ServeLookupAndReplacementAsync,
-            token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-kex", "ECDH256", "-cipher", "A128GCM"),
+            token => RunGoPeerAsync(token, "client", "-blob", credentialPath, "-kex", exchange, "-cipher", "A128GCM"),
             cancellationToken).ConfigureAwait(false);
         FdoOwnerReplacementCommit persisted = commit.Voucher
             ?? throw new InvalidOperationException("The .NET Owner did not commit a replacement voucher.");
@@ -193,7 +195,8 @@ internal static partial class Program
         await VerifyGoDeviceCredentialAsync(credentialPath, persisted.ReplacementDeviceGuid,
             persisted.EncodedVoucherHeaderTag, persisted.EncodedVoucherHeaderHmac,
             new FdoPublicKeyCodec().Encode(replacementKey), rendezvousInfo, cancellationToken).ConfigureAwait(false);
-        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced");
+        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced " +
+            $"device-key=P-256 current-owner-key=P-{ownerKey.KeySize} exchange={exchange}");
 
         async Task<FdoHttpServerResponse> ServeLookupAndReplacementAsync(CancellationToken token)
         {
