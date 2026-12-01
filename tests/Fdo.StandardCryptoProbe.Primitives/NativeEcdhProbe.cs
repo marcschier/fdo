@@ -12,7 +12,9 @@ namespace Fdo.StandardCryptoProbe;
 [UnsupportedOSPlatform("browser")]
 internal static class NativeEcdhProbe
 {
-    public static (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerPoint, byte[] peerSpki)
+    public static (byte[] LocalPoint, byte[] Secret) Derive(
+        int width, byte[] peerPoint, byte[] peerSpki,
+        (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null)
     {
         if (width is not (32 or 48) || peerPoint.Length != (2 * width))
         {
@@ -21,12 +23,12 @@ internal static class NativeEcdhProbe
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            return Cng.Derive(width, peerPoint);
+            return Cng.Derive(width, peerPoint, testVector);
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            return OpenSsl.Derive(width, peerSpki);
+            return OpenSsl.Derive(width, peerSpki, testVector?.Pkcs8);
         }
 
         throw new PlatformNotSupportedException("The native ECDH probe covers Windows and Linux only.");
@@ -36,16 +38,15 @@ internal static class NativeEcdhProbe
     {
         private const string Library = "bcrypt.dll";
 
-        public static (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerPoint)
+        public static (byte[] LocalPoint, byte[] Secret) Derive(
+            int width, byte[] peerPoint, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
         {
             Check(BCryptOpenAlgorithmProvider(out Algorithm provider, width == 32 ? "ECDH_P256" : "ECDH_P384",
                 null, 0), "open the ECDH provider");
             using (provider)
             {
-                Check(BCryptGenerateKeyPair(provider, out Key local, width * 8, 0), "generate the ephemeral key");
-                using (local)
+                using (Key local = CreateLocalKey(provider, width, testVector))
                 {
-                    Check(BCryptFinalizeKeyPair(local, 0), "finalize the ephemeral key");
                     byte[] localBlob = new byte[8 + peerPoint.Length];
                     Check(BCryptExportKey(local, IntPtr.Zero, "ECCPUBLICBLOB", localBlob, localBlob.Length,
                         out int blobLength, 0), "export only the public point");
@@ -87,6 +88,42 @@ internal static class NativeEcdhProbe
                         }
                     }
                 }
+            }
+        }
+
+        private static Key CreateLocalKey(
+            Algorithm provider, int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
+        {
+            if (testVector is { } vector)
+            {
+                var blob = new byte[8 + (3 * width)];
+                BinaryPrimitives.WriteUInt32LittleEndian(blob, width == 32 ? 0x324B4345U : 0x344B4345U);
+                BinaryPrimitives.WriteUInt32LittleEndian(blob.AsSpan(4), (uint)width);
+                vector.Point.CopyTo(blob.AsSpan(8, 2 * width));
+                vector.Scalar.CopyTo(blob.AsSpan(8 + (2 * width)));
+                try
+                {
+                    int status = BCryptImportKeyPair(
+                        provider, IntPtr.Zero, "ECCPRIVATEBLOB", out Key key, blob, blob.Length, 0);
+                    Check(status, "import the fixture key");
+                    return key;
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(blob);
+                }
+            }
+
+            Check(BCryptGenerateKeyPair(provider, out Key local, width * 8, 0), "generate the ephemeral key");
+            try
+            {
+                Check(BCryptFinalizeKeyPair(local, 0), "finalize the ephemeral key");
+                return local;
+            }
+            catch
+            {
+                local.Dispose();
+                throw;
             }
         }
 
@@ -163,14 +200,9 @@ internal static class NativeEcdhProbe
     {
         private const string Library = "libcrypto.so.3";
 
-        public static unsafe (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerSpki)
+        public static unsafe (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerSpki, byte[]? testPkcs8)
         {
-            using Context generator = EVP_PKEY_CTX_new_from_name(IntPtr.Zero, "EC", IntPtr.Zero);
-            Check(generator.IsInvalid ? 0 : 1, "open the EC provider");
-            Check(EVP_PKEY_keygen_init(generator), "initialize key generation");
-            Check(EVP_PKEY_CTX_set_group_name(generator, width == 32 ? "prime256v1" : "secp384r1"), "select the group");
-            Check(EVP_PKEY_generate(generator, out Key local), "generate the ephemeral key");
-            using (local)
+            using (Key local = CreateLocalKey(width, testPkcs8))
             {
                 byte[] point = new byte[1 + (2 * width)];
                 Check(EVP_PKEY_get_octet_string_param(local, "pub", point, (nuint)point.Length, out nuint pointLength),
@@ -212,6 +244,33 @@ internal static class NativeEcdhProbe
                     return (point.AsSpan(1).ToArray(), secret);
                 }
             }
+        }
+
+        private static unsafe Key CreateLocalKey(int width, byte[]? testPkcs8)
+        {
+            if (testPkcs8 is not null)
+            {
+                fixed (byte* encoded = testPkcs8)
+                {
+                    byte* cursor = encoded;
+                    Key key = d2i_AutoPrivateKey(IntPtr.Zero, ref cursor, testPkcs8.Length);
+                    if (key.IsInvalid || cursor - encoded != testPkcs8.Length)
+                    {
+                        key.Dispose();
+                        throw new CryptographicException("OpenSSL could not import the test key in full.");
+                    }
+
+                    return key;
+                }
+            }
+
+            using Context generator = EVP_PKEY_CTX_new_from_name(IntPtr.Zero, "EC", IntPtr.Zero);
+            Check(generator.IsInvalid ? 0 : 1, "open the EC provider");
+            Check(EVP_PKEY_keygen_init(generator), "initialize key generation");
+            string curve = width == 32 ? "prime256v1" : "secp384r1";
+            Check(EVP_PKEY_CTX_set_group_name(generator, curve), "select the group");
+            Check(EVP_PKEY_generate(generator, out Key local), "generate the ephemeral key");
+            return local;
         }
 
         private static void Check(int status, string operation)
@@ -270,6 +329,10 @@ internal static class NativeEcdhProbe
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static extern unsafe Key d2i_PUBKEY(IntPtr key, ref byte* input, nint length);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern unsafe Key d2i_AutoPrivateKey(IntPtr key, ref byte* input, nint length);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
