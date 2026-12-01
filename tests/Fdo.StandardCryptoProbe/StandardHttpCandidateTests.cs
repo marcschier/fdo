@@ -6,8 +6,12 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +22,7 @@ namespace Fdo.StandardCryptoProbe;
 [UnsupportedOSPlatform("browser")]
 public sealed class StandardHttpCandidateTests
 {
+    private const string TlsHost = "fdo-standard-probe.invalid";
     private static readonly byte[] s_postBody = [0x82, 0x01, 0x02];
 
     [Test]
@@ -33,7 +38,7 @@ public sealed class StandardHttpCandidateTests
         using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
         {
             await using var stream = new NetworkStream(peer);
-            await VerifyRequestAsync(stream, deadline.Token);
+            await VerifyRequestAsync(stream, expectedAuthority: null, deadline.Token);
         }
 
         await RequireFailureAsync<HttpRequestException>(sending);
@@ -55,7 +60,7 @@ public sealed class StandardHttpCandidateTests
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var connection = new NetworkStream(peer);
-        await VerifyRequestAsync(connection, deadline.Token);
+        await VerifyRequestAsync(connection, expectedAuthority: null, deadline.Token);
         if (sendHeaders)
         {
             await connection.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n"u8.ToArray(), deadline.Token);
@@ -78,10 +83,162 @@ public sealed class StandardHttpCandidateTests
         await Assert.That(listener.Pending()).IsFalse();
     }
 
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows | TUnit.Core.Enums.OS.Linux)]
+    public async Task BoundTlsUsesDnsNameAndHttp11OnTheApprovedIp()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using X509Certificate2 root = CreateAuthority("FDO Standard TLS test root");
+        using X509Certificate2 certificate = CreateTlsCertificate(root);
+        IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
+        string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, deadline.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var tls = new SslStream(new NetworkStream(peer));
+        string? serverName = null;
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ApplicationProtocols = [SslApplicationProtocol.Http11],
+            ServerCertificateSelectionCallback = (_, host) =>
+            {
+                serverName = host;
+                return certificate;
+            },
+        }, deadline.Token);
+
+        await VerifyRequestAsync(tls, authority, deadline.Token);
+        await request;
+        await Assert.That(serverName).IsEqualTo(TlsHost);
+        await Assert.That(tls.NegotiatedApplicationProtocol).IsEqualTo(SslApplicationProtocol.Http11);
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments("wrong-name")]
+    [Arguments("wrong-root")]
+    [Arguments("http2-only")]
+    [Arguments("no-alpn")]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows | TUnit.Core.Enums.OS.Linux)]
+    public async Task BoundTlsRejectsNameRootOrAlpnMismatchBeforeSending(string fault)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using X509Certificate2 root = CreateAuthority("FDO Standard TLS test root");
+        using X509Certificate2 otherRoot = CreateAuthority("Unrelated TLS test root");
+        using X509Certificate2 certificate = CreateTlsCertificate(root);
+        IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
+        string target = fault == "wrong-name" ? "other-standard-probe.invalid" : TlsHost;
+        string authority = FormattableString.Invariant($"{target}:{endpoint.Port}");
+        Task request = SendTlsPostAsync(endpoint, target, authority, fault == "wrong-root" ? otherRoot : root,
+            deadline.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var tls = new SslStream(new NetworkStream(peer));
+        bool handshakeSucceeded = false;
+        try
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ApplicationProtocols = fault switch
+                {
+                    "http2-only" => [SslApplicationProtocol.Http2],
+                    "no-alpn" => null,
+                    _ => [SslApplicationProtocol.Http11],
+                },
+                ServerCertificate = certificate,
+            }, deadline.Token);
+            handshakeSucceeded = true;
+        }
+        catch (AuthenticationException)
+        {
+            // Either endpoint can report the TLS alert before a stream is established.
+        }
+
+        await RequireFailureAsync<AuthenticationException>(request);
+        if (handshakeSucceeded)
+        {
+            int applicationBytes = await tls.ReadAsync(new byte[1].AsMemory(), deadline.Token);
+            await Assert.That(applicationBytes).IsEqualTo(0);
+        }
+
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows | TUnit.Core.Enums.OS.Linux)]
+    public async Task BoundTlsCancelsAfterClientHelloWithoutAnotherConnection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        using X509Certificate2 root = CreateAuthority("FDO Standard TLS test root");
+        IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
+        string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, cancellation.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var connection = new NetworkStream(peer);
+        byte[] recordType = new byte[1];
+        await connection.ReadExactlyAsync(recordType, deadline.Token);
+        await Assert.That(recordType[0]).IsEqualTo((byte)0x16);
+        await cancellation.CancelAsync();
+        await RequireFailureAsync<OperationCanceledException>(request.WaitAsync(deadline.Token));
+        await Assert.That(deadline.IsCancellationRequested).IsFalse();
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    private static async Task SendTlsPostAsync(
+        IPEndPoint endpoint, string targetHost, string authority, X509Certificate2 trustedRoot, CancellationToken token)
+    {
+        var policy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck,
+            DisableCertificateDownloads = true,
+        };
+        policy.CustomTrustStore.Add(trustedRoot);
+        policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+        await using SslStream tls = await StandardHttpCandidate.OpenBoundHttp11Async(
+            endpoint, targetHost, new SslClientAuthenticationOptions { CertificateChainPolicy = policy }, token);
+        byte[] headers = Encoding.ASCII.GetBytes("POST /fdo/101/msg/30 HTTP/1.1\r\n" +
+            $"Host: {authority}\r\nContent-Length: 3\r\nContent-Type: application/cbor\r\n\r\n");
+        await tls.WriteAsync(headers, token);
+        await tls.WriteAsync(s_postBody, token);
+    }
+
+    private static X509Certificate2 CreateAuthority(string name)
+    {
+        using RSA key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+    }
+
+    private static X509Certificate2 CreateTlsCertificate(X509Certificate2 root)
+    {
+        using RSA key = RSA.Create(2048);
+        var request = new CertificateRequest($"CN={TlsHost}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(TlsHost);
+        request.CertificateExtensions.Add(names.Build());
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 leaf = request.Create(root, now.AddHours(-1), now.AddHours(1), [1]);
+        return leaf.CopyWithPrivateKey(key);
+    }
+
     private static HttpRequestMessage CreatePost(TcpListener listener) =>
         StandardHttpCandidate.CreatePost(new Uri($"http://{listener.LocalEndpoint}/fdo/101/msg/30"), s_postBody);
 
-    private static async Task VerifyRequestAsync(NetworkStream stream, CancellationToken token)
+    private static async Task VerifyRequestAsync(Stream stream, string? expectedAuthority, CancellationToken token)
     {
         byte[] header = new byte[4096];
         int length = 0;
@@ -101,6 +258,11 @@ public sealed class StandardHttpCandidateTests
         await Assert.That(fields.StartsWith("POST /fdo/101/msg/30 HTTP/1.1\r\n", StringComparison.Ordinal)).IsTrue();
         await Assert.That(fields.Contains("\r\nContent-Length: 3\r\n", StringComparison.OrdinalIgnoreCase)).IsTrue();
         await Assert.That(fields.Contains("\r\nExpect:", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        if (expectedAuthority is not null)
+        {
+            await Assert.That(fields.Contains($"\r\nHost: {expectedAuthority}\r\n", StringComparison.Ordinal)).IsTrue();
+        }
+
         byte[] body = new byte[s_postBody.Length];
         await stream.ReadExactlyAsync(body, token);
         await Assert.That(body.AsSpan().SequenceEqual(s_postBody)).IsTrue();
