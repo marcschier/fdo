@@ -78,7 +78,13 @@ jobs:
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'fdo-standard-crypto.txt'
           $env:FDO_STANDARD_CRYPTO_REPORT = $report
-          dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release
+          $properties = @()
+          if (!$IsMacOS) {
+            $ctrSource = Join-Path $env:RUNNER_TEMP 'FdoAesCtr.Probe.cs'
+            ./eng/Write-StandardCtrProbeSource.ps1 -OutputPath $ctrSource
+            $properties += "-p:FdoPortableCtrProbeSource=$ctrSource"
+          }
+          dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Content -LiteralPath $report -ErrorAction Stop
           Get-Content -LiteralPath "$report.bc" -ErrorAction Stop

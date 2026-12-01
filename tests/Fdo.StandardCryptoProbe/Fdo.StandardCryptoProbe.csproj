@@ -16,6 +16,7 @@
                       Aliases="PortablePrimitives" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCbcTests.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCtrTests.cs" Condition="'$(FdoPortableCtrProbeSource)' != ''" />
     <Compile Include="..\Fdo.Tests\Transport\FdoSocketConnectTests.cs" />
   </ItemGroup>
 </Project>
