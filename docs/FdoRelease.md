@@ -68,8 +68,9 @@ OpenSSL client tests that policy inside the native TLS handshake on
 Windows x64 and Linux x64 and ARM64. It sends one HTTP/1.1 POST to an
 approved loopback address and checks response-start cancellation and
 TLS close notifications without replay. The runner's Windows DLLs are
-not shipped or approved for deployment. These tests do not qualify
-HTTP response parsing or a production HTTPS path.
+not shipped or approved for deployment. The test-only response reader
+also checks bounded fixed-length and chunked responses. It supports a
+subset of HTTP/1.1 and does not qualify the production HTTPS path.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed

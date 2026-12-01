@@ -464,8 +464,17 @@ Windows deployment has an approved source or patch owner for either DLL.
 The standalone validators cannot enforce this policy inside `SslStream`. In .NET 8,
 [`SslStream` evaluates the certificate before invoking the validation
 callback][net8-ssl-callback-order]. Installing either verifier as a callback
-alone would not suppress that earlier validation. The native probes
-do not qualify full HTTP response framing or a production transport.
+alone would not suppress that earlier validation.
+
+The [bounded response reader][standard-native-http-framing] ran over the
+same native TLS path on Windows x64, Linux x64 and Linux ARM64. It read
+complete `Content-Length` and single `chunked` responses, preserving the
+status, FDO headers and exact CBOR bytes. It rejected duplicate lengths,
+mixed length and transfer coding, an oversized declared body, and
+truncation in both body formats. No case opened a second connection.
+This reader is test-only. It does not accept informational responses,
+close-delimited bodies, content encodings, chunk extensions or trailers,
+and does not qualify the production HTTP transport.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -665,6 +674,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-private-tls]: https://github.com/marcschier/fdo/actions/runs/46742003553
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
+[standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
