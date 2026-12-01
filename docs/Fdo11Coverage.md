@@ -333,12 +333,22 @@ constant-time DH requirement. The smoke did not qualify DH or either EPID
 variant.
 
 Bouncy Castle is approved for review as a CCM/CTR provider only for the
-`netstandard2.1` asset. Keep the existing .NET 10/11 implementations. The
-tested Standard asset's [software AES engine][bc-aes] uses secret-indexed
-tables. Before adopting it, verify a provider path that avoids that
-engine, and check key and scratch-buffer lifetime in both modes. Raw ECDH,
-finite-field DH, and EPID are not part of this approval. No dependency or
-native binding has been added.
+`netstandard2.1` asset. The [test-only .NET 8 probe][standard-bc-probe]
+resolved the package's .NET 6 asset on Windows and Linux x64 and verified
+that it selected AES-NI. The candidate matched platform CCM for both
+key sizes and both FDO nonce lengths, rejected altered tags, and matched
+NIST CTR vectors through a partial block for both key sizes.
+
+The [software AES engine][bc-aes] uses secret-indexed tables. The probe
+does not pass it a key. The candidate's [key parameter][bc-key] owns a
+managed copy, and its [AES-NI engine][bc-x64-aes] retains managed round
+keys without a public clear or dispose operation. The [CCM packet
+path][bc-ccm] clears temporary plaintext and only copies it out after
+checking the tag. The [CTR mode][bc-ctr] increments the full counter
+block, so FDO would still need to enforce its 32-bit counter limit.
+These results do not qualify production adoption. Bouncy Castle is
+referenced only from the isolated probe; no production dependency or
+binding has been added.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -350,6 +360,15 @@ the current Linux implementation's explicit constant-time exponentiation
 entry point for public values and padded EVP agreement. It did not measure
 end-to-end timing, settle 1.1 wire encoding, or qualify OpenSSL distribution,
 servicing, other platforms, or production bindings.
+
+The [OpenSSL 3.5.9 DH provider][openssl-dh-provider] uses padded secret
+output when requested. Its [DH implementation][openssl-dh-key] marks
+the private exponent for the [constant-time Montgomery
+path][openssl-bn-exp]. This is source evidence for the built-in provider,
+not an end-to-end timing claim. OpenSSL publishes
+[Apache-2.0 source and the 3.5 LTS lifecycle][openssl-source].
+The probe does not establish who supplies, verifies, and services the
+Windows and macOS binaries for `Fdo`.
 
 [spec]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html
 [version]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#FIDOIOTVersion
@@ -393,6 +412,7 @@ servicing, other platforms, or production bindings.
 [standard-bodies]: https://github.com/marcschier/fdo/actions/runs/46622081935/job/142554189713
 [standard-portable-fixes]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555445755
 [standard-aes-probe]: https://github.com/marcschier/fdo/actions/runs/46626470508
+[standard-bc-probe]: https://github.com/marcschier/fdo/actions/runs/46627005957
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
@@ -410,6 +430,14 @@ servicing, other platforms, or production bindings.
 [ec2-peer]: https://github.com/marcschier/fdo/actions/runs/46446828807
 [bcl-crypto]: https://github.com/dotnet/runtime/blob/v10.0.15/src/libraries/Microsoft.Bcl.Cryptography/src/Microsoft.Bcl.Cryptography.csproj
 [bc]: https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
+[bc-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/parameters/KeyParameter.cs
+[bc-x64-aes]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/engines/AesEngine_X86.cs
+[bc-ccm]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/modes/CcmBlockCipher.cs
+[bc-ctr]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/modes/SicBlockCipher.cs
+[openssl-source]: https://openssl-library.org/source/
+[openssl-dh-provider]: https://github.com/openssl/openssl/blob/openssl-3.5.9/providers/implementations/exchange/dh_exch.c
+[openssl-dh-key]: https://github.com/openssl/openssl/blob/openssl-3.5.9/crypto/dh/dh_key.c
+[openssl-bn-exp]: https://github.com/openssl/openssl/blob/openssl-3.5.9/crypto/bn/bn_exp.c
 [bc-dh]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/agreement/DHBasicAgreement.cs
 [bc-dh-key]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/crypto/generators/DHKeyGeneratorHelper.cs
 [bc-bigint]: https://github.com/bcgit/bc-csharp/blob/4007498b13582d90ee1eda5d9920c324428b98b3/crypto/src/math/BigInteger.cs
