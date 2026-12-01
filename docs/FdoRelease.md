@@ -49,6 +49,12 @@ environment. For NuGet.org, configure a [Trusted Publishing policy] for
 to publish `Fdo`. The first release needs permission to publish a new package.
 Set the `NUGET_USER` secret to the NuGet.org profile name, not an email address.
 
+Before asking to merge or tag, dispatch **CI** on the exact candidate
+with `qualify_release_candidate` enabled. This runs the three-asset
+inspection and the .NET 8 consumer without publishing. Repeat it on
+the merged commit. Only an upload from a successful tagged CI run
+can be staged.
+
 1. Run **Check Fdo release version availability** with the candidate version.
    The workflow only reads. An inaccessible feed or API is not evidence that
    the version is available. After approval, push a new version tag for a

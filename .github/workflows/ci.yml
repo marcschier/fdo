@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      qualify_release_candidate:
+        description: Require all three assets and run the standalone .NET 8 package consumer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -107,9 +112,12 @@ jobs:
           ./eng/Invoke-NativeSmoke.ps1 -Directory $output -Rid $env:RID
 
   release-artifact:
-    name: Qualify tagged release artifact
+    name: Qualify release artifact
     needs: [managed, native]
-    if: github.repository == 'marcschier/fdo' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.repository == 'marcschier/fdo' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.qualify_release_candidate))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -125,22 +133,25 @@ jobs:
             8.0.x
             10.0.404
             11.0.100
-      - name: Pack and verify the tagged version
+      - name: Pack and verify the candidate
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
-          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?$') {
-            throw 'Invalid release tag.'
+          $version = $null
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?$') {
+              throw 'Invalid release tag.'
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE) { throw 'The tagged commit must be in main.' }
+            $version = $tag.Substring(1)
           }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE) { throw 'The tagged commit must be in main.' }
           dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $version = $env:TAG.Substring(1)
           ./eng/Test-Package.ps1 -Directory bin/packages -ExpectedVersion $version `
             -ExpectedCommit $env:GITHUB_SHA -RequireStandard
-          ./eng/Test-StandardPackageConsumer.ps1 -Package "bin/packages/Fdo.$version.nupkg" `
+          $package = Get-ChildItem -LiteralPath bin/packages -File -Filter 'Fdo.*.nupkg'
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
           $files = Get-ChildItem -LiteralPath bin/packages -File -Filter '*.*nupkg' | Sort-Object Name
           $hashes = foreach ($file in $files) {
