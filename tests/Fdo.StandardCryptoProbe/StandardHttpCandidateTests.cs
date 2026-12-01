@@ -161,8 +161,16 @@ public sealed class StandardHttpCandidateTests
         await RequireFailureAsync<AuthenticationException>(request);
         if (handshakeSucceeded)
         {
-            int applicationBytes = await tls.ReadAsync(new byte[1].AsMemory(), deadline.Token);
-            await Assert.That(applicationBytes).IsEqualTo(0);
+            try
+            {
+                int applicationBytes = await tls.ReadAsync(new byte[1].AsMemory(), deadline.Token);
+                await Assert.That(applicationBytes).IsEqualTo(0);
+            }
+            catch (IOException ex) when (
+                ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
+            {
+                // Schannel can reset rather than send an orderly TLS close after the client rejects.
+            }
         }
 
         await Assert.That(listener.Pending()).IsFalse();
