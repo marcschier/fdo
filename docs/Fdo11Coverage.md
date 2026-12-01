@@ -486,6 +486,16 @@ fixture verified the voucher HMAC, persistence before credential
 installation, and `Done` on both roles. This checks DI composition;
 it does not run the FDO protocol from a packed Standard assembly.
 
+The [protected replacement fixture][standard-native-to2] then exercised
+the .NET 11 FDO 1.1 Device and Owner over the same Standard transport
+on all three hosts. DI, TO0 and TO1 set up the credential and signed
+redirect over TCP. TO2 used the signed HTTPS destination, kept the
+HTTP authority and session token, and sent a protected `Done`. The
+Owner committed once before handing off `Done2`. The Device
+authenticated `Done2` and exposed a new credential whose GUID,
+voucher header and HMAC matched the Owner's commit. The same run
+passed both DI controls. This does not qualify a packed Standard FDO DLL.
+
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
 matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
@@ -686,6 +696,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
+[standard-native-to2]: https://github.com/marcschier/fdo/actions/runs/46746422347
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
