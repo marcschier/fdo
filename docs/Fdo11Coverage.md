@@ -294,8 +294,15 @@ raw ECDH, certificate chain policy and CRL loading, AES-CBC one-shot APIs,
 and `SocketsHttpHandler` and related HTTP APIs. The portable CBC branch
 uses the platform `Aes` transform with PKCS#7 and clears temporary key and
 input copies. The [follow-up compile][standard-portable-fixes] no longer
-reports CBC errors. The modern one-shot paths are unchanged. Standard
-still needs runtime evidence for CBC.
+reports CBC errors. The modern one-shot paths are unchanged.
+
+The [source-linked Standard AES probe][standard-aes-probe] ran 28 cases
+on .NET 8.0.34 per runner. It loaded a separate `netstandard2.1` assembly
+built from the production primitive sources. AES-CBC and AES-GCM passed on
+Windows x64, Linux x64 and macOS ARM64. AES-CCM passed on Windows and
+Linux; on macOS, the runtime reported CCM unavailable and the probe
+verified that the portable code rejected the operation. This does not
+qualify a replacement CCM provider, a full FDO exchange, or the package.
 
 For CA distribution, the portable CRL reader checks the DER
 `CertificateList` structure and exact input boundary without verifying
@@ -385,6 +392,7 @@ servicing, other platforms, or production bindings.
 [standard-compile]: https://github.com/marcschier/fdo/actions/runs/46611138344/job/142516395566
 [standard-bodies]: https://github.com/marcschier/fdo/actions/runs/46622081935/job/142554189713
 [standard-portable-fixes]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555445755
+[standard-aes-probe]: https://github.com/marcschier/fdo/actions/runs/46626470508
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
