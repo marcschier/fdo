@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -20,12 +21,21 @@ internal static class LinuxPrivateTlsProbe
     private const int VerifyPeer = 1;
     private const int WantRead = 2;
     private const int WantWrite = 3;
+    private const int ZeroReturn = 6;
     private const int SetServerName = 55;
     private const int SetMinimumProtocol = 123;
     private const int Tls12 = 0x0303;
 
-    public static async Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
-        Action beforeWrite, Task? received, CancellationToken token)
+    public static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+        Action beforeWrite, Task? received, CancellationToken token) =>
+        ExchangeAsync(endpoint, targetHost, root, request, beforeWrite, received, null, false, token);
+
+    public static Task<int> ExchangeFirstByteAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+        Action responseBlocked, CancellationToken token) =>
+        ExchangeAsync(endpoint, targetHost, root, request, null, null, responseBlocked, true, token);
+
+    private static async Task<int> ExchangeAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+        Action? beforeWrite, Task? received, Action? responseBlocked, bool readResponse, CancellationToken token)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
@@ -58,7 +68,7 @@ internal static class LinuxPrivateTlsProbe
             Require(SSL_get_verify_result(tls) == 0, "validate the exclusive-root chain");
             Require(NegotiatedHttp11(tls), "negotiate explicit HTTP/1.1 before writing");
             token.ThrowIfCancellationRequested();
-            beforeWrite();
+            beforeWrite?.Invoke();
             GCHandle buffer = GCHandle.Alloc(request, GCHandleType.Pinned);
             try
             {
@@ -76,6 +86,16 @@ internal static class LinuxPrivateTlsProbe
             {
                 await received.ConfigureAwait(false);
             }
+
+            if (!readResponse)
+            {
+                return -1;
+            }
+
+            var response = new byte[1];
+            int count = await RunAsync(socket, tls, () => SSL_read(tls, response, response.Length), token,
+                readResponse: true, responseBlocked: responseBlocked).ConfigureAwait(false);
+            return count == 0 ? -1 : response[0];
         }
         finally
         {
@@ -88,7 +108,8 @@ internal static class LinuxPrivateTlsProbe
         }
     }
 
-    private static async Task<int> RunAsync(Socket socket, nint tls, Func<int> operation, CancellationToken token)
+    private static async Task<int> RunAsync(Socket socket, nint tls, Func<int> operation,
+        CancellationToken token, bool readResponse = false, Action? responseBlocked = null)
     {
         while (true)
         {
@@ -101,12 +122,24 @@ internal static class LinuxPrivateTlsProbe
             }
 
             int error = SSL_get_error(tls, result);
+            if (readResponse && error == ZeroReturn)
+            {
+                return 0;
+            }
+
             if (error is not (WantRead or WantWrite))
             {
+                if (readResponse)
+                {
+                    throw new IOException($"OpenSSL could not read the response: SSL error {error}.");
+                }
+
                 throw new AuthenticationException(
                     $"OpenSSL TLS stopped: SSL error {error}, verification result {SSL_get_verify_result(tls)}.");
             }
 
+            responseBlocked?.Invoke();
+            responseBlocked = null;
             SelectMode mode = error == WantRead ? SelectMode.SelectRead : SelectMode.SelectWrite;
             while (!socket.Poll(0, mode))
             {
@@ -193,6 +226,10 @@ internal static class LinuxPrivateTlsProbe
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int SSL_write(nint tls, nint data, int length);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int SSL_read(nint tls, [Out] byte[] data, int length);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

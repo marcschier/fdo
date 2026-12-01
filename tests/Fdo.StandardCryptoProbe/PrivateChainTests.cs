@@ -5,6 +5,7 @@ extern alias PortablePrimitives;
 using System;
 using System.Formats.Asn1;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -228,8 +229,94 @@ public sealed class PrivateChainTests
         await Assert.That(listener.Pending()).IsFalse();
     }
 
+    [Test]
+    [Arguments("response")]
+    [Arguments("close-notify")]
+    [Arguments("abrupt-close")]
+    [Arguments("cancel")]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task PrivateTlsDoesNotReplayPostWhileWaitingForResponse(string completion)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        using RSA rootKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 leaf = CreateLeaf(leafKey, root, now, issuerUri: null, clientOnly: false);
+        using X509Certificate2 certificate = leaf.CopyWithPrivateKey(leafKey);
+        SslStreamCertificateContext context = SslStreamCertificateContext.Create(certificate, null, offline: true);
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
+        post = [.. post, 0x80];
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int> exchange = LinuxPrivateTlsProbe.ExchangeFirstByteAsync(
+            endpoint, DnsName, root.RawData, post, blocked.SetResult, cancellation.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var tls = new SslStream(new NetworkStream(peer));
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificateContext = context,
+            ApplicationProtocols = [SslApplicationProtocol.Http11],
+        }, deadline.Token);
+        var received = new byte[post.Length];
+        await tls.ReadExactlyAsync(received, deadline.Token);
+        await Assert.That(received.AsSpan().SequenceEqual(post)).IsTrue();
+        await blocked.Task.WaitAsync(deadline.Token);
+        await Assert.That(exchange.IsCompleted).IsFalse();
+
+        switch (completion)
+        {
+            case "response":
+                await tls.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), deadline.Token);
+                await Assert.That(await exchange).IsEqualTo((int)'H');
+                break;
+            case "close-notify":
+                await tls.ShutdownAsync().WaitAsync(deadline.Token);
+                await Assert.That(await exchange).IsEqualTo(-1);
+                break;
+            case "abrupt-close":
+                peer.Shutdown(SocketShutdown.Both);
+                try
+                {
+                    await exchange;
+                    throw new InvalidOperationException("The private TLS probe treated TCP closure as clean TLS EOF.");
+                }
+                catch (IOException ex)
+                {
+                    await Assert.That(ex.Message.StartsWith("OpenSSL could not read the response:",
+                        StringComparison.Ordinal)).IsTrue();
+                }
+
+                break;
+            case "cancel":
+                await cancellation.CancelAsync();
+                try
+                {
+                    await exchange.WaitAsync(deadline.Token);
+                    throw new InvalidOperationException("The private TLS probe did not cancel its response read.");
+                }
+                catch (OperationCanceledException ex)
+                {
+                    await Assert.That(ex.CancellationToken).IsEqualTo(cancellation.Token);
+                }
+
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(completion));
+        }
+
+        await Assert.That(deadline.IsCancellationRequested).IsFalse();
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
     private static X509Certificate2 CreateLeaf(
-        RSA key, X509Certificate2 issuer, DateTimeOffset now, string issuerUri, bool clientOnly)
+        RSA key, X509Certificate2 issuer, DateTimeOffset now, string? issuerUri, bool clientOnly)
     {
         var request = new CertificateRequest($"CN={DnsName}", key, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
@@ -238,7 +325,11 @@ public sealed class PrivateChainTests
         request.CertificateExtensions.Add(names.Build());
         string usage = clientOnly ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1";
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new(usage) }, false));
-        request.CertificateExtensions.Add(CaIssuers(issuerUri));
+        if (issuerUri is not null)
+        {
+            request.CertificateExtensions.Add(CaIssuers(issuerUri));
+        }
+
         return request.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
     }
 
