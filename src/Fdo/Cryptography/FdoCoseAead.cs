@@ -48,10 +48,15 @@ internal static class FdoCoseAead
 {
     public const int TagSize = 16;
 
+#if NETSTANDARD2_1
+    private static readonly Lazy<bool> CcmSupported = new(() => ProbeSupport(ccm: true));
+    private static readonly Lazy<bool> GcmSupported = new(() => ProbeSupport(ccm: false));
+#endif
+
     public static bool IsSupported(FdoCoseAeadAlgorithm algorithm)
     {
         (_, _, bool ccm) = GetParameters(algorithm);
-        return ccm ? AesCcm.IsSupported : AesGcm.IsSupported;
+        return HasSupport(ccm);
     }
 
     /// <summary>
@@ -98,7 +103,7 @@ internal static class FdoCoseAead
             }
             else
             {
-                using var aes = new AesGcm(key, TagSize);
+                using AesGcm aes = OpenGcm(key);
                 aes.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
             }
 
@@ -155,7 +160,7 @@ internal static class FdoCoseAead
             }
             else
             {
-                using var aes = new AesGcm(key, TagSize);
+                using AesGcm aes = OpenGcm(key);
                 aes.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);
             }
 
@@ -220,9 +225,51 @@ internal static class FdoCoseAead
 
     private static void RequireSupport(bool ccm)
     {
-        if (!(ccm ? AesCcm.IsSupported : AesGcm.IsSupported))
+        if (!HasSupport(ccm))
         {
             throw new PlatformNotSupportedException("The selected AES AEAD algorithm is not available on this platform.");
         }
     }
+
+    private static bool HasSupport(bool ccm)
+    {
+#if NETSTANDARD2_1
+        return ccm ? CcmSupported.Value : GcmSupported.Value;
+#else
+        return ccm ? AesCcm.IsSupported : AesGcm.IsSupported;
+#endif
+    }
+
+    private static AesGcm OpenGcm(ReadOnlySpan<byte> key)
+    {
+#if NETSTANDARD2_1
+        return new AesGcm(key);
+#else
+        return new AesGcm(key, TagSize);
+#endif
+    }
+
+#if NETSTANDARD2_1
+    private static bool ProbeSupport(bool ccm)
+    {
+        var key = new byte[16];
+        try
+        {
+            if (ccm)
+            {
+                using var aes = new AesCcm(key);
+            }
+            else
+            {
+                using AesGcm aes = OpenGcm(key);
+            }
+
+            return true;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+#endif
 }

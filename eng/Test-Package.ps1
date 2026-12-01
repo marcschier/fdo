@@ -75,6 +75,10 @@ try {
             if ($clock.Count -ne 1 -or $clock[0].version -cne '10.0.15') {
                 throw 'The Standard asset must retain its public TimeProvider dependency.'
             }
+            $asn = @($dependencies | Where-Object id -ceq 'System.Formats.Asn1')
+            if ($asn.Count -ne 1 -or $asn[0].version -cne '10.0.15') {
+                throw 'The Standard asset must have its ASN.1 codec dependency.'
+            }
         }
 
         $bytes = [IO.MemoryStream]::new()

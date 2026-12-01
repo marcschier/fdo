@@ -212,6 +212,8 @@ runtime type forwarding and the packed dependency group remain unverified.
 The portable SPKI encoder uses the public `PublicKey` fields without
 changing the modern export path. CSR parsing and signature verification
 still need a compatible implementation.
+The future Standard target references `System.Formats.Asn1` for the
+library's DER codecs. The modern targets use the runtime implementation.
 For the future Standard path, the certificate loader requires one DER
 sequence, checks that the content type is a certificate rather than a
 container, and compares the loaded DER against its input. It does not
@@ -220,6 +222,10 @@ The portable ECDSA adapter uses the public fixed-field signature API.
 For a DER signature it checks and converts the two integer fields before
 asking the platform ECDSA implementation to verify the original signed
 bytes. Modern targets keep their explicit BCL signature formats.
+The future Standard AEAD path uses the existing BCL GCM and CCM classes
+where their constructors are supported. FDO still requires a 16-byte
+tag before either BCL call. This does not qualify CCM on hosts that lack
+it, or add a new provider.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
 The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply
