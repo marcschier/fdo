@@ -418,6 +418,19 @@ off-curve zero point on both curves. This does not yet verify
 deterministic RFC vectors, leading-zero cases, or production library
 loading and servicing. It does not change the FDO provider.
 
+The [native Standard projection][standard-native-ctr-dh] also ran the
+existing AES-CTR tests on Windows x64, Linux x64 and Linux ARM64. It
+compiled the production source into the isolated probe with `DllImport`
+in place of `LibraryImport`; the counter construction and wrap guard
+were unchanged. The same run exercised the existing Linux DH14/15
+source this way and passed the padded-width, invalid peer, and
+single-use tests on both Linux architectures. The run logged the
+actual `bcrypt.dll` and `libcrypto.so.3` paths and SHA-256 values.
+These observations do not qualify production library loading, missing
+or incompatible binaries, or Windows DH. Windows CNG documents
+custom DH parameters but does not document control of the generated
+private exponent width.
+
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
 (`SHA-256 F8839FD7D5B5E7B1763C88705538C5762A2F97DF17F37092E37DE3C663F30B1E`).
@@ -489,6 +502,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-bc-probe]: https://github.com/marcschier/fdo/actions/runs/46627005957
 [standard-bc-platform-aes]: https://github.com/marcschier/fdo/actions/runs/46649899682
 [standard-native-ecdh]: https://github.com/marcschier/fdo/actions/runs/46655992528
+[standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
