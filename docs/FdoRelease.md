@@ -45,8 +45,15 @@ builds and pack from a clean commit, not a dirty worktree.
 To inventory downlevel compiler gaps while `netstandard2.1` is disabled,
 dispatch **CI** with `diagnose_standard` enabled. It compiles only the
 production project against the Standard reference contract and reports
-any errors. It does not pack or publish, and a successful compile alone
-does not qualify the Standard asset.
+any errors. If that build fails, a second pass in a disposable checkout
+leaves the existing native signatures unimplemented so the compiler can
+report errors in the method bodies. Nothing from this pass runs or is
+packaged. A successful diagnostic does not qualify the Standard asset.
+
+Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
+EPID 1.1 verifier against its own signature and revocation vectors.
+This job does not build `Fdo`. It does not test FDO framing, Device
+signing, production group material, or EPID 1.0.
 
 Local packing, pull requests, and ordinary branch CI do not publish packages.
 Before releasing, configure GitHub Packages access and the `release`

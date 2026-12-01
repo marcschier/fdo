@@ -169,7 +169,7 @@ public sealed class Fdo11OwnerErrorTests
         async ValueTask<FdoHttpServerResponse> SendAsync(
             string path, ReadOnlyMemory<byte> bytes, string[] authorization)
         {
-            using var body = new MemoryStream(bytes.ToArray(), writable: false);
+            await using var body = new MemoryStream(bytes.ToArray(), writable: false);
             return await binding.ProcessAsync(new FdoHttpServerRequest
             {
                 Method = "POST",
