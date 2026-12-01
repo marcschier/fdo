@@ -70,6 +70,13 @@ try {
             throw "Unexpected $tfm package dependencies."
         }
 
+        if ($tfm -eq 'netstandard2.1') {
+            $clock = @($dependencies | Where-Object id -ceq 'Microsoft.Bcl.TimeProvider')
+            if ($clock.Count -ne 1 -or $clock[0].version -cne '10.0.15') {
+                throw 'The Standard asset must retain its public TimeProvider dependency.'
+            }
+        }
+
         $bytes = [IO.MemoryStream]::new()
         $stream = $assembly.Open()
         try {

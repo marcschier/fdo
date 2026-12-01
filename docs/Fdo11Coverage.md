@@ -182,7 +182,10 @@ Standard-compatible BCL calls. The default discovery jitter still uses
 `Random.Shared` on modern targets; its Standard branch uses a source
 owned by the attempt plan. This does not enable the Standard asset.
 
-The public `TimeProvider` properties need a type-compatible backport.
+The project references `Microsoft.Bcl.TimeProvider` only when targeting
+`netstandard2.1` so the Standard asset can retain the public
+`System.TimeProvider` properties. That target is still disabled;
+runtime type forwarding and the packed dependency group remain unverified.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
 The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply

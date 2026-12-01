@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Initialization;
+using Fdo.Rendezvous;
 using Fdo.Samples;
 
 namespace Fdo.PackageConsumer;
@@ -38,6 +39,18 @@ internal static class Program
             Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
         }
 
+        var clock = new ConsumerClock();
+        var options = new FdoRendezvousAttemptPlanOptions
+        {
+            MaxAttempts = 1,
+            Deadline = clock.GetUtcNow().AddMinutes(1),
+            TimeProvider = clock,
+        };
+        if (!ReferenceEquals(clock, options.TimeProvider))
+        {
+            throw new InvalidOperationException("The package did not preserve the consumer's TimeProvider.");
+        }
+
         using var fixture = new ManufacturingFixture();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using FdoManufacturerInitializeSession manufacturer = fixture.CreateManufacturer();
@@ -46,6 +59,11 @@ internal static class Program
         if (credential.ProtocolVersion != 200 || !manufacturer.DoneHandoffConfirmed)
         {
             throw new InvalidOperationException("The default Device Initialize exchange did not complete as FDO 2.0.");
+        }
+
+        private sealed class ConsumerClock : TimeProvider
+        {
+            public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
         }
 
         fixture.Transfer(credential);

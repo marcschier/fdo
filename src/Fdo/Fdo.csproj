@@ -34,4 +34,8 @@
     <PackageReference Include="System.Formats.Cbor" />
     <InternalsVisibleTo Include="Fdo.Tests" Key="$(FdoPublicKey)" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.1'">
+    <PackageReference Include="Microsoft.Bcl.TimeProvider" />
+  </ItemGroup>
 </Project>
