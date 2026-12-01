@@ -97,7 +97,7 @@ public sealed class NativeEcdhTests
         byte[] localPoint = [.. localParameters.Q.X!, .. localParameters.Q.Y!];
         try
         {
-            (byte[] exported, byte[] actual) = NativeEcdhProbe.Derive(
+            (byte[] exported, byte[] actual) = NativeKeyAgreementProbe.Derive(
                 width, [.. point.X!, .. point.Y!], peerKey.ExportSubjectPublicKeyInfo(),
                 (localPoint, localParameters.D!, pkcs8));
             try
@@ -143,7 +143,7 @@ public sealed class NativeEcdhTests
         byte[] coordinates = [.. point.X!, .. point.Y!];
         byte[] spki = peer.ExportSubjectPublicKeyInfo();
 
-        (byte[] publicPoint, byte[] actual) = NativeEcdhProbe.Derive(width, coordinates, spki);
+        (byte[] publicPoint, byte[] actual) = NativeKeyAgreementProbe.Derive(width, coordinates, spki);
         try
         {
             await Assert.That(publicPoint.Length).IsEqualTo(2 * width);
@@ -200,7 +200,7 @@ public sealed class NativeEcdhTests
         bool rejected = false;
         try
         {
-            (_, byte[] secret) = NativeEcdhProbe.Derive(width, new byte[2 * width], spki);
+            (_, byte[] secret) = NativeKeyAgreementProbe.Derive(width, new byte[2 * width], spki);
             CryptographicOperations.ZeroMemory(secret);
         }
         catch (CryptographicException)

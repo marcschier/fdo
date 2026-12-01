@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Fdo.StandardCryptoProbe;
 
 [UnsupportedOSPlatform("browser")]
-internal static class NativeEcdhProbe
+internal static class NativeKeyAgreementProbe
 {
     public static (byte[] LocalPoint, byte[] Secret) Derive(
         int width, byte[] peerPoint, byte[] peerSpki,
@@ -34,9 +34,89 @@ internal static class NativeEcdhProbe
         throw new PlatformNotSupportedException("The native ECDH probe covers Windows and Linux only.");
     }
 
+    public static int MeasureCngDhExponentBits(byte[] modulus)
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            throw new PlatformNotSupportedException("The CNG DH probe requires Windows.");
+        }
+
+        return Cng.MeasureDhExponentBits(modulus);
+    }
+
     private static class Cng
     {
         private const string Library = "bcrypt.dll";
+
+        public static int MeasureDhExponentBits(byte[] modulus)
+        {
+            int width = modulus.Length;
+            if (width is not (256 or 384))
+            {
+                throw new ArgumentException("Expected the RFC 3526 group 14 or 15 modulus.", nameof(modulus));
+            }
+
+            var parameters = new byte[12 + (2 * width)];
+            BinaryPrimitives.WriteUInt32LittleEndian(parameters, (uint)parameters.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(4), 0x4D504844U);
+            BinaryPrimitives.WriteUInt32LittleEndian(parameters.AsSpan(8), (uint)width);
+            modulus.CopyTo(parameters.AsSpan(12, width));
+            parameters[^1] = 2;
+
+            Check(BCryptOpenAlgorithmProvider(out Algorithm provider, "DH", null, 0), "open the DH provider");
+            using (provider)
+            {
+                Check(BCryptGenerateKeyPair(provider, out Key key, width * 8, 0), "generate a DH key");
+                using (key)
+                {
+                    Check(BCryptSetProperty(key, "DHParameters", parameters, parameters.Length, 0),
+                        "set the RFC 3526 parameters");
+                    Check(BCryptFinalizeKeyPair(key, 0), "finalize the DH key");
+                    return ReadDhExponentBits(key, modulus, parameters.AsSpan(12 + width));
+                }
+            }
+        }
+
+        private static int ReadDhExponentBits(Key key, ReadOnlySpan<byte> modulus, ReadOnlySpan<byte> generator)
+        {
+            int width = modulus.Length;
+            var blob = new byte[8 + (4 * width)];
+            try
+            {
+                // This disposable key is exported only to measure its width. No private bytes leave this method.
+                Check(BCryptExportKey(key, IntPtr.Zero, "DHPRIVATEBLOB", blob, blob.Length, out int written, 0),
+                    "measure the generated DH exponent");
+                if (written != blob.Length || BinaryPrimitives.ReadUInt32LittleEndian(blob) != 0x56504844U ||
+                    BinaryPrimitives.ReadUInt32LittleEndian(blob.AsSpan(4)) != (uint)width ||
+                    !blob.AsSpan(8, width).SequenceEqual(modulus) ||
+                    !blob.AsSpan(8 + width, width).SequenceEqual(generator))
+                {
+                    throw new CryptographicException("CNG returned an unexpected DH key blob.");
+                }
+
+                ReadOnlySpan<byte> exponent = blob.AsSpan(8 + (3 * width), width);
+                for (int i = 0; i < exponent.Length; i++)
+                {
+                    byte octet = exponent[i];
+                    if (octet != 0)
+                    {
+                        int bits = 1;
+                        while ((octet >>= 1) != 0)
+                        {
+                            bits++;
+                        }
+
+                        return ((exponent.Length - i - 1) * 8) + bits;
+                    }
+                }
+
+                throw new CryptographicException("CNG returned a zero DH exponent.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(blob);
+            }
+        }
 
         public static (byte[] LocalPoint, byte[] Secret) Derive(
             int width, byte[] peerPoint, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
@@ -166,6 +246,10 @@ internal static class NativeEcdhProbe
         [DllImport(Library, ExactSpelling = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int BCryptFinalizeKeyPair(Key key, uint flags);
+
+        [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int BCryptSetProperty(Key key, string property, byte[] input, int length, uint flags);
 
         [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
