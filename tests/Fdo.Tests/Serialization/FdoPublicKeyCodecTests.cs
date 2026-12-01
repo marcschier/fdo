@@ -530,7 +530,7 @@ public sealed class FdoPublicKeyCodecTests
             _ = inverse.VerifySignature(cose, operation, signed, FdoProtocolVersion.V11))).IsTrue();
     }
 
-    private static byte[] EncodeCompressedEc2(int size, ReadOnlySpan<byte> x, bool odd)
+    internal static byte[] EncodeCompressedEc2(int size, ReadOnlySpan<byte> x, bool odd)
     {
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(3);

@@ -22,6 +22,7 @@ using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.Tests.Recovery;
+using Fdo.Tests.Serialization;
 using Fdo.Tests.Transport;
 using Fdo.Transport;
 using Fdo.Transport.Http;
@@ -539,7 +540,8 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(transport.VoucherEntryRequests).IsEqualTo(zeroEntries ? 0 : 1);
         if (!zeroEntries && ownerEncoding == "cose")
         {
-            await CheckCoseRendezvousAsync(keys, voucher, credential);
+            _ = await RegisterAndDiscoverCoseOwnerAsync(
+                keys, voucher, credential, header.ManufacturerKey, keys.Voucher.FinalOwner);
         }
 
         if (zeroEntries)
@@ -555,11 +557,11 @@ public sealed class Fdo11To0CodecTests
         }
     }
 
-    private static async Task CheckCoseRendezvousAsync(
-        AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher, FdoDeviceInitializeCredential credential)
+    private static async Task<FdoDeviceRendezvousResult> RegisterAndDiscoverCoseOwnerAsync(
+        AuthenticationFixture keys, FdoTransferredOwnershipVoucher voucher, FdoDeviceInitializeCredential credential,
+        ReadOnlyMemory<byte> manufacturerKey, ECDsa ownerKey)
     {
         var codec = new FdoPublicKeyCodec();
-        ReadOnlyMemory<byte> manufacturerKey = codec.EncodeFdo11CoseKey(keys.Voucher.Manufacturer);
         var fixture = new RendezvousFixture(keys) { TrustedManufacturerKey = manufacturerKey };
         using var registrar = fixture.CreateServer(FdoRendezvousProtocol.OwnerRegistration, version: 101);
         var registration = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
@@ -573,7 +575,7 @@ public sealed class Fdo11To0CodecTests
             TrustedManufacturerKey = manufacturerKey,
             DeviceTrustAnchor = keys.RootCertificate.RawData,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
-            OwnerSigningKey = keys.Voucher.FinalOwner,
+            OwnerSigningKey = ownerKey,
             OwnerAddress = fixture.Address,
             WaitSeconds = 120,
         });
@@ -588,9 +590,11 @@ public sealed class Fdo11To0CodecTests
         });
         FdoDeviceRendezvousResult result = await lookup.RunAsync(fixture.CreateTransport(resolver));
         FdoRendezvousRegistration stored = fixture.Store.LastWritten!;
+        await Assert.That(stored.EncodedManufacturerKey.Span.SequenceEqual(manufacturerKey.Span)).IsTrue();
         await Assert.That(stored.EncodedOwnerKey.Span.SequenceEqual(
-            codec.EncodeFdo11CoseKey(keys.Voucher.FinalOwner).Span)).IsTrue();
+            codec.EncodeFdo11CoseKey(ownerKey).Span)).IsTrue();
         await Assert.That(result.SignedRedirect.Span.SequenceEqual(stored.SignedRedirect.Span)).IsTrue();
+        return result;
     }
 
     private static async Task CheckOwnerErrorProtectionAsync(
@@ -1606,9 +1610,12 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
-    [Arguments(256, 384)]
-    [Arguments(384, 256)]
-    public async Task UsesTheVoucherOwnerCurveForEcdhIndependentlyOfDeviceAttestation(int deviceBits, int ownerBits)
+    [Arguments(256, 384, false)]
+    [Arguments(384, 256, false)]
+    [Arguments(256, 384, true)]
+    [Arguments(384, 256, true)]
+    public async Task UsesTheVoucherOwnerCurveForEcdhIndependentlyOfDeviceAttestation(
+        int deviceBits, int ownerBits, bool compressedManufacturerKey)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -1620,27 +1627,43 @@ public sealed class Fdo11To0CodecTests
         ECCurve ownerCurve = ownerBits == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384;
         using ECDsa manufacturerKey = ECDsa.Create(ownerCurve);
         using ECDsa ownerKey = ECDsa.Create(ownerCurve);
-        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
-            "mixed-curves", manufacturerKey, [keys.DeviceCertificate.RawData],
-            Convert.FromHexString("818182054A696C6F63616C686F7374"));
-        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var codec = new FdoPublicKeyCodec();
+        ECPoint point = manufacturerKey.ExportParameters(false).Q;
+        ReadOnlyMemory<byte> manufacturerAnchor = compressedManufacturerKey
+            ? FdoPublicKeyCodecTests.EncodeCompressedEc2(ownerBits, point.X, (point.Y![^1] & 1) != 0)
+            : codec.Encode(manufacturerKey);
+        (ReadOnlyMemory<byte> headerTag, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            "mixed-curves", manufacturerAnchor, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("818182054A696C6F63616C686F7374"), protocolVersion: 101);
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(headerTag, new FdoCborCodec());
         var secret = new FixtureHmac(new byte[64], FdoDeviceHmacAlgorithm.HmacSha384);
         var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha384, secret.Bytes, header.Contents.Span);
-        ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(
-            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
-        FdoTransferredOwnershipVoucher voucher =
-            FdoOwnershipVoucherTransfer.ExtendFdo11(initialVoucher, manufacturerKey, ownerKey);
+        ReadOnlyMemory<byte> initialVoucher = Fdo11VoucherCodec.EncodeNew(header.EncodedTag, hmac, chain);
+        FdoTransferredOwnershipVoucher voucher = compressedManufacturerKey
+            ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseKey(initialVoucher, manufacturerKey, ownerKey)
+            : FdoOwnershipVoucherTransfer.ExtendFdo11(initialVoucher, manufacturerKey, ownerKey);
         var credential = new FdoDeviceInitializeCredential(
             Guid.NewGuid(), 101, header.DeviceInfo, header.DeviceGuid, header.RendezvousInfo, header.EncodedTag,
-            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha384, header.ManufacturerKey.Span),
+            FdoHashValue.ComputeDigest(FdoHashAlgorithm.Sha384, manufacturerAnchor.Span),
             FdoDeviceHmacAlgorithm.HmacSha384, secret);
-        var address = new FdoRendezvousAddress(null, "owner.local", 8080, FdoRendezvousTransportProtocol.Http);
-        ReadOnlyMemory<byte> to0 = Fdo11To0Codec.EncodeOwnerSignData(voucher.EncodedVoucher, 120, new byte[16], 1);
-        ReadOnlyMemory<byte> signed = Fdo11To0Codec.SignRedirect(Fdo11To0Codec.EncodeAddress(address), to0, ownerKey,
-            ownerBits == 256 ? FdoCoseSignatureAlgorithm.ES256 : FdoCoseSignatureAlgorithm.ES384,
-            FdoHashAlgorithm.Sha384);
-        FdoDeviceRendezvousResult redirect = FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, signed);
-        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey, header.ManufacturerKey,
+        FdoDeviceRendezvousResult redirect;
+        if (compressedManufacturerKey)
+        {
+            redirect = await RegisterAndDiscoverCoseOwnerAsync(
+                keys, voucher, credential, manufacturerAnchor, ownerKey);
+        }
+        else
+        {
+            var address = new FdoRendezvousAddress(null, "owner.local", 8080, FdoRendezvousTransportProtocol.Http);
+            ReadOnlyMemory<byte> to0 = Fdo11To0Codec.EncodeOwnerSignData(voucher.EncodedVoucher, 120, new byte[16], 1);
+            ReadOnlyMemory<byte> signed = Fdo11To0Codec.SignRedirect(
+                Fdo11To0Codec.EncodeAddress(address), to0, ownerKey,
+                ownerBits == 256 ? FdoCoseSignatureAlgorithm.ES256 : FdoCoseSignatureAlgorithm.ES384,
+                FdoHashAlgorithm.Sha384);
+            redirect = FdoDeviceRendezvousResult.FromFdo11Blob(header.DeviceGuid, signed);
+        }
+
+        using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey, manufacturerAnchor,
             keys.RootCertificate.RawData, X509RevocationMode.NoCheck);
         var transport = new ReuseTransport((version, type, body, _) =>
             ValueTask.FromResult(owner.Process(version, type, body)), false);
@@ -1650,8 +1673,9 @@ public sealed class Fdo11To0CodecTests
         await device.RunAsync(transport);
 
         FdoKeyExchangeSuite expected = ownerBits == 256 ? FdoKeyExchangeSuite.Ecdh256 : FdoKeyExchangeSuite.Ecdh384;
+        await Assert.That(header.ManufacturerKey.Span.SequenceEqual(manufacturerAnchor.Span)).IsTrue();
         await Assert.That(transport.OfferedExchange).IsEqualTo((FdoKeyExchangeSuite?)expected);
-        await Assert.That(transport.SentDone2).IsTrue();
+        await Assert.That(transport.SentDone2 && device.Done2Authenticated).IsTrue();
     }
 
     [Test]
