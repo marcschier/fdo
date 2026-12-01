@@ -82,6 +82,15 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Content -LiteralPath $report -ErrorAction Stop
           Get-Content -LiteralPath "$report.bc" -ErrorAction Stop
+      - name: Check the hosted macOS OpenSSL DH provider
+        if: runner.os == 'macOS'
+        shell: pwsh
+        run: |
+          $prefix = brew --prefix openssl@3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./eng/Test-OpenSslDhCandidate.ps1 -OpenSsl (Join-Path $prefix 'bin/openssl') `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-openssl-dh')
+          exit 0
 
   epid-diagnostics:
     name: Intel EPID 1.1 SDK vectors (not FDO)
