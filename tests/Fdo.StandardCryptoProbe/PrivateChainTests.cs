@@ -15,21 +15,25 @@ using PortablePrimitives::Fdo.StandardCryptoProbe;
 namespace Fdo.StandardCryptoProbe;
 
 [UnsupportedOSPlatform("browser")]
-public sealed class LinuxPrivateChainTests
+public sealed class PrivateChainTests
 {
     private const string DnsName = "standard-private-chain.invalid";
     private const int IssuerNotFound = 20;
     private const int InvalidPurpose = 26;
     private const int HostnameMismatch = 62;
+    private const uint IncompleteChain = 0x800B010A;
+    private const uint NameMismatch = 0x800B010F;
+    private const uint WrongUsage = 0x800B0110;
 
     [Test]
-    [Arguments("valid", 0)]
-    [Arguments("wrong-root", IssuerNotFound)]
-    [Arguments("missing-issuer", IssuerNotFound)]
-    [Arguments("wrong-name", HostnameMismatch)]
-    [Arguments("client-only", InvalidPurpose)]
-    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
-    public async Task PrivateStoreUsesOnlyExplicitChainWithoutFetchingIssuer(string scenario, int expected)
+    [Arguments("valid", 0, 0U)]
+    [Arguments("wrong-root", IssuerNotFound, IncompleteChain)]
+    [Arguments("missing-issuer", IssuerNotFound, IncompleteChain)]
+    [Arguments("wrong-name", HostnameMismatch, NameMismatch)]
+    [Arguments("client-only", InvalidPurpose, WrongUsage)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux | TUnit.Core.Enums.OS.Windows)]
+    public async Task PrivateStoreUsesOnlyExplicitChainWithoutFetchingIssuer(
+        string scenario, int expectedOpenSsl, uint expectedWindows)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -57,12 +61,20 @@ public sealed class LinuxPrivateChainTests
         request.CertificateExtensions.Add(CaIssuers(issuerUri));
         using X509Certificate2 leaf = request.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
 
-        int actual = LinuxPrivateChainProbe.VerifyServer(
-            leaf.RawData,
-            scenario == "wrong-root" ? unrelated.RawData : root.RawData,
-            scenario == "missing-issuer" ? null : issuer.RawData,
-            scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName);
-        await Assert.That(actual).IsEqualTo(expected);
+        byte[] anchor = scenario == "wrong-root" ? unrelated.RawData : root.RawData;
+        byte[]? suppliedIssuer = scenario == "missing-issuer" ? null : issuer.RawData;
+        string target = scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName;
+        if (OperatingSystem.IsWindows())
+        {
+            uint actual = WindowsPrivateChainProbe.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
+            await Assert.That(actual).IsEqualTo(expectedWindows);
+        }
+        else
+        {
+            int actual = LinuxPrivateChainProbe.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
+            await Assert.That(actual).IsEqualTo(expectedOpenSsl);
+        }
+
         await Assert.That(listener.Pending()).IsFalse();
     }
 
