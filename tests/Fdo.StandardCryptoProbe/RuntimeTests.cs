@@ -10,6 +10,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.Cryptography;
+using PortablePrimitives::Fdo.StandardCryptoProbe;
 using PortablePrimitives::Fdo.Transport.Http;
 
 namespace Fdo.StandardCryptoProbe;
@@ -25,6 +26,7 @@ public sealed class RuntimeTests
             .IsEqualTo(".NETStandard,Version=v2.1");
         await Assert.That(ReferenceEquals(primitives, typeof(FdoCoseAead).Assembly)).IsTrue();
         await Assert.That(ReferenceEquals(primitives, typeof(FdoSocketConnect).Assembly)).IsTrue();
+        await Assert.That(ReferenceEquals(primitives, typeof(StandardHttpCandidate).Assembly)).IsTrue();
         await Assert.That(Environment.Version.Major).IsEqualTo(8);
 
         bool ccm = FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.AesCcm16_128_128);

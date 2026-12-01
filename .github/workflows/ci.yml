@@ -73,7 +73,7 @@ jobs:
           dotnet-version: |
             8.0.x
             11.0.100
-      - name: Run crypto and bound-socket tests against the Standard sources on .NET 8
+      - name: Run crypto and transport probes compiled against Standard on .NET 8
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'fdo-standard-crypto.txt'
