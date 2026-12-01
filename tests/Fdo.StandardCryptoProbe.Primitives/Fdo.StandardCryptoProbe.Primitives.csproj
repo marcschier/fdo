@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\Fdo\Compatibility\FdoGuard.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\FdoPlatform.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\NetStandardCompilerAttributes.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\UnsupportedOSPlatformAttribute.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCbc.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoCoseAead.cs" />
+    <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" />
+  </ItemGroup>
+</Project>

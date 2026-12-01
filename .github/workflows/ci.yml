@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       diagnose_standard:
-        description: Compile only the production project against Standard without packing
+        description: Diagnose the Standard production compile and run isolated .NET 8 crypto tests
         type: boolean
         default: false
       diagnose_epid:
@@ -53,6 +53,28 @@ jobs:
         if: failure() && steps.standard-build.outcome == 'failure'
         shell: pwsh
         run: ./eng/Get-StandardBodyDiagnostics.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-bodies')
+
+  standard-crypto-diagnostics:
+    name: .NET Standard crypto probe (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_standard
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - name: Run existing CBC and AEAD vectors against the Standard sources on .NET 8
+        run: dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release
 
   epid-diagnostics:
     name: Intel EPID 1.1 SDK vectors (not FDO)

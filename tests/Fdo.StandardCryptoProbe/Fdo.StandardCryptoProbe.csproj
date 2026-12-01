@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestPatch</RollForward>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TUnit" />
+    <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCbcTests.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
+  </ItemGroup>
+</Project>

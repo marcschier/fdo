@@ -49,6 +49,11 @@ any errors. If that build fails, a second pass in a disposable checkout
 leaves the existing native signatures unimplemented so the compiler can
 report errors in the method bodies. Nothing from this pass runs or is
 packaged. A successful diagnostic does not qualify the Standard asset.
+The same dispatch runs the existing CBC, GCM and CCM vectors from .NET 8
+against a separate test-only Standard assembly built from the production
+primitive sources. That is runtime evidence for those primitives, not
+for an FDO session or the packed Standard asset. The probe reports when
+the platform does not provide CCM.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.
