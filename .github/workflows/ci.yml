@@ -19,18 +19,32 @@ on:
         description: Require all three assets and run the standalone .NET 8 package consumer
         type: boolean
         default: false
+      preflight_release_version:
+        description: Check only whether this exact release version is available
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}${{ inputs.diagnose_standard && '-standard-diagnostics' || '' }}
+  group: ci-${{ github.ref }}${{ inputs.preflight_release_version && '-release-preflight' || inputs.diagnose_standard && '-standard-diagnostics' || '' }}
   cancel-in-progress: true
 
 jobs:
+  release-preflight:
+    name: Check release version availability
+    if: github.event_name == 'workflow_dispatch' && inputs.preflight_release_version
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/release-version.yml
+    with:
+      version: ${{ inputs.preflight_release_version }}
+
   standard-diagnostics:
     name: .NET Standard compile diagnostics (no packaging)
-    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_standard
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -56,7 +70,7 @@ jobs:
 
   standard-crypto-diagnostics:
     name: .NET Standard crypto probe (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_standard
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -153,7 +167,7 @@ jobs:
 
   epid-diagnostics:
     name: Intel EPID 1.1 SDK vectors (not FDO)
-    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_epid
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_epid
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -192,7 +206,9 @@ jobs:
 
   managed:
     name: Managed (${{ matrix.os }})
-    if: github.event_name != 'workflow_dispatch' || (!inputs.diagnose_standard && !inputs.diagnose_epid)
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -247,7 +263,9 @@ jobs:
           ./eng/Test-Package.ps1 -Directory bin/packages
   native:
     name: NativeAOT (${{ matrix.rid }}, ${{ matrix.tfm }})
-    if: github.event_name != 'workflow_dispatch' || (!inputs.diagnose_standard && !inputs.diagnose_epid)
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -289,7 +307,8 @@ jobs:
     if: >-
       github.repository == 'marcschier/fdo' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-       (github.event_name == 'workflow_dispatch' && inputs.qualify_release_candidate))
+       (github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version
+        && inputs.qualify_release_candidate))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

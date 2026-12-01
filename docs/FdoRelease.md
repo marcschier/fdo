@@ -106,10 +106,12 @@ that same artifact, verifies the package SHA-256, and runs the consumer
 without rebuilding `Fdo`. Repeat the qualification on the merged commit.
 Only artifacts from a tagged run that passes both consumers can be staged.
 
-1. Run **Check Fdo release version availability** with the candidate version.
-   The workflow only reads. An inaccessible feed or API is not evidence that
-   the version is available. After approval, push a new version tag for a
-   qualified commit in `main`.
+1. Dispatch **CI** on the candidate branch with `preflight_release_version`
+   set to the exact candidate version. This runs only the read-only version
+   check, even before **Check Fdo release version availability** is registered
+   on `main`. An inaccessible feed or API is not evidence that the version is
+   available. After approval, push a new version tag for a qualified commit in
+   `main`.
    Tag CI runs the managed and NativeAOT matrix and checks the package
    version and source commit against the tag. It requires the Standard,
    .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
