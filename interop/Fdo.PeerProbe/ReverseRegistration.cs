@@ -242,8 +242,8 @@ internal static partial class Program
 
         using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start the pinned Go peer.");
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string>? error = requireNoTo2Error ? process.StandardError.ReadToEndAsync() : null;
+        Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        Task<string>? error = requireNoTo2Error ? process.StandardError.ReadToEndAsync(cancellationToken) : null;
         try
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
