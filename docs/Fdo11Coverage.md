@@ -135,6 +135,10 @@ signatures under PSS, and use of PSS for OAEP. The pinned 1.1 edition
 defines the RSA-PSS key type and references RFC 4055; the library uses
 the [registered PS256 and PS384 identifiers][pss-cose] for signatures,
 not the PKCS#1 v1.5 identifiers listed in the edition's signature table.
+At `7c64092`, [Windows and Linux managed CI][pss-cose-ci] also checked
+RSA-PSS COSE_Key in both sizes and rejected incompatible key operations
+and signature identifiers. The paired Linux tests exercised TO2 over
+finite-field DH; this does not add a crypto provider.
 The [unchanged Go peer][pss-peer] supports PSS signatures but leaves
 `id-RSASSA-PSS` SPKI parsing to Go's `x509.ParsePKIXPublicKey`, which
 does not recognize that key OID. Its passing jobs are regression
@@ -278,6 +282,7 @@ servicing, other platforms, or production bindings.
 [pss-ci]: https://github.com/marcschier/fdo/actions/runs/46483816406/job/142077913876
 [pss-peer]: https://github.com/marcschier/fdo/actions/runs/46483809215
 [pss-cose]: https://www.rfc-editor.org/rfc/rfc8230.html#section-2
+[pss-cose-ci]: https://github.com/marcschier/fdo/actions/runs/46604927283
 [rsa-chain-ci]: https://github.com/marcschier/fdo/actions/runs/46487776692
 [rsa-chain-peer]: https://github.com/marcschier/fdo/actions/runs/46487766314/job/142091838583
 [rsa-chain-matrix]: https://github.com/marcschier/fdo/actions/runs/46487766314
