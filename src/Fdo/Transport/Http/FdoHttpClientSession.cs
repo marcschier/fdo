@@ -708,11 +708,13 @@ internal sealed class FdoHttpClientSession
         ReadOnlyMemory<byte> body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
         if (missingActiveToken)
         {
-            if (messageType == FdoMessageTypes.Error &&
-                ReadClearFdo11Error(body, requestType, response.StatusCode) is
-                    { PeerErrorCode: FdoErrorCodes.InvalidToken } error)
+            if (messageType == FdoMessageTypes.Error)
             {
-                throw error;
+                FdoTransportException error = ReadClearFdo11Error(body, requestType, response.StatusCode);
+                if (error.PeerErrorCode == FdoErrorCodes.InvalidToken)
+                {
+                    throw error;
+                }
             }
 
             throw MissingErrorToken(response.StatusCode);
