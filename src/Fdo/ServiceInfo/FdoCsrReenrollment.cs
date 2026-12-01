@@ -31,16 +31,16 @@ internal static class FdoCsrReenrollment
 
         byte[] priorSnapshot = priorCertificate.ToArray();
         using X509Certificate2 prior = FdoDerEncoding.LoadCertificate(priorSnapshot);
-        CertificateRequest parsed = FdoCsrSimpleEnrollment.ReadRequest(request, includeExtensions: true);
+        FdoCsrRequest parsed = FdoCsrSimpleEnrollment.ReadRequest(request, includeExtensions: true);
         byte[]? priorNames = SubjectAlternativeNames(prior.Extensions.Cast<X509Extension>());
         byte[]? requestNames = SubjectAlternativeNames(parsed.CertificateExtensions);
-        if (!parsed.SubjectName.RawData.AsSpan().SequenceEqual(prior.SubjectName.RawData) ||
+        if (!parsed.Subject.Span.SequenceEqual(prior.SubjectName.RawData) ||
             !SameOptionalBytes(requestNames, priorNames))
         {
             throw new CryptographicException("The re-enrollment CSR identity does not match the prior certificate.");
         }
 
-        FdoReenrollmentKind kind = FdoDerEncoding.ExportSubjectPublicKeyInfo(parsed.PublicKey).AsSpan()
+        FdoReenrollmentKind kind = parsed.SubjectPublicKeyInfo.Span
             .SequenceEqual(FdoDerEncoding.ExportSubjectPublicKeyInfo(prior.PublicKey))
                 ? FdoReenrollmentKind.Renewal : FdoReenrollmentKind.Rekey;
         FdoReenrollmentIdentityChange? change = ReadIdentityChange(parsed.OtherRequestAttributes);

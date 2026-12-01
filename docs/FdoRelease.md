@@ -42,6 +42,12 @@ builds and pack from a clean commit, not a dirty worktree.
 
 ## Publication gates
 
+To inventory downlevel compiler gaps while `netstandard2.1` is disabled,
+dispatch **CI** with `diagnose_standard` enabled. It compiles only the
+production project against the Standard reference contract and reports
+any errors. It does not pack or publish, and a successful compile alone
+does not qualify the Standard asset.
+
 Local packing, pull requests, and ordinary branch CI do not publish packages.
 Before releasing, configure GitHub Packages access and the `release`
 environment. For NuGet.org, configure a [Trusted Publishing policy] for

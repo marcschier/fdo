@@ -210,8 +210,10 @@ The project references `Microsoft.Bcl.TimeProvider` only when targeting
 `System.TimeProvider` properties. That target is still disabled;
 runtime type forwarding and the packed dependency group remain unverified.
 The portable SPKI encoder uses the public `PublicKey` fields without
-changing the modern export path. CSR parsing and signature verification
-still need a compatible implementation.
+changing the modern export path. The portable PKCS#10 path verifies
+the original signed request bytes with platform RSA PKCS#1, RSA-PSS,
+or ECDSA and retains the exact SPKI and enrollment attributes.
+Other CSR algorithms are not qualified for the Standard asset.
 The future Standard target references `System.Formats.Asn1` for the
 library's DER codecs. The modern targets use the runtime implementation.
 For the future Standard path, the certificate loader requires one DER

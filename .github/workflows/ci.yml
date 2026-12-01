@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      diagnose_standard:
+        description: Compile only the production project against Standard without packing
+        type: boolean
+        default: false
       qualify_release_candidate:
         description: Require all three assets and run the standalone .NET 8 package consumer
         type: boolean
@@ -20,8 +24,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  standard-diagnostics:
+    name: .NET Standard compile diagnostics (no packaging)
+    if: github.event_name == 'workflow_dispatch' && inputs.diagnose_standard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
+      - name: Report errors against the Standard reference contract
+        run: >-
+          dotnet build src/Fdo/Fdo.csproj -c Release
+          -p:TargetFrameworks=netstandard2.1
+          -p:IsAotCompatible=false
+          -p:EnablePackageValidation=false
+          -p:IsPackable=false
+
   managed:
     name: Managed (${{ matrix.os }})
+    if: github.event_name != 'workflow_dispatch' || !inputs.diagnose_standard
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -76,6 +102,7 @@ jobs:
           ./eng/Test-Package.ps1 -Directory bin/packages
   native:
     name: NativeAOT (${{ matrix.rid }}, ${{ matrix.tfm }})
+    if: github.event_name != 'workflow_dispatch' || !inputs.diagnose_standard
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
