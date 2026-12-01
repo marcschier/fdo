@@ -430,9 +430,17 @@ source this way and passed the padded-width, invalid peer, and
 single-use tests on both Linux architectures. The run logged the
 actual `bcrypt.dll` and `libcrypto.so.3` paths and SHA-256 values.
 These observations do not qualify production library loading, missing
-or incompatible binaries, or Windows DH. Windows CNG documents
-custom DH parameters but does not document control of the generated
-private exponent width.
+or incompatible binaries, or Windows DH.
+
+Windows CNG documents custom DH parameters but does not document control
+of the generated private exponent width. The [Windows generation
+probe][standard-cng-dh] used the RFC 3526 parameters and generated eight
+keys per group. It observed 249 to 256 bits for DH14 (one exact 256-bit
+result) and 254 to 256 bits for DH15 (none at 768 bits). It cleared the
+disposable key blobs and reported only lengths. This CNG path does not
+preserve the existing exact-width policy on the tested host. A
+host-provisioned OpenSSL route on Windows remains a candidate only if its
+binary provenance, load location, and servicing owner can be established.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -507,6 +515,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-ecdh]: https://github.com/marcschier/fdo/actions/runs/46655992528
 [standard-native-ecdh-vectors]: https://github.com/marcschier/fdo/actions/runs/46658503554
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
+[standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
