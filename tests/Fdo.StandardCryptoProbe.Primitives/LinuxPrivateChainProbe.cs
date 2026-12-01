@@ -21,13 +21,11 @@ internal static class LinuxPrivateChainProbe
         nint store = 0;
         nint context = 0;
         nint leaf = 0;
-        nint root = 0;
         nint issuer = 0;
         nint untrusted = 0;
         try
         {
             leaf = Decode(leafDer);
-            root = Decode(rootDer);
             store = X509_STORE_new();
             context = X509_STORE_CTX_new();
             if (store == 0 || context == 0)
@@ -45,8 +43,8 @@ internal static class LinuxPrivateChainProbe
                 }
             }
 
-            if (X509_STORE_add_cert(store, root) != 1 ||
-                X509_STORE_CTX_init(context, store, leaf, untrusted) != 1 ||
+            AddTrustedRoot(store, rootDer);
+            if (X509_STORE_CTX_init(context, store, leaf, untrusted) != 1 ||
                 X509_STORE_CTX_set_purpose(context, SslServerPurpose) != 1)
             {
                 throw new CryptographicException("OpenSSL could not configure private server validation.");
@@ -85,8 +83,23 @@ internal static class LinuxPrivateChainProbe
             }
 
             FreeCertificate(issuer);
-            FreeCertificate(root);
             FreeCertificate(leaf);
+        }
+    }
+
+    internal static void AddTrustedRoot(nint store, byte[] rootDer)
+    {
+        nint root = Decode(rootDer);
+        try
+        {
+            if (X509_STORE_add_cert(store, root) != 1)
+            {
+                throw new CryptographicException("OpenSSL could not add the configured root.");
+            }
+        }
+        finally
+        {
+            FreeCertificate(root);
         }
     }
 

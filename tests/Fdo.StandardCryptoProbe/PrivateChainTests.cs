@@ -4,11 +4,16 @@ extern alias PortablePrimitives;
 
 using System;
 using System.Formats.Asn1;
+using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
 
@@ -52,15 +57,7 @@ public sealed class PrivateChainTests
             .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
         using X509Certificate2 issuer = issuerOnly.CopyWithPrivateKey(issuerKey);
 
-        var request = new CertificateRequest($"CN={DnsName}", leafKey, HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1);
-        var names = new SubjectAlternativeNameBuilder();
-        names.AddDnsName(DnsName);
-        request.CertificateExtensions.Add(names.Build());
-        string usage = scenario == "client-only" ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1";
-        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new(usage) }, false));
-        request.CertificateExtensions.Add(CaIssuers(issuerUri));
-        using X509Certificate2 leaf = request.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now, issuerUri, scenario == "client-only");
 
         byte[] anchor = scenario == "wrong-root" ? unrelated.RawData : root.RawData;
         byte[]? suppliedIssuer = scenario == "missing-issuer" ? null : issuer.RawData;
@@ -90,6 +87,122 @@ public sealed class PrivateChainTests
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         return request;
+    }
+
+    [Test]
+    [Arguments("valid", 0)]
+    [Arguments("wrong-root", IssuerNotFound)]
+    [Arguments("missing-issuer", IssuerNotFound)]
+    [Arguments("wrong-name", HostnameMismatch)]
+    [Arguments("client-only", InvalidPurpose)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task PrivateTlsRequiresConfiguredChainBeforeWritingToApprovedIp(string scenario, int expected)
+    {
+        using var issuerListener = new TcpListener(IPAddress.Loopback, 0);
+        issuerListener.Start();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA unrelatedKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 unrelated = Authority("Unrelated root", unrelatedKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 issuerOnly = Authority("Fixture issuer", issuerKey, 0)
+            .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = issuerOnly.CopyWithPrivateKey(issuerKey);
+        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now,
+            $"http://{issuerListener.LocalEndpoint}/issuer.der", scenario == "client-only");
+        using X509Certificate2 serverCertificate = leaf.CopyWithPrivateKey(leafKey);
+        var chain = new X509Certificate2Collection();
+        if (scenario != "missing-issuer")
+        {
+            chain.Add(issuer);
+            chain.Add(root);
+        }
+
+        SslStreamCertificateContext certificateContext = SslStreamCertificateContext.Create(
+            serverCertificate, chain, offline: true);
+        await Assert.That(certificateContext.IntermediateCertificates.Count).IsEqualTo(
+            scenario == "missing-issuer" ? 0 : 1);
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
+        post = [.. post, 0x80];
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool sendingStarted = false;
+        string target = scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName;
+        Task sending = LinuxPrivateTlsProbe.SendAsync(endpoint, target,
+            scenario == "wrong-root" ? unrelated.RawData : root.RawData,
+            post, () => sendingStarted = true, received.Task.WaitAsync(timeout.Token), timeout.Token);
+
+        using Socket peer = await listener.AcceptSocketAsync(timeout.Token);
+        await using var tls = new SslStream(new NetworkStream(peer));
+        try
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificateContext = certificateContext,
+                ApplicationProtocols = [SslApplicationProtocol.Http11],
+            }, timeout.Token);
+
+            if (expected == 0)
+            {
+                var bytes = new byte[post.Length];
+                await tls.ReadExactlyAsync(bytes, timeout.Token);
+                await Assert.That(bytes.AsSpan().SequenceEqual(post)).IsTrue();
+                await Assert.That(tls.TargetHostName).IsEqualTo(DnsName);
+            }
+        }
+        catch (AuthenticationException) when (expected != 0)
+        {
+            // The server can receive the client's certificate rejection as a handshake alert.
+        }
+        finally
+        {
+            received.SetResult();
+        }
+
+        if (expected == 0)
+        {
+            await sending;
+        }
+        else
+        {
+            string signature = expected.ToString(CultureInfo.InvariantCulture);
+            try
+            {
+                await sending;
+                throw new InvalidOperationException("The private TLS probe accepted an invalid server chain.");
+            }
+            catch (AuthenticationException ex)
+            {
+                await Assert.That(ex.Message.EndsWith($"verification result {signature}.", StringComparison.Ordinal))
+                    .IsTrue();
+            }
+        }
+
+        await Assert.That(sendingStarted).IsEqualTo(expected == 0);
+        await Assert.That(listener.Pending()).IsFalse();
+        await Assert.That(issuerListener.Pending()).IsFalse();
+    }
+
+    private static X509Certificate2 CreateLeaf(
+        RSA key, X509Certificate2 issuer, DateTimeOffset now, string issuerUri, bool clientOnly)
+    {
+        var request = new CertificateRequest($"CN={DnsName}", key, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(DnsName);
+        request.CertificateExtensions.Add(names.Build());
+        string usage = clientOnly ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1";
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new(usage) }, false));
+        request.CertificateExtensions.Add(CaIssuers(issuerUri));
+        return request.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
     }
 
     private static X509Extension CaIssuers(string uri)
