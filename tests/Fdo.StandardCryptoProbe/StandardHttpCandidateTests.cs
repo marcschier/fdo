@@ -94,7 +94,7 @@ public sealed class StandardHttpCandidateTests
         using X509Certificate2 certificate = CreateTlsCertificate(root);
         IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
         string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
-        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, deadline.Token);
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, onSending: null, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var tls = new SslStream(new NetworkStream(peer));
@@ -133,12 +133,12 @@ public sealed class StandardHttpCandidateTests
         IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
         string target = fault == "wrong-name" ? "other-standard-probe.invalid" : TlsHost;
         string authority = FormattableString.Invariant($"{target}:{endpoint.Port}");
+        bool sendingStarted = false;
         Task request = SendTlsPostAsync(endpoint, target, authority, fault == "wrong-root" ? otherRoot : root,
-            deadline.Token);
+            () => sendingStarted = true, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var tls = new SslStream(new NetworkStream(peer));
-        bool handshakeSucceeded = false;
         try
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
@@ -151,7 +151,6 @@ public sealed class StandardHttpCandidateTests
                 },
                 ServerCertificate = certificate,
             }, deadline.Token);
-            handshakeSucceeded = true;
         }
         catch (AuthenticationException)
         {
@@ -159,20 +158,7 @@ public sealed class StandardHttpCandidateTests
         }
 
         await RequireFailureAsync<AuthenticationException>(request);
-        if (handshakeSucceeded)
-        {
-            try
-            {
-                int applicationBytes = await tls.ReadAsync(new byte[1].AsMemory(), deadline.Token);
-                await Assert.That(applicationBytes).IsEqualTo(0);
-            }
-            catch (IOException ex) when (
-                ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
-            {
-                // Schannel can reset rather than send an orderly TLS close after the client rejects.
-            }
-        }
-
+        await Assert.That(sendingStarted).IsFalse();
         await Assert.That(listener.Pending()).IsFalse();
     }
 
@@ -187,7 +173,7 @@ public sealed class StandardHttpCandidateTests
         using X509Certificate2 root = CreateAuthority("FDO Standard TLS test root");
         IPEndPoint endpoint = (IPEndPoint)listener.LocalEndpoint;
         string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
-        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, cancellation.Token);
+        Task request = SendTlsPostAsync(endpoint, TlsHost, authority, root, onSending: null, cancellation.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var connection = new NetworkStream(peer);
@@ -201,7 +187,8 @@ public sealed class StandardHttpCandidateTests
     }
 
     private static async Task SendTlsPostAsync(
-        IPEndPoint endpoint, string targetHost, string authority, X509Certificate2 trustedRoot, CancellationToken token)
+        IPEndPoint endpoint, string targetHost, string authority, X509Certificate2 trustedRoot,
+        Action? onSending, CancellationToken token)
     {
         var policy = new X509ChainPolicy
         {
@@ -215,6 +202,7 @@ public sealed class StandardHttpCandidateTests
             endpoint, targetHost, new SslClientAuthenticationOptions { CertificateChainPolicy = policy }, token);
         byte[] headers = Encoding.ASCII.GetBytes("POST /fdo/101/msg/30 HTTP/1.1\r\n" +
             $"Host: {authority}\r\nContent-Length: 3\r\nContent-Type: application/cbor\r\n\r\n");
+        onSending?.Invoke();
         await tls.WriteAsync(headers, token);
         await tls.WriteAsync(s_postBody, token);
     }
