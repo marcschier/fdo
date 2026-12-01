@@ -1,14 +1,55 @@
 # Copyright (c) marcschier. Licensed under the MIT License.
 
 param(
-    [Parameter(Mandatory)][ValidateSet('Ctr', 'Dh')][string]$Primitive,
+    [Parameter(Mandatory)][ValidateSet('Ctr', 'Dh', 'Ecdh')][string]$Primitive,
     [Parameter(Mandatory)][string]$OutputPath
 )
 
 $ErrorActionPreference = 'Stop'
 $crypto = Join-Path $PSScriptRoot '../src/Fdo/Cryptography'
-$file = if ($Primitive -eq 'Ctr') { 'FdoAesCtr.cs' } else { 'FdoDhKeyExchange.cs' }
+$file = switch ($Primitive) {
+    'Ctr' { 'FdoAesCtr.cs' }
+    'Dh' { 'FdoDhKeyExchange.cs' }
+    'Ecdh' { 'FdoEcdhKeyExchange.cs' }
+}
 $source = Get-Content -LiteralPath (Join-Path $crypto $file) -Raw
+if ($Primitive -eq 'Ecdh') {
+    $probe = $source.Replace("`r`n", "`n")
+    $bindings = [ordered]@{
+        'using System.Security.Cryptography;' =
+            "using System.Security.Cryptography;`nusing Fdo.StandardCryptoProbe;"
+        'private ECDiffieHellman? _key;' = 'private NativeKeyAgreementProbe.EcdhKey? _key;'
+        'ECDiffieHellman key,' = 'NativeKeyAgreementProbe.EcdhKey key,'
+        'ECDiffieHellman key = ECDiffieHellman.Create(curve);' =
+            'NativeKeyAgreementProbe.EcdhKey key = NativeKeyAgreementProbe.OpenEcdh(coordinateLength);'
+        'ECParameters publicKey = key.ExportParameters(false);' = 'ECPoint publicKey = key.ExportPoint();'
+        'publicKey.Q.' = 'publicKey.'
+        ("                using ECDiffieHellmanPublicKey publicKey = peer.PublicKey;`n" +
+         '                rawSecret = _key!.DeriveRawSecretAgreement(publicKey);') =
+            '                rawSecret = _key!.Derive([.. x, .. y], peer.ExportSubjectPublicKeyInfo());'
+    }
+    foreach ($binding in $bindings.GetEnumerator()) {
+        if (!$probe.Contains($binding.Key)) {
+            throw "Could not locate the ECDH probe seam: $($binding.Key)"
+        }
+
+        $probe = $probe.Replace($binding.Key, $binding.Value)
+    }
+
+    $suites = Get-Content -LiteralPath (Join-Path $crypto 'FdoKeyExchangeSuites.cs') -Raw
+    foreach ($declaration in 'enum FdoKeyExchangeSuite', 'interface IFdoPairedKeyExchange : IDisposable') {
+        $contract = [regex]::Match($suites, "(?ms)^internal $declaration\r?\n\{.*?^\}")
+        if (!$contract.Success) {
+            throw "Could not locate $declaration."
+        }
+
+        $probe += "`n" + $contract.Value + "`n"
+    }
+
+    Set-Content -LiteralPath $OutputPath -Value $probe -Encoding utf8 -NoNewline
+    return
+}
+
 $nativeImport = '(?m)^    \[LibraryImport\("([^"]+)", EntryPoint = "([^"]+)"(, StringMarshalling = StringMarshalling\.Utf16)?\)\]\r?\n(    private static (?:unsafe )?)partial '
 $declarations = [regex]::Matches($source, $nativeImport)
 if ($declarations.Count -eq 0 -or $declarations.Count -ne [regex]::Matches($source, '\[LibraryImport\(').Count) {
@@ -33,15 +74,5 @@ $probe = $source -replace $nativeImport, {
     [DefaultDllImportSearchPaths(DllImportSearchPath.$directory)]
 $($_.Groups[4].Value)extern$([char]32)
 "@
-}
-if ($Primitive -eq 'Dh') {
-    # Include the actual interface, not the unrelated suite factory.
-    $suites = Get-Content -LiteralPath (Join-Path $crypto 'FdoKeyExchangeSuites.cs') -Raw
-    $contract = [regex]::Match($suites, '(?ms)^internal interface IFdoPairedKeyExchange : IDisposable\r?\n\{.*?^\}')
-    if (!$contract.Success) {
-        throw 'The finite-field DH interface could not be located.'
-    }
-
-    $probe += "`n" + $contract.Value + "`n"
 }
 Set-Content -LiteralPath $OutputPath -Value $probe -Encoding utf8 -NoNewline

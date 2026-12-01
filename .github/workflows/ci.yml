@@ -83,6 +83,9 @@ jobs:
             $ctrSource = Join-Path $env:RUNNER_TEMP 'FdoAesCtr.Probe.cs'
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ctr -OutputPath $ctrSource
             $properties += "-p:FdoPortableCtrProbeSource=$ctrSource"
+            $ecdhSource = Join-Path $env:RUNNER_TEMP 'FdoEcdhKeyExchange.Probe.cs'
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ecdh -OutputPath $ecdhSource
+            $properties += "-p:FdoPortableEcdhProbeSource=$ecdhSource"
           }
           if ($IsLinux) {
             $dhSource = Join-Path $env:RUNNER_TEMP 'FdoDhKeyExchange.Probe.cs'

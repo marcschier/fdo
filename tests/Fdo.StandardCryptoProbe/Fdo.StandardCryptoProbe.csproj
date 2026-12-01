@@ -18,6 +18,7 @@
     <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoDhTestGroups.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCtrTests.cs" Condition="'$(FdoPortableCtrProbeSource)' != ''" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoEcdhKeyExchangeTests.cs" Condition="'$(FdoPortableEcdhProbeSource)' != ''" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoDhKeyExchangeTests.cs" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Include="..\Fdo.Tests\Transport\FdoSocketConnectTests.cs" />
   </ItemGroup>

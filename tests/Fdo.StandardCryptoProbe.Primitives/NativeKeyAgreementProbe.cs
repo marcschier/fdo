@@ -16,22 +16,53 @@ internal static class NativeKeyAgreementProbe
         int width, byte[] peerPoint, byte[] peerSpki,
         (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null)
     {
-        if (width is not (32 or 48) || peerPoint.Length != (2 * width))
+        using EcdhKey local = OpenEcdh(width, testVector);
+        return (local.ExportCoordinates(), local.Derive(peerPoint, peerSpki));
+    }
+
+    public static EcdhKey OpenEcdh(
+        int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null)
+    {
+        if (width is not (32 or 48))
         {
-            throw new ArgumentException("Expected a complete P-256 or P-384 affine point.", nameof(peerPoint));
+            throw new ArgumentOutOfRangeException(nameof(width));
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            return Cng.Derive(width, peerPoint, testVector);
+            return Cng.OpenEcdh(width, testVector);
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            return OpenSsl.Derive(width, peerSpki, testVector?.Pkcs8);
+            return OpenSsl.OpenEcdh(width, testVector?.Pkcs8);
         }
 
         throw new PlatformNotSupportedException("The native ECDH probe covers Windows and Linux only.");
+    }
+
+    public sealed class EcdhKey(
+        byte[] coordinates, Func<byte[], byte[], byte[]> agree, Action release) : IDisposable
+    {
+        public byte[] ExportCoordinates() => (byte[])coordinates.Clone();
+
+        public ECPoint ExportPoint()
+        {
+            int width = coordinates.Length / 2;
+            return new ECPoint { X = coordinates.AsSpan(0, width).ToArray(), Y = coordinates.AsSpan(width).ToArray() };
+        }
+
+        public byte[] Derive(byte[] peerPoint, byte[] peerSpki)
+        {
+            if (peerPoint.Length != coordinates.Length)
+            {
+                throw new ArgumentException("Expected a complete affine point.", nameof(peerPoint));
+            }
+
+            return agree(peerPoint, peerSpki);
+        }
+
+        public void Dispose() => release();
     }
 
     public static int MeasureCngDhExponentBits(byte[] modulus)
@@ -118,16 +149,16 @@ internal static class NativeKeyAgreementProbe
             }
         }
 
-        public static (byte[] LocalPoint, byte[] Secret) Derive(
-            int width, byte[] peerPoint, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
+        public static EcdhKey OpenEcdh(int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
         {
             Check(BCryptOpenAlgorithmProvider(out Algorithm provider, width == 32 ? "ECDH_P256" : "ECDH_P384",
                 null, 0), "open the ECDH provider");
-            using (provider)
+            try
             {
-                using (Key local = CreateLocalKey(provider, width, testVector))
+                Key local = CreateLocalKey(provider, width, testVector);
+                try
                 {
-                    byte[] localBlob = new byte[8 + peerPoint.Length];
+                    var localBlob = new byte[8 + (2 * width)];
                     Check(BCryptExportKey(local, IntPtr.Zero, "ECCPUBLICBLOB", localBlob, localBlob.Length,
                         out int blobLength, 0), "export only the public point");
                     uint magic = width == 32 ? 0x314B4345U : 0x334B4345U;
@@ -137,36 +168,57 @@ internal static class NativeKeyAgreementProbe
                         throw new CryptographicException("CNG returned an unexpected public point.");
                     }
 
-                    byte[] peerBlob = new byte[localBlob.Length];
-                    localBlob.AsSpan(0, 8).CopyTo(peerBlob);
-                    peerPoint.CopyTo(peerBlob.AsSpan(8));
-                    Check(BCryptImportKeyPair(provider, IntPtr.Zero, "ECCPUBLICBLOB", out Key peer, peerBlob,
-                        peerBlob.Length, 0), "import the peer public point");
-                    using (peer)
-                    {
-                        Check(BCryptSecretAgreement(local, peer, out Agreement agreement, 0), "agree a secret");
-                        using (agreement)
+                    return new EcdhKey(localBlob.AsSpan(8).ToArray(),
+                        (peerPoint, _) => Agree(provider, local, width, localBlob, peerPoint),
+                        () =>
                         {
-                            byte[] secret = new byte[width];
-                            try
-                            {
-                                Check(BCryptDeriveKey(agreement, "TRUNCATE", IntPtr.Zero, secret, secret.Length,
-                                    out int written, 0), "derive the raw secret");
-                                if (written != width)
-                                {
-                                    throw new CryptographicException("CNG returned an unexpected raw secret width.");
-                                }
-                            }
-                            catch
-                            {
-                                CryptographicOperations.ZeroMemory(secret);
-                                throw;
-                            }
+                            local.Dispose();
+                            provider.Dispose();
+                        });
+                }
+                catch
+                {
+                    local.Dispose();
+                    throw;
+                }
+            }
+            catch
+            {
+                provider.Dispose();
+                throw;
+            }
+        }
 
-                            Array.Reverse(secret); // BCrypt returns the raw secret in little-endian order.
-                            return (localBlob.AsSpan(8).ToArray(), secret);
+        private static byte[] Agree(Algorithm provider, Key local, int width, byte[] localBlob, byte[] peerPoint)
+        {
+            var peerBlob = new byte[localBlob.Length];
+            localBlob.AsSpan(0, 8).CopyTo(peerBlob);
+            peerPoint.CopyTo(peerBlob.AsSpan(8));
+            Check(BCryptImportKeyPair(provider, IntPtr.Zero, "ECCPUBLICBLOB", out Key peer, peerBlob,
+                peerBlob.Length, 0), "import the peer public point");
+            using (peer)
+            {
+                Check(BCryptSecretAgreement(local, peer, out Agreement agreement, 0), "agree a secret");
+                using (agreement)
+                {
+                    var secret = new byte[width];
+                    try
+                    {
+                        Check(BCryptDeriveKey(agreement, "TRUNCATE", IntPtr.Zero, secret, secret.Length,
+                            out int written, 0), "derive the raw secret");
+                        if (written != width)
+                        {
+                            throw new CryptographicException("CNG returned an unexpected raw secret width.");
                         }
                     }
+                    catch
+                    {
+                        CryptographicOperations.ZeroMemory(secret);
+                        throw;
+                    }
+
+                    Array.Reverse(secret); // BCrypt returns the raw secret in little-endian order.
+                    return secret;
                 }
             }
         }
@@ -284,9 +336,10 @@ internal static class NativeKeyAgreementProbe
     {
         private const string Library = "libcrypto.so.3";
 
-        public static unsafe (byte[] LocalPoint, byte[] Secret) Derive(int width, byte[] peerSpki, byte[]? testPkcs8)
+        public static EcdhKey OpenEcdh(int width, byte[]? testPkcs8)
         {
-            using (Key local = CreateLocalKey(width, testPkcs8))
+            Key local = CreateLocalKey(width, testPkcs8);
+            try
             {
                 byte[] point = new byte[1 + (2 * width)];
                 Check(EVP_PKEY_get_octet_string_param(local, "pub", point, (nuint)point.Length, out nuint pointLength),
@@ -296,36 +349,47 @@ internal static class NativeKeyAgreementProbe
                     throw new CryptographicException("OpenSSL returned an unexpected public point.");
                 }
 
-                fixed (byte* encoded = peerSpki)
+                return new EcdhKey(point.AsSpan(1).ToArray(), (_, peerSpki) => Agree(local, width, peerSpki),
+                    local.Dispose);
+            }
+            catch
+            {
+                local.Dispose();
+                throw;
+            }
+        }
+
+        private static unsafe byte[] Agree(Key local, int width, byte[] peerSpki)
+        {
+            fixed (byte* encoded = peerSpki)
+            {
+                byte* cursor = encoded;
+                using Key peer = d2i_PUBKEY(IntPtr.Zero, ref cursor, peerSpki.Length);
+                if (peer.IsInvalid || cursor - encoded != peerSpki.Length)
                 {
-                    byte* cursor = encoded;
-                    using Key peer = d2i_PUBKEY(IntPtr.Zero, ref cursor, peerSpki.Length);
-                    if (peer.IsInvalid || cursor - encoded != peerSpki.Length)
+                    throw new CryptographicException("OpenSSL could not import the complete peer key.");
+                }
+
+                using Context agreement = EVP_PKEY_CTX_new_from_pkey(IntPtr.Zero, local, IntPtr.Zero);
+                Check(agreement.IsInvalid ? 0 : 1, "create the agreement context");
+                Check(EVP_PKEY_derive_init(agreement), "initialize agreement");
+                Check(EVP_PKEY_derive_set_peer(agreement, peer), "validate the peer key");
+                var secret = new byte[width];
+                try
+                {
+                    nuint length = (nuint)secret.Length;
+                    Check(EVP_PKEY_derive(agreement, secret, ref length), "derive the raw secret");
+                    if (length != (nuint)secret.Length)
                     {
-                        throw new CryptographicException("OpenSSL could not import the complete peer key.");
+                        throw new CryptographicException("OpenSSL returned an unexpected raw secret width.");
                     }
 
-                    using Context agreement = EVP_PKEY_CTX_new_from_pkey(IntPtr.Zero, local, IntPtr.Zero);
-                    Check(agreement.IsInvalid ? 0 : 1, "create the agreement context");
-                    Check(EVP_PKEY_derive_init(agreement), "initialize agreement");
-                    Check(EVP_PKEY_derive_set_peer(agreement, peer), "validate the peer key");
-                    byte[] secret = new byte[width];
-                    try
-                    {
-                        nuint length = (nuint)secret.Length;
-                        Check(EVP_PKEY_derive(agreement, secret, ref length), "derive the raw secret");
-                        if (length != (nuint)secret.Length)
-                        {
-                            throw new CryptographicException("OpenSSL returned an unexpected raw secret width.");
-                        }
-                    }
-                    catch
-                    {
-                        CryptographicOperations.ZeroMemory(secret);
-                        throw;
-                    }
-
-                    return (point.AsSpan(1).ToArray(), secret);
+                    return secret;
+                }
+                catch
+                {
+                    CryptographicOperations.ZeroMemory(secret);
+                    throw;
                 }
             }
         }
