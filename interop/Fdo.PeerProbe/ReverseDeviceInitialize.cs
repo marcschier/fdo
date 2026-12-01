@@ -31,7 +31,8 @@ internal static partial class Program
         try
         {
             using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            ECCurve ownerCurve = useP384Owner ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256;
+            using ECDsa manufacturerKey = ECDsa.Create(ownerCurve);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             var authority = new CertificateRequest("CN=FDO Go Device fixture CA", caKey, HashAlgorithmName.SHA256);
             authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -73,7 +74,7 @@ internal static partial class Program
             {
                 phase = runReplacement ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    runReplacement, useP384Owner, cancellationToken).ConfigureAwait(false);
+                    runReplacement, ownerCurve, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -88,11 +89,11 @@ internal static partial class Program
 
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original, ECDsa manufacturerKey,
-        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement, bool useP384Owner,
-        CancellationToken cancellationToken)
+        X509Certificate2 trustAnchor, DateTimeOffset now, string credentialPath, bool runReplacement,
+        ECCurve ownerCurve, CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
-        using ECDsa ownerKey = ECDsa.Create(useP384Owner ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
+        using ECDsa ownerKey = ECDsa.Create(ownerCurve);
         FdoTransferredOwnershipVoucher voucher =
             FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturerKey, ownerKey);
         ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
@@ -145,7 +146,7 @@ internal static partial class Program
         if (runReplacement)
         {
             await RunReverseDeviceReplacementAsync(listener, resolverBinding, registered, voucher, ownerKey,
-                trustAnchor, address, credentialPath, cancellationToken).ConfigureAwait(false);
+                ownerCurve, trustAnchor, address, credentialPath, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -165,10 +166,10 @@ internal static partial class Program
 
     private static async Task RunReverseDeviceReplacementAsync(
         HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
-        FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, X509Certificate2 trustAnchor,
+        FdoTransferredOwnershipVoucher voucher, ECDsa ownerKey, ECCurve ownerCurve, X509Certificate2 trustAnchor,
         Uri address, string credentialPath, CancellationToken cancellationToken)
     {
-        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa replacementKey = ECDsa.Create(ownerCurve);
         var nextAddress = new UriBuilder(address) { Port = address.Port == 8081 ? 8080 : 8081 };
         byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(nextAddress.Uri);
         var commit = new ReverseReplacementCommit();
