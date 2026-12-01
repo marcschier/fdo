@@ -38,7 +38,7 @@ remove those rows.
 | [§§5.4.1–5.4.2][messages] | TO1.HelloRV (30), HelloRVAck (31) | Device, Rendezvous | The roles look up the GUID and exchange a fresh nonce and `SigInfo` without 2.0 capabilities. The Device sends a terminal Error for a malformed HelloRVAck or changed attestation type. The paired and [Go Rendezvous][peer-to0] fixtures complete lookup. |
 | [§5.4.3][messages] | TO1.ProveToRV (32) | Device, Rendezvous | The Rendezvous role verifies the ECDSA proof, nonce, and UEID with the key bound to the registration before returning the redirect. The [unmodified Go Device][peer-reverse-to1] used its DI credential to retrieve the exact stored redirect from .NET Rendezvous. Other attestation forms remain open. |
 | [§5.4.4][messages] | TO1.RVRedirect (33) | Rendezvous, Device | The certificate-backed server returns the original signed blob after a valid ECDSA proof. The Device exposes ordered HTTP(S), TCP and TLS candidates as untrusted and verifies the redirect against the voucher-proven Owner key during TO2. The [Go fixture][peer-replacement] exercised HTTP; the paired fixture checks mixed address order. |
-| [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | The exchange follows the voucher Owner key, independent of the Device attestation curve. The [unchanged Go Device][peer-reverse-rsa-dh-to2] completed replacement with the .NET Owner using both ASYMKEX and both DHKEX suites on Linux. Independent mixed-curve ECDH remains open. Linux DH accepts short public values and normalizes them before validation and agreement. |
+| [§§3.6.1–3.6.3, 3.6.5][kex] | ECDH256/384, DHKEXid14/15, ASYMKEX2048/3072 and applicable key combinations | Device, Owner | The exchange follows the voucher Owner key, independent of the Device attestation curve. On Linux, the unchanged P-256 Go Device completed [RSA/DH replacement][peer-reverse-rsa-dh-to2] and [ECDH384 reuse with the P-384 .NET Owner][peer-reverse-mixed-reuse]. The mixed-curve fixture provisions credentials outside Go DI. Linux DH accepts short public values and normalizes them before validation and agreement. |
 | [§3.6.4 and §4.4][kex] | 1.1 KDF and protected bodies: AES-GCM, AES-CCM, CBC/CTR with HMAC | Device, Owner | The Device defaults to AES-128-GCM. The ECDH roles also support AES-256-GCM, both CCM key and nonce lengths, and CBC/CTR with HMAC-SHA-256/384 on supported platforms. The [Go AES-256-GCM fixture][peer-gcm256] verified replacement through Done2. CBC/CTR use the 1.1 Appendix C COSE algorithm IDs and §4.4 IV rules. The pinned Go peer uses different inner IDs and random CTR IVs per message, so paired tests cover CBC/CTR. Other key exchanges remain open. |
 | [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The roles send and check one selected KEX/cipher pair without 2.0 capabilities. The Owner returns `RESOURCE_NOT_FOUND` if the request names a different Device. Zero selects the default. Stream roles reserve nine bytes for the tokenless TO2 envelope at the frame ceiling; the HTTP Owner advertises the binding's configured receive limit. `ProveOVHdr` uses the default send limit; subsequent Owner bodies, including protected responses, must fit the Device's advertised receive limit. |
 | [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | The Owner signs the exact HelloDevice transcript. The Device binds the proof to the installed credential, ordered entries, and any TO1 redirect before using the exchange key. The Device can send a terminal clear Error for a malformed proof or entry before sending ProveDevice. Paired bypass also exercises a zero-entry voucher with the initial Owner key. |
@@ -118,7 +118,12 @@ The [mixed-curve diagnostic](../interop/README.md#fdo-11-candidate)
 left the Go peer unchanged. A P-256 Go Device reached DI against a P-384
 .NET Manufacturer but failed before TO2. The peer selects SHA-256 from the
 smaller key; the pinned edition specifies SHA-384/HMAC-SHA384 for these
-curves. The paired .NET evidence is unchanged.
+curves. The [mixed-curve reuse fixture][peer-reverse-mixed-reuse] provisions
+the voucher and a matching test-only Go credential outside Go DI. The
+unchanged Go Device then completes TO1 and TO2 with a P-384 .NET Owner
+using ECDH384/A128GCM. It accepts protected Done2 and retains the exact
+credential. This qualifies that TO2 reuse direction, not mixed-curve DI,
+replacement, or the opposite curve or peer roles.
 
 At `9681aca`, [managed CI and all six NativeAOT jobs][ec2-ci] passed,
 including the macOS .NET 11 job on its same-commit retry. [All eleven
@@ -591,6 +596,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reverse-rsa-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46730751650
 [peer-reverse-reuse]: https://github.com/marcschier/fdo/actions/runs/46731391450/job/142943420899
+[peer-reverse-mixed-reuse]: https://github.com/marcschier/fdo/actions/runs/46735764808/job/142959080052
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [peer-gcm256]: https://github.com/marcschier/fdo/actions/runs/46396913166/job/141773164984
