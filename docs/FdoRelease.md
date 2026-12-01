@@ -54,10 +54,11 @@ any errors. If that build fails, a second pass in a disposable checkout
 leaves the existing native signatures unimplemented so the compiler can
 report errors in the method bodies. Nothing from this pass runs or is
 packaged. A successful diagnostic does not qualify the Standard asset.
-The same dispatch runs CBC, GCM, CCM, and bound-socket tests on .NET 8
-against a separate test-only Standard assembly built from production
-sources. These checks do not qualify an FDO session or the packed
-Standard asset. The probe reports when the platform does not provide CCM.
+The same dispatch runs CBC, GCM, CCM, bound-socket, and public HTTP
+handler tests on .NET 8 against a separate test-only Standard assembly.
+The handler probe covers plain loopback HTTP, not private TLS. These
+checks do not qualify an FDO session or the packed Standard asset. The
+probe reports when the platform does not provide CCM.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed

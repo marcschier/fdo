@@ -349,6 +349,20 @@ Linux x64 and ARM64, and macOS ARM64. The pending-cancellation case uses
 a Linux-specific listener backlog and passed on both Linux architectures.
 This does not qualify the Standard HTTP handler or its TLS trust policy.
 
+The [public handler probe][standard-http-runtime] also compiled a test
+client against Standard and ran it on .NET 8.0.34. On Windows x64, Linux
+x64 and ARM64, and macOS ARM64, `HttpClientHandler` sent a nonempty
+HTTP/1.1 POST without `Expect: 100-continue` and did not resend it after
+the loopback peer read the body and closed without a response. Waiting
+for headers and reading a stalled body honored cancellation. Stream
+acquisition completed immediately in the tested streaming response;
+this is not evidence that the Standard API can cancel asynchronous
+stream acquisition. The tests used plain loopback HTTP. They do not
+qualify exact version selection over TLS, a host-bound destination
+with its original DNS name, or the private-root and no-download rules.
+The [handler's public TLS callback][net8-httpclienthandler] does not
+configure the underlying chain policy. The candidate is not used by FDO.
+
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
 matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
@@ -459,6 +473,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
 [compressed-anchor-ci]: https://github.com/marcschier/fdo/actions/runs/46646457654/job/142639087453
 [standard-socket-runtime]: https://github.com/marcschier/fdo/actions/runs/46644420801
+[standard-http-runtime]: https://github.com/marcschier/fdo/actions/runs/46648509577
+[net8-httpclienthandler]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/HttpClientHandler.cs
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
