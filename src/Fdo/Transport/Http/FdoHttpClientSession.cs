@@ -117,7 +117,8 @@ internal sealed class FdoHttpClientSession
             throw new ArgumentException("The base address must not have a query or fragment.", nameof(baseAddress));
         }
 
-        if (!Enum.IsDefined(protocol))
+        if (protocol is not (FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0 or
+            FdoProtocolKind.TransferOwnership1 or FdoProtocolKind.TransferOwnership2))
         {
             throw new ArgumentOutOfRangeException(nameof(protocol), protocol, "Unknown FDO sub-protocol.");
         }

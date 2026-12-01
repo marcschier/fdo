@@ -208,6 +208,13 @@ Done2 case completes a later authorized transfer to a second Owner.
 This tests local process termination, not a production keystore,
 distributed fencing, or power-loss durability.
 
+## EPID candidate evidence
+
+| FDO wire variant | Device signing | Rendezvous and Owner verification | Group and revocation material |
+|---|---|---|---|
+| EPID10 (`StEPID10`) | No qualified signer or FDO-framed vector. | No candidate establishes EPID10 verification. Sending the proof to an EPID11 verifier does not establish equivalence. | No qualified source for the Sigma 1.0 group certificate and associated trust material. |
+| EPID11 (`StEPID11`) | The archived verifier does not supply FDO member signing. | Intel SDK 8.0.0 has an EPID 1.1 verifier with SDK-format vectors. No FDO TO1 or TO2 exchange is qualified. | SDK test data covers private-key, signature and group revocation. A deployment still needs trusted group certificates, current revocation material and a maintainer. |
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -272,6 +279,22 @@ or evidence that a Standard package can be produced.
 An HTTP compatibility implementation needs evidence that version selection,
 request replay protections, cancellation, and private trust policy still
 hold. Compiling without those safeguards is not equivalent behavior.
+
+The [method-body diagnostic][standard-bodies] isolates those declarations
+without providing native implementations. It exposed additional gaps:
+raw ECDH, certificate chain policy and CRL loading, AES-CBC one-shot APIs,
+and `SocketsHttpHandler` and related HTTP APIs. The portable CBC branch
+uses the platform `Aes` transform with PKCS#7 and clears temporary key and
+input copies. The modern one-shot paths are unchanged. Standard still
+needs runtime evidence for CBC.
+
+The [.NET 8 HTTP/1.1 handler][net8-http11] permits a connection retry on
+premature EOF before a request body starts, not after sending a nonempty
+body without `Expect: 100-continue`. This is source evidence for one
+handler path only. Standard cannot directly select that handler by type
+or supply its private-root-only and no-download TLS policy. Substituting
+another handler without verifying the same controls would change the
+library's security guarantees.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -345,6 +368,8 @@ servicing, other platforms, or production bindings.
 [coap-peer]: https://github.com/marcschier/fdo/actions/runs/46604185724
 [network-ci]: https://github.com/marcschier/fdo/actions/runs/46606173824
 [standard-compile]: https://github.com/marcschier/fdo/actions/runs/46611138344/job/142516395566
+[standard-bodies]: https://github.com/marcschier/fdo/actions/runs/46622081935/job/142554189713
+[net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034

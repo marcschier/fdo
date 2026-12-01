@@ -392,12 +392,12 @@ public sealed class Fdo11DeviceReuseSession
     {
         if (transport is not IFdo11ClearErrorTransport errorTransport)
         {
-            return ValueTask.CompletedTask;
+            return default;
         }
 
         ReadOnlyMemory<byte> error = EncodeError(previous, failure);
         return error.Length <= ownerLimit
-            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : default;
     }
 
     private static ReadOnlyMemory<byte> EncodeError(FdoTo2MessageType previous, Exception failure) =>

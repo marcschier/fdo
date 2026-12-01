@@ -971,7 +971,7 @@ public sealed class FdoOwnerSession : IDisposable
                 throw new PlatformNotSupportedException($"The configured TO2 cipher suite {suite} is not available.");
             }
 
-            if (offers.AsSpan(0, i).Contains((long)suite))
+            if (offers.AsSpan(0, i).IndexOf((long)suite) >= 0)
             {
                 throw new ArgumentException("TO2 cipher offers cannot contain duplicates.", nameof(options));
             }

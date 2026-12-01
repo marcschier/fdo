@@ -411,9 +411,9 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
 
     private sealed class SafeOpenSslKey : SafeHandle
     {
-        public SafeOpenSslKey(nint key) : base(0, true) => SetHandle(key);
+        public SafeOpenSslKey(nint key) : base(IntPtr.Zero, true) => SetHandle(key);
 
-        public override bool IsInvalid => handle == 0;
+        public override bool IsInvalid => handle == IntPtr.Zero;
 
         protected override bool ReleaseHandle()
         {

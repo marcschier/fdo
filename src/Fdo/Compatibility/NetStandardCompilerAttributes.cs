@@ -1,8 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 #if NETSTANDARD2_1
-using System;
-
 namespace System.Runtime.CompilerServices;
 
 internal static class IsExternalInit;

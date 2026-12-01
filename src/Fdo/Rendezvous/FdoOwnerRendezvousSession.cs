@@ -337,13 +337,13 @@ internal static class FdoRendezvousExchange
     {
         if (transport is not IFdo11ClearErrorTransport errorTransport)
         {
-            return ValueTask.CompletedTask;
+            return default;
         }
 
         ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
             FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
         return error.Length <= maxMessageSize
-            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : default;
     }
 
     public static ValueTask<ReadOnlyMemory<byte>> SendAsync(

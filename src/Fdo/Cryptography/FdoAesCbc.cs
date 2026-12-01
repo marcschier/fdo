@@ -34,6 +34,14 @@ internal static class FdoAesCbc
         ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> plaintext)
     {
         Validate(key, iv);
+#if NETSTANDARD2_1
+        int expectedLength = GetCiphertextLength(plaintext.Length);
+        byte[] ciphertext = Transform(key, iv, plaintext, encrypt: true);
+        if (ciphertext.Length != expectedLength)
+        {
+            throw new CryptographicException("AES-CBC returned an unexpected ciphertext length.");
+        }
+#else
         byte[] ciphertext = new byte[GetCiphertextLength(plaintext.Length)];
         using Aes aes = Aes.Create();
         aes.SetKey(key);
@@ -42,6 +50,7 @@ internal static class FdoAesCbc
         {
             throw new CryptographicException("AES-CBC returned an unexpected ciphertext length.");
         }
+#endif
 
         return ciphertext;
     }
@@ -55,6 +64,9 @@ internal static class FdoAesCbc
             throw new CryptographicException("AES-CBC ciphertext must contain complete blocks.");
         }
 
+#if NETSTANDARD2_1
+        return Transform(key, iv, ciphertext, encrypt: false);
+#else
         byte[] scratch = new byte[ciphertext.Length];
         try
         {
@@ -71,7 +83,37 @@ internal static class FdoAesCbc
         {
             CryptographicOperations.ZeroMemory(scratch);
         }
+#endif
     }
+
+#if NETSTANDARD2_1
+    private static byte[] Transform(
+        ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> input, bool encrypt)
+    {
+        byte[] keyBytes = key.ToArray();
+        byte[]? inputBytes = null;
+        try
+        {
+            using Aes aes = Aes.Create();
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = PaddingMode.PKCS7;
+            byte[] ivBytes = iv.ToArray();
+            using ICryptoTransform transform = encrypt
+                ? aes.CreateEncryptor(keyBytes, ivBytes)
+                : aes.CreateDecryptor(keyBytes, ivBytes);
+            inputBytes = input.ToArray();
+            return transform.TransformFinalBlock(inputBytes, 0, inputBytes.Length);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyBytes);
+            if (inputBytes is not null)
+            {
+                CryptographicOperations.ZeroMemory(inputBytes);
+            }
+        }
+    }
+#endif
 
     private static void Validate(ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv)
     {

@@ -71,7 +71,9 @@ jobs:
         run: |
           $build = Join-Path $env:RUNNER_TEMP 'epid-sdk-build'
           $results = Join-Path $build 'verification.xml'
-          cmake -S epid-sdk -B $build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          # GCC now warns about the mismatched array bounds in the archived IPP declaration.
+          cmake -S epid-sdk -B $build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            -DCMAKE_C_FLAGS=-Wno-error=array-parameter
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build $build --target verifier_test --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -423,13 +423,13 @@ public sealed class FdoDeviceInitializeSession
     {
         if (transport is not IFdo11ClearErrorTransport errorTransport)
         {
-            return ValueTask.CompletedTask;
+            return default;
         }
 
         ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
             FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
         return error.Length <= _maxMessageSize
-            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : ValueTask.CompletedTask;
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : default;
     }
 
     private InitializeHeader ReadHeader(ReadOnlyMemory<byte> body)
