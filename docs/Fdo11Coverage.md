@@ -496,6 +496,16 @@ authenticated `Done2` and exposed a new credential whose GUID,
 voucher header and HMAC matched the Owner's commit. The same run
 passed both DI controls. This does not qualify a packed Standard FDO DLL.
 
+The [lost Done2 variant][standard-native-lost-done2] closes the real
+HTTPS connection after the protected `Done` and the single Owner
+commit, before writing `Done2`. On Windows x64, Linux x64 and Linux
+ARM64, the Device reported a network failure and ended its HTTP
+session. It did not replay `Done` or open another connection. Its
+activated credential still matched the committed voucher, but
+`TryGetCompletedCredential` returned no credential for resale without
+the authenticated acknowledgment. This exercises the wire failure;
+the separate recovery fixture exercises process termination.
+
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
 matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
@@ -697,6 +707,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
 [standard-native-to2]: https://github.com/marcschier/fdo/actions/runs/46746422347
+[standard-native-lost-done2]: https://github.com/marcschier/fdo/actions/runs/46747192443
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
