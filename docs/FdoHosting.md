@@ -273,6 +273,15 @@ constraints, bypass, and extensions. `Parse` also rejects delays.
 Input is limited to 65,535 bytes, 256 directives, and 16 instructions per
 directive.
 
+For version 101, `ParseFdo11Directives` also preserves CoAP over TCP
+(`coap+tcp`) and UDP (`coap`) Device discovery routes, using port 5683
+when the directive omits the port. Signed TO1 redirects preserve CoAP and
+secure CoAP as Owner transport identifiers, with defaults 5683 and 5684.
+These are untrusted candidates for a host-supplied transport, not a built-in
+CoAP binding. Do not pass them to the HTTP or bare-stream runner. The
+host must authorize and authenticate the selected endpoint as applicable;
+certificate hash directives are not accepted on plaintext CoAP routes.
+
 `FdoRendezvousInfo.ParseDirectives` returns the same candidates grouped by
 directive and also accepts the `RVDelaysec` instruction (13) as a uint32
 value. It rejects a delay-only directive and every other unsupported

@@ -40,7 +40,7 @@ public enum FdoRendezvousMessageType : ushort
     Error = 255,
 }
 
-/// <summary>Transports supported for an Owner TO2 address.</summary>
+/// <summary>Transport identifiers for an Owner TO2 address.</summary>
 public enum FdoRendezvousTransportProtocol
 {
     /// <summary>Bare TCP stream (FDO 1.1 only).</summary>
@@ -52,8 +52,14 @@ public enum FdoRendezvousTransportProtocol
     /// <summary>HTTP over TCP.</summary>
     Http = 3,
 
+    /// <summary>CoAP (FDO 1.1 only; requires a host-supplied transport).</summary>
+    Coap = 4,
+
     /// <summary>HTTP over TLS.</summary>
     Https = 5,
+
+    /// <summary>Secure CoAP (FDO 1.1 only; requires a host-supplied transport).</summary>
+    Coaps = 6,
 }
 
 /// <summary>A single Owner or Delegate address.</summary>
@@ -63,12 +69,12 @@ public sealed class FdoRendezvousAddress
 
     /// <summary>
     /// Creates an address with an IPv4 or IPv6 byte string, a DNS name, or
-    /// both. The port must be nonzero. TCP and TLS are for FDO 1.1 only.
+    /// both. The port must be nonzero. Bare TCP/TLS and CoAP are for FDO 1.1 only.
     /// </summary>
     /// <param name="ipAddress">The IP address in the advertised endpoint.</param>
     /// <param name="dnsName">The DNS name in the advertised address.</param>
-    /// <param name="port">The advertised TCP port.</param>
-    /// <param name="protocol">The selected FDO subprotocol.</param>
+    /// <param name="port">The advertised transport port.</param>
+    /// <param name="protocol">The advertised Owner transport.</param>
     public FdoRendezvousAddress(
         ReadOnlyMemory<byte>? ipAddress,
         string? dnsName,
@@ -91,8 +97,7 @@ public sealed class FdoRendezvousAddress
         }
 
         ArgumentOutOfRangeException.ThrowIfZero(port);
-        if (protocol is not (FdoRendezvousTransportProtocol.Tcp or FdoRendezvousTransportProtocol.Tls or
-            FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https))
+        if (protocol is < FdoRendezvousTransportProtocol.Tcp or > FdoRendezvousTransportProtocol.Coaps)
         {
             throw new ArgumentOutOfRangeException(nameof(protocol));
         }
@@ -110,7 +115,7 @@ public sealed class FdoRendezvousAddress
     /// <summary>The DNS name, if supplied.</summary>
     public string? DnsName { get; }
 
-    /// <summary>The explicitly supplied TCP port.</summary>
+    /// <summary>The advertised or default transport port.</summary>
     public ushort Port { get; }
 
     /// <summary>The Owner's transport.</summary>

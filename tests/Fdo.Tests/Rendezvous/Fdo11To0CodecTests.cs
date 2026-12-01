@@ -2280,6 +2280,39 @@ public sealed class Fdo11To0CodecTests
     }
 
     [Test]
+    public async Task Fdo11LookupRetainsCoapAndCoapsWithTheirOwnDefaultPorts()
+    {
+        byte[] data = [0x80];
+        using ECDsa owner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(2);
+        WriteAddress("coap.example", 4);
+        WriteAddress("secure.example", 6);
+        writer.WriteEndArray();
+        ReadOnlyMemory<byte> signed = Fdo11To0Codec.SignRedirect(
+            writer.Encode(), data, owner, FdoCoseSignatureAlgorithm.ES256, FdoHashAlgorithm.Sha256);
+
+        FdoDeviceRendezvousResult result = FdoDeviceRendezvousResult.FromFdo11Blob(new byte[16], signed);
+
+        await Assert.That(result.SignedRedirect.Span.SequenceEqual(signed.Span)).IsTrue();
+        await Assert.That(result.CandidateAddresses.Count).IsEqualTo(2);
+        await Assert.That(result.CandidateAddresses[0].Protocol).IsEqualTo(FdoRendezvousTransportProtocol.Coap);
+        await Assert.That(result.CandidateAddresses[0].Port).IsEqualTo((ushort)5683);
+        await Assert.That(result.CandidateAddresses[1].Protocol).IsEqualTo(FdoRendezvousTransportProtocol.Coaps);
+        await Assert.That(result.CandidateAddresses[1].Port).IsEqualTo((ushort)5684);
+
+        void WriteAddress(string dns, uint protocol)
+        {
+            writer.WriteStartArray(4);
+            writer.WriteNull();
+            writer.WriteTextString(dns);
+            writer.WriteNull();
+            writer.WriteUInt32(protocol);
+            writer.WriteEndArray();
+        }
+    }
+
+    [Test]
     [Arguments("80")]
     [Arguments("8184F6F6185001")]
     [Arguments("81844101F6185001")]

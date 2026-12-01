@@ -62,6 +62,28 @@ public sealed class FdoRendezvousInfoTests
     }
 
     [Test]
+    [Arguments(5, "coap+tcp", false, 5683)]
+    [Arguments(6, "coap", true, 8123)]
+    public async Task Fdo11DiscoveryPreservesTheCoapTransportWithoutApplyingItToTheOwner(
+        int protocol, string scheme, bool explicitPort, int expectedPort)
+    {
+        Instruction[] instructions = explicitPort
+            ? [Dns("rvserver.local"), Unsigned(12, (ulong)protocol), Unsigned(3, (ulong)expectedPort)]
+            : [Dns("rvserver.local"), Unsigned(12, (ulong)protocol)];
+        byte[] encoded = Info(instructions);
+
+        var device = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        var owner = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        await Assert.That(device.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo($"{scheme}://rvserver.local:{expectedPort}/");
+        await Assert.That(owner.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://rvserver.local/");
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
     public async Task Fdo11DoesNotTreatAnUnsupportedBypassAsRegularDeviceDiscovery()
     {
         byte[] encoded = WriteInfo(true, [new Instruction(14, []), Dns("device.example")]);
@@ -74,6 +96,8 @@ public sealed class FdoRendezvousInfoTests
     [Test]
     [Arguments(1, false)]
     [Arguments(2, true)]
+    [Arguments(5, false)]
+    [Arguments(6, false)]
     public async Task Fdo11RejectsCertificateHashesThatCannotBeChecked(int protocol, bool sha384)
     {
         FdoHashValue hash = FdoHashValue.ComputeDigest(

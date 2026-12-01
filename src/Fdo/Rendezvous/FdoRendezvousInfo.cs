@@ -252,13 +252,15 @@ public static class FdoRendezvousInfo
         FdoRendezvousProtocol protocol) =>
         new(protocol, ParseCore(encodedRendezvousInfo, protocol, allowDelay: true));
 
-    /// <summary>Reads version-101 HTTP, HTTPS, TCP and TLS rendezvous directives in wire order.</summary>
+    /// <summary>Reads version-101 rendezvous directives in wire order, including host-managed transports.</summary>
     /// <remarks>
     /// The endpoints are untrusted and do not authorize a connection. Device-only
     /// and Owner-only markers select the role, and explicit delays are retained for
     /// the host. This parser does not require the FDO 2.0 local DNS directive.
     /// Bare streams use the <c>tcp</c> or <c>tls</c> URI scheme and require an
     /// explicit port; open them using the host's stream transport, not HTTP.
+    /// CoAP over TCP and UDP use <c>coap+tcp</c> and <c>coap</c> respectively.
+    /// These candidates require a host-supplied CoAP transport.
     /// Device certificate hashes are retained on the candidate and must be
     /// enforced by the transport. Hashes on a plaintext route and unsupported
     /// applicable instructions, including bypass, are rejected.
@@ -522,7 +524,7 @@ public static class FdoRendezvousInfo
                         break;
                     case 12 when protocol == FdoRendezvousProtocol.DeviceLookup:
                         ulong selected = ReadUnsigned(value);
-                        if (selected > (fdo11 ? 4u : 2u))
+                        if (selected > (fdo11 ? 6u : 2u))
                         {
                             throw new NotSupportedException("The Device rendezvous protocol is unsupported.");
                         }
@@ -659,6 +661,11 @@ public static class FdoRendezvousInfo
         {
             return (protocol == 3 ? "tcp" : "tls",
                 port ?? throw new CborContentException("A bare stream rendezvous directive requires a Device port."));
+        }
+
+        if (fdo11 && protocol is 5 or 6)
+        {
+            return (protocol == 5 ? "coap+tcp" : "coap", port ?? 5683);
         }
 
         bool https = protocol switch

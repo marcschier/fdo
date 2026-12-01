@@ -260,11 +260,6 @@ internal static class Fdo11To0Codec
         var candidates = new List<FdoRendezvousAddress>();
         var (addresses, _) = ReadRedirectPayload(ReadBytes(reader));
         ValidateAddresses(addresses, candidates);
-        if (candidates.Count == 0)
-        {
-            throw new NotSupportedException("The FDO 1.1 redirect contains no supported Owner address.");
-        }
-
         return candidates.AsReadOnly();
     }
 
@@ -358,11 +353,19 @@ internal static class Fdo11To0Codec
                 throw new CborContentException("A bare TCP or TLS redirect must specify a port.");
             }
 
-            if (candidates is not null && protocol is 1 or 2 or 3 or 5)
+            if (candidates is not null)
             {
+                var transport = (FdoRendezvousTransportProtocol)protocol;
+                ushort selectedPort = port ?? transport switch
+                {
+                    FdoRendezvousTransportProtocol.Http => 80,
+                    FdoRendezvousTransportProtocol.Https => 443,
+                    FdoRendezvousTransportProtocol.Coap => 5683,
+                    FdoRendezvousTransportProtocol.Coaps => 5684,
+                    _ => throw new CborContentException("A bare stream redirect must specify a port."),
+                };
                 candidates.Add(new FdoRendezvousAddress(
-                    ip, dns, port ?? (protocol == 3 ? (ushort)80 : (ushort)443),
-                    (FdoRendezvousTransportProtocol)protocol));
+                    ip, dns, selectedPort, transport));
             }
 
             reader.ReadEndArray();
