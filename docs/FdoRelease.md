@@ -65,8 +65,10 @@ or the packed Standard asset. The probe reports when CCM is unavailable.
 The Linux OpenSSL and Windows Crypt32 probes also validate private
 chains from explicit certificates without issuer downloads. A separate
 Linux OpenSSL client tests that policy inside the native TLS handshake
-and sends one HTTP/1.1 POST to an approved loopback address. These
-tests do not qualify a production HTTPS path or Windows native TLS.
+and sends one HTTP/1.1 POST to an approved loopback address. It checks
+response-start cancellation and distinguishes a TLS close notification
+from an abrupt TCP close without replay. These tests do not qualify HTTP
+response parsing, a production HTTPS path, or Windows native TLS.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed

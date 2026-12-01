@@ -440,13 +440,18 @@ each stopped the native TLS handshake before the POST or any connection
 to the issuer URL. Canceling a stalled handshake after ClientHello stopped
 the probe without writing or reconnecting.
 
+The [native Linux response probe][standard-linux-tls-response] waited
+for the approved peer to read the entire POST and for the client's
+native read to block. It then read the first response byte, distinguished
+a TLS `close_notify` from an abrupt TCP close, and canceled a stalled
+read. None of those cases opened a second connection or resent the POST.
+
 The standalone validators cannot enforce this policy inside `SslStream`. In .NET 8,
 [`SslStream` evaluates the certificate before invoking the validation
 callback][net8-ssl-callback-order]. Installing either verifier as a callback
-alone would not suppress that earlier validation. The native Linux probe is
-test-only and stops after the POST. It does not qualify Windows native TLS,
-HTTP response framing, cancellation while receiving a response, or replay
-behavior after an ambiguous send.
+alone would not suppress that earlier validation. The native Linux
+probe is test-only. It does not qualify Windows native TLS, full HTTP
+response framing, or replay handling for any production transport.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -644,6 +649,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-tls-alpn]: https://github.com/marcschier/fdo/actions/runs/46739355933
 [standard-linux-private-chain]: https://github.com/marcschier/fdo/actions/runs/46739934157
 [standard-linux-private-tls]: https://github.com/marcschier/fdo/actions/runs/46742003553
+[standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
