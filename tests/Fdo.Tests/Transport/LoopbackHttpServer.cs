@@ -106,12 +106,15 @@ internal sealed class LoopbackHttpServer : IDisposable
             await stream.WriteAsync(responseHeader, cancellationToken);
             await stream.WriteAsync(responseBody, cancellationToken);
             await stream.FlushAsync(cancellationToken);
-            if (response.IsTerminal)
+            if (response.EndsBinding)
             {
                 break;
             }
 
-            session.ConfirmResponseSent();
+            if (!response.IsTerminal)
+            {
+                session.ConfirmResponseSent();
+            }
         }
 
         return requests;

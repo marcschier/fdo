@@ -7,6 +7,8 @@ using System.Net.Http;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Enrollment;
+using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.Transport;
 using Fdo.Transport.Http;
@@ -126,6 +128,46 @@ public sealed class FdoHttpClientSessionTests
         await Assert.That(response.StreamMessage!.Version).IsEqualTo(FdoProtocolVersion.V20);
         await Assert.That(session.HasAuthorizationToken).IsTrue();
         await Assert.That(session.IsTerminated).IsFalse();
+    }
+
+    [Test]
+    [Arguments(1, 32, null, true)]
+    [Arguments(1, 30, null, false)]
+    [Arguments(6, 32, null, false)]
+    [Arguments(1, 32, "other-token", false)]
+    public async Task Fdo11PairedClientAcceptsOnlyTheCorrelatedTokenlessAuthorizationError(
+        int code, int previous, string? replyToken, bool correlated)
+    {
+        var handler = new ScriptedHandler()
+            .Respond(_ =>
+            {
+                HttpResponseMessage response = ScriptedHandler.Message(
+                    FdoMessageTypes.TO1HelloRVAck, ResponseBody, "token-1");
+                response.Content.Headers.ContentType = new("application/cbor");
+                return response;
+            })
+            .Respond(_ =>
+            {
+                byte[] wire = new FdoErrorMessageCodec().Encode((ushort)code, (byte)previous, 7).ToArray();
+                HttpResponseMessage response = ScriptedHandler.Message(FdoMessageTypes.Error, wire, replyToken);
+                response.StatusCode = HttpStatusCode.InternalServerError;
+                return response;
+            });
+        using var client = new FdoHttpClient(handler);
+        var session = new FdoHttpClientSession(
+            client, BaseAddress, FdoProtocolKind.TransferOwnership1, FdoProtocolVersion.V11);
+        IFdoRendezvousTransport transport = session.CreateRendezvousTransport();
+        _ = await transport.SendAsync(101, FdoRendezvousMessageType.DeviceHello, RequestBody, default);
+
+        FdoTransportException error = await CatchAsync<FdoTransportException>(() =>
+            transport.SendAsync(101, FdoRendezvousMessageType.ProveToRendezvous, RequestBody, default).AsTask());
+
+        await Assert.That(error.Failure)
+            .IsEqualTo(correlated ? FdoTransportFailure.PeerError : FdoTransportFailure.Authorization);
+        await Assert.That(error.PeerErrorCode).IsEqualTo(correlated ? (ushort?)FdoErrorCodes.InvalidToken : null);
+        await Assert.That(error.PreviousMessageId).IsEqualTo(correlated ? (byte?)previous : null);
+        await Assert.That(session.IsTerminated).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
     }
 
     [Test]

@@ -77,27 +77,32 @@ public sealed class FdoHttpServerRequest
 /// and, when the body is not empty, <see cref="MessageType"/>
 /// as Message-Type and the body as application/cbor. The authorization value
 /// is a bearer secret. Status 500 carries a terminal Error; status 200
-/// with an empty body accepts a terminal FDO Error. Both end the binding, so
-/// the host sends them once and does not confirm handoff.
+/// with an empty body accepts a terminal FDO Error. Send either once without
+/// confirming handoff. Retire the binding only if <see cref="EndsBinding"/> is true.
 /// </remarks>
 public sealed class FdoHttpServerResponse
 {
     private readonly byte[] _encodedBody;
 
     internal FdoHttpServerResponse(
-        ushort messageType, string? authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200)
+        ushort messageType, string? authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200,
+        bool unauthenticatedRejection = false)
     {
         MessageType = messageType;
         Authorization = authorization;
         StatusCode = statusCode;
+        EndsBinding = IsTerminal && !unauthenticatedRejection;
         _encodedBody = encodedBody.ToArray();
     }
 
     /// <summary>The HTTP status code: 200, or 500 for an FDO Error body.</summary>
     public int StatusCode { get; }
 
-    /// <summary>Whether this response ended the binding and must not be confirmed.</summary>
+    /// <summary>Whether this response is an Error or acknowledgment and must not be confirmed.</summary>
     public bool IsTerminal => MessageType == FdoMessageTypes.Error;
+
+    /// <summary>Whether this Error or acknowledgment ended the active binding.</summary>
+    public bool EndsBinding { get; }
 
     /// <summary>The numeric FDO response type.</summary>
     public ushort MessageType { get; }
@@ -345,7 +350,23 @@ public sealed class FdoHttpServerSession : IDisposable
             }
 
             ushort messageType = ValidateRequest(request);
-            ValidateAuthorization(request.AuthorizationValues);
+            if (!HasValidAuthorization(request.AuthorizationValues))
+            {
+                if (_version == FdoProtocolVersion.V11 && _authorization is not null &&
+                    FdoMessageTypes.AllowsTokenlessFdo11TokenError(messageType))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+                        FdoErrorCodes.InvalidToken, (byte)messageType, FdoErrorCodes.NewCorrelationId());
+                    return new FdoHttpServerResponse(
+                        FdoMessageTypes.Error, null, error, 500, unauthenticatedRejection: true);
+                }
+
+                throw new FdoTransportException(
+                    FdoTransportFailure.Authorization,
+                    "The HTTP request has missing, repeated, or incorrect authorization.");
+            }
+
             admitted = true;
             cancellationToken.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> body = await ReadBodyAsync(request, cancellationToken).ConfigureAwait(false);
@@ -560,26 +581,18 @@ public sealed class FdoHttpServerSession : IDisposable
         return type;
     }
 
-    private void ValidateAuthorization(IReadOnlyList<string> values)
+    private bool HasValidAuthorization(IReadOnlyList<string> values)
     {
         if (_authorization is null)
         {
-            if (values.Count == 0)
-            {
-                return;
-            }
+            return values.Count == 0;
         }
-        else if (values.Count == 1 && values[0] is string supplied &&
+
+        return values.Count == 1 && values[0] is string supplied &&
             supplied.Length == _authorization.Length &&
             CryptographicOperations.FixedTimeEquals(
                 MemoryMarshal.AsBytes(supplied.AsSpan()),
-                MemoryMarshal.AsBytes(_authorization.AsSpan())))
-        {
-            return;
-        }
-
-        throw new FdoTransportException(
-            FdoTransportFailure.Authorization, "The HTTP request has missing, repeated, or incorrect authorization.");
+                MemoryMarshal.AsBytes(_authorization.AsSpan()));
     }
 
     private async ValueTask<ReadOnlyMemory<byte>> ReadBodyAsync(

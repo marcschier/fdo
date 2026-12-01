@@ -770,6 +770,12 @@ requests to the same binding and protect tokens from disclosure.
 Use the response's `StatusCode` and return its `Authorization` value in
 the `Authorization` header. If `EncodedBody` isn't empty, send it as
 `application/cbor` and put `MessageType` in the `Message-Type` header.
+If an unadmitted version-101 `DI.SetHMAC`, `TO0.OwnerSign` or `TO1.ProveToRV`
+request reaches an active binding with a bad token, its HTTP 500 carries
+Error 1 without the active token. No role turn runs. The response has
+`IsTerminal` set (do not confirm it) and `EndsBinding` unset (retain the
+legitimate binding under its existing deadline). The host still owns
+request routing. TO2 authorization rejection does not send a clear Error.
 
 After confirming handoff of the final FDO 1.1 DI, TO0, or TO1 response,
 the HTTP host can keep the binding and token for a bounded interval to

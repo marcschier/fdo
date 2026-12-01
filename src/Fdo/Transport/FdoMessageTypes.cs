@@ -114,6 +114,9 @@ internal static class FdoMessageTypes
                 FdoTo2MessageType.Done11
             : IsRequest(protocol, messageType);
 
+    internal static bool AllowsTokenlessFdo11TokenError(ushort messageType) =>
+        messageType is DISetHmac or TO0OwnerSign or TO1ProveToRV;
+
     /// <summary>
     /// Identifies requests that require unavailable TO2 session protection.
     /// ServiceInfo request bodies also have unresolved ReplacementHMac semantics.

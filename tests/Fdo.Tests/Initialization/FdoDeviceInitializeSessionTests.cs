@@ -145,6 +145,56 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11InvalidTokenDoesNotReadTheBodyRevealTheTokenOrEndTheSession(bool omitToken)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        await using var start = new MemoryStream(new FdoDeviceInitializeCodec().EncodeFdo11AppStart(null).ToArray());
+        FdoHttpServerResponse hello = await binding.ProcessAsync(new FdoHttpServerRequest
+        {
+            Method = "POST",
+            Target = "/fdo/101/msg/10",
+            ContentTypeValues = ["application/cbor"],
+            ContentLength = start.Length,
+            Body = start,
+        });
+        binding.ConfirmResponseSent();
+        string token = hello.Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+        await using var unread = new MemoryStream();
+
+        FdoHttpServerResponse rejected = await PostHmacAsync(unread, omitToken ? [] : ["Bearer wrong"]);
+
+        await Assert.That(rejected.StatusCode).IsEqualTo(500);
+        await Assert.That(rejected.MessageType).IsEqualTo(FdoMessageTypes.Error);
+        await Assert.That(rejected.Authorization).IsNull();
+        await Assert.That(rejected.IsTerminal && !rejected.EndsBinding).IsTrue();
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(rejected.EncodedBody);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidToken);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoMessageTypes.DISetHmac);
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+
+        await using var malformed = new MemoryStream([0x80], writable: false);
+        FdoHttpServerResponse reply = await PostHmacAsync(malformed, [token]);
+        await Assert.That(reply.Authorization).IsEqualTo(token);
+        await Assert.That(reply.EndsBinding).IsTrue();
+        FdoErrorMessageCodec.ErrorMessage admitted = new FdoErrorMessageCodec().DecodeFdo11(reply.EncodedBody);
+        await Assert.That(admitted.ErrorCode).IsEqualTo(FdoErrorCodes.MessageBodyError);
+
+        ValueTask<FdoHttpServerResponse> PostHmacAsync(MemoryStream body, string[] authorization) =>
+            binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = "/fdo/101/msg/12",
+                ContentTypeValues = ["application/cbor"],
+                AuthorizationValues = authorization,
+                ContentLength = body.Length,
+                Body = body,
+            });
+    }
+
+    [Test]
     public async Task Fdo11DeviceReportsMalformedSetCredentialsBeforeStaging()
     {
         using var fixture = new Fixture(protocolVersion: 101);

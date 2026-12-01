@@ -600,7 +600,7 @@ internal sealed class FdoHttpClientSession
                 return await ReadMessageAsync(response, paired, cancellationToken).ConfigureAwait(false);
 
             case HttpStatusCode.InternalServerError:
-                return await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+                return await ReadErrorAsync(requestType, response, paired, cancellationToken).ConfigureAwait(false);
 
             case HttpStatusCode.Found:
             case HttpStatusCode.TemporaryRedirect:
@@ -675,18 +675,25 @@ internal sealed class FdoHttpClientSession
         return FdoHttpResponse.Message(CreateStreamMessage(type, body, response.StatusCode));
     }
 
-    private async Task<FdoHttpResponse> ReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private async Task<FdoHttpResponse> ReadErrorAsync(
+        ushort requestType, HttpResponseMessage response, bool paired, CancellationToken cancellationToken)
     {
         // An Error terminates the run whether or not its body is usable.
         _terminated = true;
 
-        if (Version == FdoProtocolVersion.V11 && _authorization is not null &&
-            !string.Equals(ReadAuthorization(response), _authorization, StringComparison.Ordinal))
+        bool missingActiveToken = false;
+        if (Version == FdoProtocolVersion.V11 && _authorization is not null)
         {
-            throw new FdoTransportException(
-                FdoTransportFailure.Authorization,
-                "The HTTP Error does not carry the active session token.",
-                response.StatusCode);
+            string? token = ReadAuthorization(response);
+            if (!string.Equals(token, _authorization, StringComparison.Ordinal))
+            {
+                missingActiveToken = token is null && paired &&
+                    FdoMessageTypes.AllowsTokenlessFdo11TokenError(requestType);
+                if (!missingActiveToken)
+                {
+                    throw MissingErrorToken(response.StatusCode);
+                }
+            }
         }
 
         ushort? messageType = ReadMessageType(response);
@@ -699,6 +706,18 @@ internal sealed class FdoHttpClientSession
         }
 
         ReadOnlyMemory<byte> body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        if (missingActiveToken)
+        {
+            if (messageType == FdoMessageTypes.Error &&
+                ReadClearFdo11Error(body, requestType, response.StatusCode) is
+                    { PeerErrorCode: FdoErrorCodes.InvalidToken } error)
+            {
+                throw error;
+            }
+
+            throw MissingErrorToken(response.StatusCode);
+        }
+
         if (body.IsEmpty)
         {
             throw new FdoTransportException(
@@ -709,6 +728,9 @@ internal sealed class FdoHttpClientSession
 
         return FdoHttpResponse.Error(CreateStreamMessage(FdoMessageTypes.Error, body, response.StatusCode));
     }
+
+    private static FdoTransportException MissingErrorToken(HttpStatusCode status) =>
+        new(FdoTransportFailure.Authorization, "The HTTP Error does not carry the active session token.", status);
 
     private FdoCborCodec.StreamMessage CreateStreamMessage(ushort messageType, ReadOnlyMemory<byte> body, HttpStatusCode status)
     {
