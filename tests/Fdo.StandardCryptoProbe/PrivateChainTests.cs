@@ -37,9 +37,9 @@ public sealed class PrivateChainTests
     private const uint NameMismatch = 0x800B010F;
     private const uint WrongUsage = 0x800B0110;
 #if FDO_WINDOWS_OPENSSL_TLS_PROBE
-    private const TestOs NativeTlsHosts = TestOs.Windows;
+    internal const TestOs NativeTlsHosts = TestOs.Windows;
 #else
-    private const TestOs NativeTlsHosts = TestOs.Linux;
+    internal const TestOs NativeTlsHosts = TestOs.Linux;
 #endif
 
     [Test]
