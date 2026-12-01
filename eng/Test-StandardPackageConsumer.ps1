@@ -1,0 +1,86 @@
+# Copyright (c) marcschier. Licensed under the MIT License.
+
+param(
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][string]$WorkDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$file = Get-Item -LiteralPath $Package
+if ($file.Name -cnotmatch '^Fdo\.(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?)\.nupkg$') {
+    throw 'Supply a versioned Fdo .nupkg.'
+}
+$version = $Matches.version
+if (Test-Path -LiteralPath $WorkDirectory) {
+    throw 'The work directory must not exist; the consumer requires a fresh restore.'
+}
+
+$asset = 'lib/netstandard2.1/Fdo.dll'
+$archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+try {
+    $entry = $archive.GetEntry($asset)
+    if (!$entry) {
+        throw "The package does not contain $asset."
+    }
+    $stream = $entry.Open()
+    try { $expectedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+    finally { $stream.Dispose() }
+} finally {
+    $archive.Dispose()
+}
+
+$work = (New-Item -Path $WorkDirectory -ItemType Directory).FullName
+$feed = (New-Item -Path (Join-Path $work 'feed') -ItemType Directory).FullName
+Copy-Item -LiteralPath $file.FullName -Destination $feed
+$repo = Split-Path -Parent $PSScriptRoot
+$consumer = Join-Path $repo 'tests/Fdo.PackageConsumer'
+Copy-Item -LiteralPath (Join-Path $consumer 'Fdo.PackageConsumer.csproj'), (Join-Path $consumer 'Program.cs') `
+    -Destination $work
+$recovery = Join-Path $work 'Recovery'
+New-Item -Path $recovery -ItemType Directory | Out-Null
+Copy-Item -Path (Join-Path $repo 'tests/Fdo.RecoveryProbe/*.cs') -Destination $recovery
+Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs') -Destination $work
+
+@'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="qualified" value="./feed" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <fallbackPackageFolders><clear /></fallbackPackageFolders>
+  <packageSourceMapping>
+    <packageSource key="qualified"><package pattern="Fdo" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+'@ | Set-Content -LiteralPath (Join-Path $work 'NuGet.Config') -Encoding utf8
+
+Push-Location -LiteralPath $work
+try {
+    dotnet restore Fdo.PackageConsumer.csproj -p:FdoPackageVersion=$version `
+        --configfile NuGet.Config --packages (Join-Path $work 'packages') --no-http-cache
+    if ($LASTEXITCODE) { throw "Package consumer restore failed: $LASTEXITCODE" }
+
+    $assets = Get-Content -LiteralPath obj/project.assets.json -Raw | ConvertFrom-Json -AsHashtable
+    $id = "Fdo/$version"
+    $fdo = $assets.targets['net8.0'][$id]
+    if (!$fdo -or $fdo.type -cne 'package' -or
+        ($fdo.compile.Keys -join ',') -cne $asset -or ($fdo.runtime.Keys -join ',') -cne $asset -or
+        @($assets.libraries.Values | Where-Object type -eq 'project').Count -ne 0) {
+        throw "NuGet did not resolve exactly $asset from $id without a project reference."
+    }
+    $packageFolders = @($assets.packageFolders.Keys)
+    if ($packageFolders.Count -ne 1 -or
+        [IO.Path]::TrimEndingDirectorySeparator($packageFolders[0]) -cne (Join-Path $work 'packages')) {
+        throw 'NuGet did not use only the isolated package cache.'
+    }
+
+    dotnet build Fdo.PackageConsumer.csproj -c Release -p:FdoPackageVersion=$version --no-restore
+    if ($LASTEXITCODE) { throw "Package consumer build failed: $LASTEXITCODE" }
+    dotnet bin/Release/net8.0/Fdo.PackageConsumer.dll $expectedHash
+    if ($LASTEXITCODE) { throw "Package consumer failed: $LASTEXITCODE" }
+} finally {
+    Pop-Location
+}

@@ -49,15 +49,35 @@ environment. For NuGet.org, configure a [Trusted Publishing policy] for
 to publish `Fdo`. The first release needs permission to publish a new package.
 Set the `NUGET_USER` secret to the NuGet.org profile name, not an email address.
 
-1. Push a version tag such as `v0.1.0-preview` for a commit already in `main`.
-   Tag CI runs the managed and NativeAOT matrix, then verifies that the
-   packed version matches the tag and publishes it to GitHub Packages.
-   The workflow keeps the inspected package and symbols as a run artifact.
-2. Create the GitHub release from that existing tag after staging succeeds.
-   Mark prerelease versions as prereleases.
-3. Run **Promote Fdo to NuGet.org** from `main` with the exact staged version.
-   The workflow downloads that package from GitHub Packages and uses a
-   short-lived trusted publishing token to upload it without rebuilding.
+1. Run **Check Fdo release version availability** with the candidate version.
+   The workflow only reads. An inaccessible feed or API is not evidence that
+   the version is available. After approval, push a new version tag for a
+   qualified commit in `main`.
+   Tag CI runs the managed and NativeAOT matrix and checks the package
+   version and source commit against the tag. It requires the Standard,
+   .NET 10 and .NET 11 assets, then restores a standalone .NET 8 consumer
+   of the tagged package. The consumer checks the loaded Standard DLL hash
+   and runs version-101 replacement recovery and default version-200 DI
+   and voucher transfer. Tag CI uploads the package, symbols and SHA-256
+   checksums as run artifacts. It does not publish to any feed.
+2. After reviewing the exact artifacts and approving staging, run **Stage
+   Fdo in GitHub Packages** from `main` with the version, successful tagged
+   CI run ID and approved `.nupkg` SHA-256. It verifies the tag, source
+   commit and digest before sending the existing artifact, then checks the
+   copy downloaded from the feed. A version collision is an error, not
+   evidence that the desired bytes are already staged.
+3. After publication approval, create the GitHub release from the existing
+   tag. Attach the inspected package and symbols. Mark prerelease versions
+   as prereleases.
+4. Run **Promote Fdo to NuGet.org** from `main` with the exact staged version
+   and approved SHA-256. It verifies the download before requesting the
+   short-lived trusted publishing token. It does not rebuild or ignore
+   duplicate versions. Verify the published version and contents on both
+   destinations before reporting success.
+
+The next preview requires full FDO 1.1 qualification and a standalone
+.NET 8 consumer of the exact packed `netstandard2.1` assembly. Do not tag
+or stage a modern-only package.
 
 Review the [qualification limits](FdoQualification.md) and
 [changelog](../CHANGELOG.md) before approving any release.

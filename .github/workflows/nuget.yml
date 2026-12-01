@@ -7,6 +7,10 @@ on:
         description: Exact package version already staged in GitHub Packages
         required: true
         type: string
+      sha256:
+        description: Approved SHA-256 of the staged Fdo .nupkg
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -32,10 +36,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          SHA256: ${{ inputs.sha256 }}
         run: |
           set -euo pipefail
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z]+([.-][0-9a-z]+)*)?$ ]]; then
             echo 'Supply an exact normalized NuGet package version.' >&2
+            exit 2
+          fi
+          if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'Supply the approved lowercase SHA-256 digest.' >&2
             exit 2
           fi
           auth="Authorization: Bearer $GH_TOKEN"
@@ -44,6 +53,7 @@ jobs:
           [[ "$base" == https://nuget.pkg.github.com/marcschier/* ]]
           curl -fsSL --proto-redir '=https' --max-time 60 -H "$auth" \
             "${base%/}/fdo/$VERSION/fdo.$VERSION.nupkg" -o Fdo.nupkg
+          printf '%s  Fdo.nupkg\n' "$SHA256" | sha256sum --check --strict -
       - name: Get a short-lived NuGet.org token
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
@@ -55,4 +65,4 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           dotnet nuget push Fdo.nupkg --source https://api.nuget.org/v3/index.json \
-            --api-key "$NUGET_API_KEY" --no-symbols --skip-duplicate
+            --api-key "$NUGET_API_KEY" --no-symbols

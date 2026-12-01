@@ -106,16 +106,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./eng/Invoke-NativeSmoke.ps1 -Directory $output -Rid $env:RID
 
-  publish-github:
-    name: Publish to GitHub Packages
+  release-artifact:
+    name: Qualify tagged release artifact
     needs: [managed, native]
     if: github.repository == 'marcschier/fdo' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    environment: release
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,6 +122,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
+            8.0.x
             10.0.404
             11.0.100
       - name: Pack and verify the tagged version
@@ -138,22 +137,22 @@ jobs:
           if ($LASTEXITCODE) { throw 'The tagged commit must be in main.' }
           dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./eng/Test-Package.ps1 -Directory bin/packages
-          $expected = "Fdo.$($env:TAG.Substring(1)).nupkg"
-          if (!(Test-Path -LiteralPath "bin/packages/$expected" -PathType Leaf)) {
-            throw "Release tag does not match package version: $expected"
+          $version = $env:TAG.Substring(1)
+          ./eng/Test-Package.ps1 -Directory bin/packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard
+          ./eng/Test-StandardPackageConsumer.ps1 -Package "bin/packages/Fdo.$version.nupkg" `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
+          $files = Get-ChildItem -LiteralPath bin/packages -File -Filter '*.*nupkg' | Sort-Object Name
+          $hashes = foreach ($file in $files) {
+            $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $($file.Name)"
           }
+          $hashes | Set-Content -LiteralPath bin/packages/SHA256SUMS -Encoding ascii
+          $hashes | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: fdo-packages
-          path: bin/packages/*.*nupkg
+          path: |
+            bin/packages/*.*nupkg
+            bin/packages/SHA256SUMS
           if-no-files-found: error
-      - name: Push to GitHub Packages
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          dotnet nuget push "bin/packages/Fdo.${TAG#v}.nupkg" \
-            --source https://nuget.pkg.github.com/marcschier/index.json \
-            --api-key "$GH_TOKEN" --no-symbols --skip-duplicate

@@ -1,0 +1,88 @@
+name: Stage Fdo in GitHub Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package version from the approved release tag
+        required: true
+        type: string
+      workflow_run:
+        description: Successful tagged CI run containing the qualified artifacts
+        required: true
+        type: string
+      sha256:
+        description: Approved SHA-256 of the qualified Fdo .nupkg
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: fdo-github-staging
+
+jobs:
+  stage:
+    if: github.repository == 'marcschier/fdo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
+      - name: Download artifacts from the approved tag and CI run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CI_RUN: ${{ inputs.workflow_run }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z]+([.-][0-9a-z]+)*)?$ ]]
+          [[ "$CI_RUN" =~ ^[0-9]+$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          tag="v$VERSION"
+          commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" \
+            | jq -e --arg tag "$tag" --arg commit "$commit" '
+                .path == ".github/workflows/ci.yml" and .event == "push" and
+                .head_branch == $tag and .head_sha == $commit and .conclusion == "success"
+              ' > /dev/null
+          gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name fdo-packages --dir bin/packages
+          printf 'RELEASE_COMMIT=%s\n' "$commit" >> "$GITHUB_ENV"
+          printf '%s  %s\n' "$SHA256" "bin/packages/Fdo.$VERSION.nupkg" | sha256sum --check --strict -
+      - name: Inspect the exact package and symbols
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          ./eng/Test-Package.ps1 -Directory bin/packages -ExpectedVersion $env:VERSION `
+            -ExpectedCommit $env:RELEASE_COMMIT -RequireStandard
+      - name: Upload and verify the qualified package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          feed=https://nuget.pkg.github.com/marcschier/index.json
+          dotnet nuget push "bin/packages/Fdo.$VERSION.nupkg" \
+            --source "$feed" --api-key "$GH_TOKEN" --no-symbols
+          auth="Authorization: Bearer $GH_TOKEN"
+          base=$(curl -fsS --max-time 30 -H "$auth" "$feed" \
+            | jq -er '[.resources[] | select(."@type" == "PackageBaseAddress/3.0.0") | ."@id"][0]')
+          [[ "$base" == https://nuget.pkg.github.com/marcschier/* ]]
+          curl -fsSL --proto-redir '=https' --retry 4 --retry-all-errors --max-time 60 -H "$auth" \
+            "${base%/}/fdo/$VERSION/fdo.$VERSION.nupkg" -o bin/packages/staged.nupkg
+          printf '%s  %s\n' "$SHA256" bin/packages/staged.nupkg | sha256sum --check --strict -

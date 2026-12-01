@@ -1,6 +1,11 @@
 # Copyright (c) marcschier. Licensed under the MIT License.
 
-param([Parameter(Mandatory)][string]$Directory)
+param(
+    [Parameter(Mandatory)][string]$Directory,
+    [string]$ExpectedVersion,
+    [string]$ExpectedCommit,
+    [switch]$RequireStandard
+)
 
 $ErrorActionPreference = 'Stop'
 $nupkg = @(Get-ChildItem -LiteralPath $Directory -Filter Fdo.*.nupkg -File)
@@ -21,21 +26,48 @@ try {
     try { [xml]$nuspec = $reader.ReadToEnd() }
     finally { $reader.Dispose() }
     $metadata = $nuspec.package.metadata
+    if ($ExpectedVersion -and ($metadata.version -cne $ExpectedVersion -or
+        $nupkg[0].Name -cne "Fdo.$ExpectedVersion.nupkg")) {
+        throw "The package does not match the expected version: $ExpectedVersion"
+    }
+
+    if ($ExpectedCommit -and $metadata.repository.commit -cne $ExpectedCommit) {
+        throw "The package does not match the expected source commit: $ExpectedCommit"
+    }
+
     $dependencyGroups = @($metadata.dependencies.group)
+    $frameworks = @('net10.0', 'net11.0')
+    $standardAssembly = $package.GetEntry('lib/netstandard2.1/Fdo.dll')
+    if ($RequireStandard -and !$standardAssembly) {
+        throw 'A release package must contain lib/netstandard2.1/Fdo.dll.'
+    }
+    if ($standardAssembly) {
+        $frameworks += 'netstandard2.1'
+    }
+
     if ($metadata.id -cne 'Fdo' -or $metadata.license.type -cne 'expression' -or
         $metadata.license.'#text' -cne 'MIT' -or $metadata.readme -cne 'PackageReadme.md' -or
         $metadata.repository.url -cne 'https://github.com/marcschier/fdo' -or
-        $metadata.repository.commit -notmatch '^[0-9a-f]{40}$' -or $dependencyGroups.Count -ne 2) {
+        $metadata.repository.commit -notmatch '^[0-9a-f]{40}$' -or $dependencyGroups.Count -ne $frameworks.Count) {
         throw 'Unexpected package metadata or missing source commit.'
     }
 
-    foreach ($tfm in 'net10.0', 'net11.0') {
+    foreach ($tfm in $frameworks) {
         $assembly = $package.GetEntry("lib/$tfm/Fdo.dll")
-        $group = @($dependencyGroups | Where-Object targetFramework -ceq $tfm)
+        $group = @($dependencyGroups | Where-Object {
+            $_.targetFramework -ieq $tfm -or
+                ($tfm -eq 'netstandard2.1' -and $_.targetFramework -ieq '.NETStandard2.1')
+        })
         if (!$assembly -or !$package.GetEntry("lib/$tfm/Fdo.xml") -or !$symbols.GetEntry("lib/$tfm/Fdo.pdb") -or
-            $group.Count -ne 1 -or @($group[0].dependency).Count -ne 1 -or
-            $group[0].dependency.id -cne 'System.Formats.Cbor' -or $group[0].dependency.version -cne '10.0.15') {
+            $group.Count -ne 1) {
             throw "Unexpected $tfm package payload or dependencies."
+        }
+
+        $dependencies = @($group[0].dependency)
+        $cbor = @($dependencies | Where-Object id -ceq 'System.Formats.Cbor')
+        if ($cbor.Count -ne 1 -or $cbor[0].version -cne '10.0.15' -or
+            ($tfm -ne 'netstandard2.1' -and $dependencies.Count -ne 1)) {
+            throw "Unexpected $tfm package dependencies."
         }
 
         $bytes = [IO.MemoryStream]::new()
@@ -49,6 +81,13 @@ try {
                 if (!$flags.HasFlag([System.Reflection.PortableExecutable.CorFlags]::StrongNameSigned) -or
                     $pe.PEHeaders.CorHeader.StrongNameSignatureDirectory.Size -lt 256) {
                     throw "The $tfm assembly is not strong-name signed."
+                }
+                $assemblyMetadata = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+                $definition = $assemblyMetadata.GetAssemblyDefinition()
+                $name = [System.Reflection.AssemblyName]::new()
+                $name.SetPublicKey($assemblyMetadata.GetBlobBytes($definition.PublicKey))
+                if ([Convert]::ToHexString($name.GetPublicKeyToken()) -cne 'FE3A0A00127D3C83') {
+                    throw "The $tfm assembly has an unexpected strong-name identity."
                 }
             } finally { $pe.Dispose() }
         } finally {
