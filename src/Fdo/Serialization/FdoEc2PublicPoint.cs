@@ -7,9 +7,9 @@ using System.Security.Cryptography;
 
 namespace Fdo.Serialization;
 
+/// <summary>Expands public EC2 coordinates using the RFC 5903 P-256 and P-384 parameters.</summary>
 internal static class FdoEc2PublicPoint
 {
-    // RFC 5903 sections 3.1 and 3.2: both curves use a = -3 and p = 3 mod 4.
     private static readonly (BigInteger Prime, BigInteger B) s_p256 = (
         Hex("0FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF"),
         Hex("05AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B"));
@@ -31,13 +31,13 @@ internal static class FdoEc2PublicPoint
             throw new CryptographicException("The compressed EC2 X coordinate is outside the curve field.");
         }
 
-        BigInteger square = (x * x * x - 3 * x + b) % p;
+        BigInteger square = ((x * x * x) - (3 * x) + b) % p;
         if (square.Sign < 0)
         {
             square += p;
         }
 
-        // SEC 1 point decompression is applied only to a public coordinate.
+        // Both primes are 3 mod 4, so SEC 1 recovers the square root with this exponent.
         BigInteger y = BigInteger.ModPow(square, (p + 1) >> 2, p);
         if (y * y % p != square || (y.IsZero && odd))
         {
