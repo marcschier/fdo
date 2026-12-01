@@ -3,6 +3,10 @@
 extern alias PortablePrimitives;
 
 using System;
+#if FDO_WINDOWS_OPENSSL_TLS_PROBE
+using System.Diagnostics;
+using System.Linq;
+#endif
 using System.Formats.Asn1;
 using System.Globalization;
 using System.IO;
@@ -17,6 +21,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
+using TestOs = TUnit.Core.Enums.OS;
 
 namespace Fdo.StandardCryptoProbe;
 
@@ -31,6 +36,11 @@ public sealed class PrivateChainTests
     private const uint IncompleteChain = 0x800B010A;
     private const uint NameMismatch = 0x800B010F;
     private const uint WrongUsage = 0x800B0110;
+#if FDO_WINDOWS_OPENSSL_TLS_PROBE
+    private const TestOs NativeTlsHosts = TestOs.Windows;
+#else
+    private const TestOs NativeTlsHosts = TestOs.Linux;
+#endif
 
     [Test]
     [Arguments("valid", 0, 0U)]
@@ -96,7 +106,7 @@ public sealed class PrivateChainTests
     [Arguments("missing-issuer", IssuerNotFound)]
     [Arguments("wrong-name", HostnameMismatch)]
     [Arguments("client-only", InvalidPurpose)]
-    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    [TUnit.Core.RunOn(NativeTlsHosts)]
     public async Task PrivateTlsRequiresConfiguredChainBeforeWritingToApprovedIp(string scenario, int expected)
     {
         using var issuerListener = new TcpListener(IPAddress.Loopback, 0);
@@ -118,7 +128,7 @@ public sealed class PrivateChainTests
         using X509Certificate2 issuer = issuerOnly.CopyWithPrivateKey(issuerKey);
         using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now,
             $"http://{issuerListener.LocalEndpoint}/issuer.der", scenario == "client-only");
-        using X509Certificate2 serverCertificate = leaf.CopyWithPrivateKey(leafKey);
+        using X509Certificate2 serverCertificate = StandardHttpCandidateTests.UseTlsServerKey(leaf, leafKey);
         var chain = new X509Certificate2Collection();
         if (scenario != "missing-issuer")
         {
@@ -128,8 +138,13 @@ public sealed class PrivateChainTests
 
         SslStreamCertificateContext certificateContext = SslStreamCertificateContext.Create(
             serverCertificate, chain, offline: true);
-        await Assert.That(certificateContext.IntermediateCertificates.Count).IsEqualTo(
-            scenario == "missing-issuer" ? 0 : 1);
+        bool includesIssuer = false;
+        foreach (X509Certificate2 intermediate in certificateContext.IntermediateCertificates)
+        {
+            includesIssuer |= intermediate.RawData.AsSpan().SequenceEqual(issuer.RawData);
+        }
+
+        await Assert.That(includesIssuer).IsEqualTo(scenario != "missing-issuer");
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
             $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
@@ -171,6 +186,12 @@ public sealed class PrivateChainTests
         if (expected == 0)
         {
             await sending;
+#if FDO_WINDOWS_OPENSSL_TLS_PROBE
+            if (OperatingSystem.IsWindows())
+            {
+                await VerifyWindowsTlsModulesAsync();
+            }
+#endif
         }
         else
         {
@@ -193,7 +214,7 @@ public sealed class PrivateChainTests
     }
 
     [Test]
-    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    [TUnit.Core.RunOn(NativeTlsHosts)]
     public async Task PrivateTlsCancelsAStalledHandshakeWithoutWritingOrReconnecting()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -234,7 +255,7 @@ public sealed class PrivateChainTests
     [Arguments("close-notify")]
     [Arguments("abrupt-close")]
     [Arguments("cancel")]
-    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    [TUnit.Core.RunOn(NativeTlsHosts)]
     public async Task PrivateTlsDoesNotReplayPostWhileWaitingForResponse(string completion)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -247,7 +268,7 @@ public sealed class PrivateChainTests
         using X509Certificate2 root = Authority("Fixture root", rootKey, 0)
             .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
         using X509Certificate2 leaf = CreateLeaf(leafKey, root, now, issuerUri: null, clientOnly: false);
-        using X509Certificate2 certificate = leaf.CopyWithPrivateKey(leafKey);
+        using X509Certificate2 certificate = StandardHttpCandidateTests.UseTlsServerKey(leaf, leafKey);
         SslStreamCertificateContext context = SslStreamCertificateContext.Create(certificate, null, offline: true);
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
@@ -314,6 +335,20 @@ public sealed class PrivateChainTests
         await Assert.That(deadline.IsCancellationRequested).IsFalse();
         await Assert.That(listener.Pending()).IsFalse();
     }
+
+#if FDO_WINDOWS_OPENSSL_TLS_PROBE
+    private static async Task VerifyWindowsTlsModulesAsync()
+    {
+        using Process process = Process.GetCurrentProcess();
+        foreach (string variable in new[] { "FDO_STANDARD_TLS_PROVIDER", "FDO_STANDARD_DH_PROVIDER" })
+        {
+            string path = Environment.GetEnvironmentVariable(variable)
+                ?? throw new InvalidOperationException($"Missing the explicit provider path in {variable}.");
+            await Assert.That(process.Modules.Cast<ProcessModule>().Any(module =>
+                string.Equals(module.FileName, path, StringComparison.OrdinalIgnoreCase))).IsTrue();
+        }
+    }
+#endif
 
     private static X509Certificate2 CreateLeaf(
         RSA key, X509Certificate2 issuer, DateTimeOffset now, string? issuerUri, bool clientOnly)

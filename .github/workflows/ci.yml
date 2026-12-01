@@ -101,6 +101,21 @@ jobs:
               Get-FileHash -LiteralPath $openssl.FullName -Algorithm SHA256 | Format-List
               $env:FDO_STANDARD_DH_PROVIDER = $openssl.FullName
               $dhOptions.WindowsOpenSslLibrary = $openssl.FullName
+              $ssl = Get-Item -LiteralPath (Join-Path $openssl.DirectoryName 'libssl-3-x64.dll')
+              if ($ssl.VersionInfo.ProductVersion -ne $binaryVersion) {
+                throw 'The runner libssl and libcrypto versions do not match.'
+              }
+              Write-Host "Windows TLS provider: $($ssl.FullName), $binaryVersion"
+              Get-FileHash -LiteralPath $ssl.FullName -Algorithm SHA256 | Format-List
+              $env:FDO_STANDARD_TLS_PROVIDER = $ssl.FullName
+              $tlsSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTls.Probe.cs'
+              $chainSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTlsChain.Probe.cs'
+              ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Tls -OutputPath $tlsSource `
+                -WindowsOpenSslLibrary $openssl.FullName -WindowsOpenSslTlsLibrary $ssl.FullName
+              ./eng/Write-StandardNativeProbeSource.ps1 -Primitive TlsChain -OutputPath $chainSource `
+                -WindowsOpenSslLibrary $openssl.FullName
+              $properties += "-p:FdoWindowsTlsProbeSource=$tlsSource"
+              $properties += "-p:FdoWindowsTlsChainProbeSource=$chainSource"
             }
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource @dhOptions
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"

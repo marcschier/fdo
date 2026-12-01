@@ -16,6 +16,9 @@
     <Compile Include="$(FdoPortableCtrProbeSource)" Condition="'$(FdoPortableCtrProbeSource)' != ''" />
     <Compile Include="$(FdoPortableEcdhProbeSource)" Condition="'$(FdoPortableEcdhProbeSource)' != ''" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
+    <Compile Remove="LinuxPrivateTlsProbe.cs;LinuxPrivateChainProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
+    <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
+             Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" />
   </ItemGroup>
 </Project>

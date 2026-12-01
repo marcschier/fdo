@@ -241,6 +241,11 @@ public sealed class StandardHttpCandidateTests
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 leaf = request.Create(root, now.AddHours(-1), now.AddHours(1), [1]);
+        return UseTlsServerKey(leaf, key);
+    }
+
+    internal static X509Certificate2 UseTlsServerKey(X509Certificate2 leaf, RSA key)
+    {
         if (!OperatingSystem.IsWindows())
         {
             return leaf.CopyWithPrivateKey(key);

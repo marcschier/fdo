@@ -8,6 +8,8 @@
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <DefineConstants>$(DefineConstants);FDO_STANDARD_CRYPTO_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(FdoWindowsTlsProbeSource)' != ''"
+      >$(DefineConstants);FDO_WINDOWS_OPENSSL_TLS_PROBE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" PrivateAssets="all" />
