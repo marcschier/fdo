@@ -110,6 +110,11 @@ source, credential reuse skips storing a replacement GUID, while the
 ServiceInfo context requires one. The fixture does not patch the peer or
 treat the rejection as success and has not verified protected Done2.
 
+The [reverse reuse fixture][go-reverse-reuse] passes the unchanged Go
+Device through protected Done2 with the .NET Owner using ECDH256/A128GCM.
+It rejects the CLI's TO2 failure log even if the process exits successfully
+and checks that the saved credential is byte-for-byte unchanged.
+
 ## FDO 2.0 adapted fixture
 
 This probe runs the FDO .NET Device against the public Go example
@@ -179,6 +184,7 @@ FDO Base Profile conformance.
 [rv-address]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#rvto2addr
 [ov-next-entry]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v2.0-20260402/FIDO-Device-Onboard-PS-v2.0-20260402.html#MSGT2-63
 [go-reuse-run]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
+[go-reverse-reuse]: https://github.com/marcschier/fdo/actions/runs/46731391450/job/142943420899
 [go-replacement-run]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [go-to0-run]: https://github.com/marcschier/fdo/actions/runs/46395278438/job/141767609297
 [go-rsa-run]: https://github.com/marcschier/fdo/actions/runs/46402796747

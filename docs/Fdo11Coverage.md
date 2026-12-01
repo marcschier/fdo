@@ -48,7 +48,7 @@ remove those rows.
 | [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | [Paired tests][paired-batching] exercise exact limits and multi-message `devmod`. The Device can advertise the optional standard `devmod` fields. [Host module tests][module-ci] exercise selection from authenticated inventory, dispatch after assembly, continuation in both directions, and rejection before completion when a required module is missing. Owner callbacks can read the validated `devmod` fields, including the exact binary serial number. The library sends `active=false` for an unavailable module and does not dispatch values after deactivation. Host handlers are opt-in and do not implement application-specific modules. |
 | [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The Device checks the nonce in protected Done2 before exposing the completed replacement credential. The [unmodified Go Device][peer-reverse-to2] completed replacement with the .NET Owner and saved a credential that reproduces the committed voucher HMAC. The Go fixture does not verify secret rotation or durable Owner storage. The [.NET recovery probe][recovery-ci] kills the writer at five points and verifies that a fresh process can recover a reusable credential only after authenticated Done2 was persisted. |
 | [§6][resale] | Resale protocol and behavior for parties not supporting resale | Device, Owner | The Device sends the replacement HMAC in Ready and activates at Done. The Owner commits the voucher before returning Done2. After authenticating Done2, the Device exposes the replacement credential for a host-authorized resale. The [.NET recovery probe][recovery-ci] verifies a competing process cannot acquire the live writer's lease and completes resale to a second Owner after recovery. It does not model power loss or distributed fencing. The [unmodified Go fixture][peer-replacement] verifies the first replacement, not resale. |
-| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles use the certificate-backed ECDH AEAD path with no application modules. The Device requires authenticated Done2. The [pinned Go reuse attempt][peer-reuse] reached protected ServiceInfo but did not complete. |
+| [§7][reuse] | Credential Reuse Protocol | Device, Owner | Opt-in Device and Owner roles use the certificate-backed ECDH AEAD path with no application modules. The [unchanged Go Device][peer-reverse-reuse] completed reuse with the .NET Owner and kept its credential unchanged. The [opposite direction][peer-reuse] reached protected ServiceInfo but did not complete. |
 
 The Windows Release `FdoCborCodecTests` run passed 93 cases on each of
 `net10.0` and `net11.0`, including the exact version-101 envelope, rejection
@@ -217,6 +217,12 @@ Done2, the .NET Owner commit, and the Device's saved credential, including
 its replacement GUID, rendezvous info, initial Owner key hash, and HMAC.
 This is Linux SPKI replacement evidence, not RSA-PSS, RSA COSE_Key or
 Standard-package evidence.
+
+The [reverse reuse fixture][peer-reverse-reuse] ran the same pinned Go
+Device against the .NET Owner with ECDH256/A128GCM. It checked the
+Owner's Done2 handoff, the absence of a Go TO2 failure, and an unchanged
+Device credential file. The Go Owner's ServiceInfo failure in the
+opposite direction remains a peer limitation.
 
 At `0669f7c`, [Linux managed CI][coap-ci] checked that version-101 Device
 discovery preserves CoAP over TCP and UDP and that signed TO1 redirects
@@ -574,6 +580,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reverse-rsa-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46730751650
+[peer-reverse-reuse]: https://github.com/marcschier/fdo/actions/runs/46731391450/job/142943420899
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
 [peer-replacement]: https://github.com/marcschier/fdo/actions/runs/46389450274/job/141747957562
 [peer-gcm256]: https://github.com/marcschier/fdo/actions/runs/46396913166/job/141773164984
