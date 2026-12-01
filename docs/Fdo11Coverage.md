@@ -335,8 +335,12 @@ For a host-selected IP, the Standard connector uses the public
 the bound-socket API error. The [Linux managed tests][bound-socket-tests]
 verify selection of the supplied endpoint, rejection before starting a
 canceled connect, and closure of a socket when cancellation interrupts
-an in-flight connect. This does not qualify the Standard HTTP handler or
-its TLS trust policy.
+an in-flight connect. The [isolated .NET 8 probe][standard-socket-runtime]
+ran the same tests against the helper compiled for `netstandard2.1`.
+The selected endpoint and pre-cancellation cases passed on Windows x64,
+Linux x64 and ARM64, and macOS ARM64. The pending-cancellation case uses
+a Linux-specific listener backlog and passed on both Linux architectures.
+This does not qualify the Standard HTTP handler or its TLS trust policy.
 
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
@@ -446,6 +450,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
+[standard-socket-runtime]: https://github.com/marcschier/fdo/actions/runs/46644420801
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
