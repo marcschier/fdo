@@ -194,6 +194,15 @@ The [unchanged Go peer][pss-peer] supports PSS signatures but leaves
 does not recognize that key OID. Its passing jobs are regression
 evidence, not independent RSA-PSS wire interoperability.
 
+`Fdo11RsaPssVectorTests` uses public fixtures generated outside Fdo.
+OpenSSL 3.5.9 signed fixed [COSE Sign1 inputs][cose-sign1] with empty
+external AAD and CBOR payload `8101`, using [RFC 8230 PS256 and
+PS384][pss-cose] with 32- and 48-byte salts and matching MGF1
+hashes. The fixtures use signing-restricted DER SubjectPublicKeyInfo
+or a public RSA COSE_Key and exercise Fdo's tagged Sign1 verification
+and rejection of changed bytes. This is signature-format evidence,
+not an RSA-PSS voucher transfer with an independent FDO peer.
+
 At `06d76e6`, [Windows and Linux managed CI][rsa-chain-ci] verified RSA Owner X5CHAIN
 with trusted and untrusted roots in both TO0 and TO2, as well as RSA
 certificate key usage restrictions. It also checked that TO0 reports
@@ -517,6 +526,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 
 [spec]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html
 [cose-ec2]: https://www.rfc-editor.org/rfc/rfc8152.html#section-13.1.1
+[cose-sign1]: https://www.rfc-editor.org/rfc/rfc8152.html#section-4.4
 [version]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#FIDOIOTVersion
 [profile]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#fido-device-onboard-base-profile-normative
 [transport]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#datatrans

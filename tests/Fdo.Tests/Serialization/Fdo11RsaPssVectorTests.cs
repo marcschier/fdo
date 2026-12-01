@@ -51,9 +51,6 @@ public sealed class Fdo11RsaPssVectorTests
         }
     }
 
-    // OpenSSL 3.5.9 RSA-PSS signatures over RFC 8152 Sig_structure with no external AAD.
-    // Payload is 8101; RFC 8230 PS256 and PS384 use matching MGF1 hashes and 32/48-byte salts.
-    // The FDO PubKey and COSE_Sign1 envelopes were encoded independently of Fdo.
     private const string Spki2048 = """
         gwYBWQFaMIIBVjBBBgkqhkiG9w0BAQowNKAPMA0GCWCGSAFlAwQCAQUAoRwwGgYJKoZIhvcNAQEIMA0GCWCGSAFlAwQCAQUA
         ogMCASADggEPADCCAQoCggEBAIy0UqCMbaYWOtYamDNTU7eB5N8wvQKenDUDBBKxv1svBrmNpzlqcMHAq23YBjjR1H0IpQwE
