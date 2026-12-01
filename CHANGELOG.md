@@ -9,6 +9,8 @@
   with host-defined handlers, and phase-aware Error reporting.
 - Add RSA Owner certificate-chain validation and RSA-PSS ownership over
   supported finite-field DH. RSA-PSS keys are not used for OAEP.
+- Decode compressed P-256 and P-384 COSE EC2 Owner keys in FDO 1.1
+  without rewriting the signed voucher bytes.
 - Qualify replacement recovery across process restarts. A completed
   credential is available for resale only with a persisted authenticated
   Done2. Hosts still own durable storage and recovery policy.
@@ -17,7 +19,8 @@
   that .NET 8 loads the exact packed Standard assembly.
 
 See the [FDO 1.1 coverage matrix](docs/Fdo11Coverage.md) for verified paths
-and remaining release blockers. This entry describes unreleased changes.
+and remaining release blockers. The Standard asset is not enabled. This
+entry describes unreleased changes.
 
 ## 0.1.0-preview
 

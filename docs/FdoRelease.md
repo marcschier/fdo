@@ -1,5 +1,10 @@
 # Build and release FDO
 
+The published [`0.1.0-preview`][published-preview] contains `net10.0` and
+`net11.0` assets for selected FDO 2.0 exchanges. The development branch
+keeps FDO 2.0 as the default and adds opt-in FDO 1.1. A local development
+package is not the proposed `0.2.0-preview` release.
+
 Install the SDK from `global.json` and the .NET 10 runtime. Use the .NET
 11 SDK to build both targets. From the repository root, run:
 
@@ -110,11 +115,21 @@ can be staged.
    verifies its contents and any repository signature, then restores
    from NuGet.org only and repeats the loaded-assembly and protocol checks.
 
-The next preview requires full FDO 1.1 qualification and a standalone
-.NET 8 consumer of the exact packed `netstandard2.1` assembly. Do not tag
-or stage a modern-only package.
+The next preview requires the remaining [FDO 1.1 qualification](Fdo11Coverage.md)
+and [FDO 2.0 regression checks](FdoQualification.md). The single package
+must contain all three signed assets: `netstandard2.1`, `net10.0`, and
+`net11.0`. A standalone .NET 8 app must restore that exact package and
+match the loaded Standard DLL to the archive entry by SHA-256. A probe
+assembly, a successful compile, or a .NET 8 app referencing the source
+project cannot substitute for this check.
+
+`0.2.0-preview` remains blocked by EPID10/11, portable crypto and transport,
+the required Error on a rejected TO2 Device proof, and the positive package
+consumer check. Do not merge for release, tag, stage, or publish a partial
+preview. Merge, tag, staging, and publication each require explicit approval.
 
 Review the [qualification limits](FdoQualification.md) and
 [changelog](../CHANGELOG.md) before approving any release.
 
 [Trusted Publishing policy]: https://learn.microsoft.com/nuget/nuget-org/trusted-publishing
+[published-preview]: https://www.nuget.org/packages/Fdo/0.1.0-preview

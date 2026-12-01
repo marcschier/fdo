@@ -1,9 +1,11 @@
 # FDO documentation
 
-Start with the [in-process sample](../samples/Fdo.InProcess/README.md) to
-initialize a Device and transfer its voucher. The
+The existing samples run FDO 2.0. Start with the
+[in-process sample](../samples/Fdo.InProcess/README.md) to initialize a
+Device and transfer its voucher. The
 [HTTP loopback sample](../samples/Fdo.HttpLoopback/README.md) shows how to
-connect the same roles through the HTTP binding.
+connect the same roles through the HTTP binding. For the opt-in FDO 1.1
+development paths, start with [Choose a protocol version](FdoHosting.md#choose-a-protocol-version).
 
 | Topic | What it covers |
 |---|---|

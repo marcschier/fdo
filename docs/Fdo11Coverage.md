@@ -4,6 +4,9 @@ The target is the [FDO 1.1 Proposed Standard, April 19, 2022][spec],
 including the standardized options. The library implements the version-101
 paths identified below, not the complete FDO 1.1 profile. FDO 2.0 remains
 the default, and its tests do not count as 1.1 evidence.
+These version-101 paths are unreleased. For API and transport selection,
+see the [FDO 1.1 hosting steps](FdoHosting.md#fdo-11-wire-version-101-unreleased).
+For version-200 evidence, see [qualification and support](FdoQualification.md).
 
 The Base Profile assigns different minima by role. For example, an Owner
 must support all applicable Base Profile TO2 cryptographic combinations;
