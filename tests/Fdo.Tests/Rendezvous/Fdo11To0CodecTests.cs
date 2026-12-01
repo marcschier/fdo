@@ -336,32 +336,53 @@ public sealed class Fdo11To0CodecTests
         if (useHttp)
         {
             using var listener = new LoopbackHttpServer();
-            Uri address = new UriBuilder(listener.Address) { Scheme = "https" }.Uri;
+            Uri address = new UriBuilder(listener.Address) { Scheme = "https", Host = "localhost" }.Uri;
             var trust = new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
-            await CheckHttpsRejectedAsync(rejected, trust);
-            await CheckHttpsRejectedAsync(fixture.CreateDevice(), null);
+            await CheckHttpsRejectedAsync(rejected, address, trust);
+            await CheckHttpsRejectedAsync(fixture.CreateDevice(), address, null);
+            Uri wrongName = new UriBuilder(address) { Host = "wrong-owner.invalid" }.Uri;
+            await CheckHttpsRejectedAsync(fixture.CreateDevice(), wrongName, trust);
+
+            bool refused = false;
+            try
+            {
+                await FdoHttp.RunFdo11DeviceReuseAsync(
+                    fixture.CreateDevice(), address, IPAddress.IPv6Loopback, trust, timeout.Token);
+            }
+            catch (FdoTransportException exception) when (exception.Failure == FdoTransportFailure.Network)
+            {
+                refused = true;
+            }
+
+            await Assert.That(refused).IsTrue();
+            await Assert.That(listener.HasPendingConnection).IsFalse();
 
             using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner);
+            string? authority = null;
             Task<IReadOnlyList<RecordedRequest>> serving =
-                listener.ServeSessionAsync(binding, timeout.Token, serverCertificate: tls.ServerCertificate);
-            await FdoHttp.RunFdo11DeviceReuseAsync(device, address, trust, timeout.Token);
+                listener.ServeSessionAsync(binding, timeout.Token, serverCertificate: tls.ServerCertificate,
+                    onHost: host => authority = host);
+            await FdoHttp.RunFdo11DeviceReuseAsync(device, address, IPAddress.Loopback, trust, timeout.Token);
             await serving;
             await Assert.That(binding.IsComplete).IsTrue();
+            await Assert.That(authority).IsEqualTo(address.Authority);
 
-            async Task CheckHttpsRejectedAsync(Fdo11DeviceReuseSession session, FdoHttpPrivateTrust? privateTrust)
+            async Task CheckHttpsRejectedAsync(
+                Fdo11DeviceReuseSession session, Uri endpoint, FdoHttpPrivateTrust? privateTrust)
             {
                 Task<bool> received = listener.AcceptTlsOnceAsync(tls.ServerCertificate, timeout.Token);
-                bool refused = false;
+                bool rejectedConnection = false;
                 try
                 {
-                    await FdoHttp.RunFdo11DeviceReuseAsync(session, address, privateTrust, timeout.Token);
+                    await FdoHttp.RunFdo11DeviceReuseAsync(
+                        session, endpoint, IPAddress.Loopback, privateTrust, timeout.Token);
                 }
                 catch (FdoTransportException exception) when (exception.Failure == FdoTransportFailure.Network)
                 {
-                    refused = true;
+                    rejectedConnection = true;
                 }
 
-                await Assert.That(refused).IsTrue();
+                await Assert.That(rejectedConnection).IsTrue();
                 await Assert.That(await received).IsFalse();
             }
         }
@@ -1426,13 +1447,18 @@ public sealed class Fdo11To0CodecTests
         CancellationToken cancellationToken)
     {
         using var listener = new LoopbackHttpServer();
-        Uri address = tls is null ? listener.Address : new UriBuilder(listener.Address) { Scheme = "https" }.Uri;
+        Uri address = new UriBuilder(listener.Address)
+        {
+            Scheme = tls is null ? "http" : "https",
+            Host = tls is null ? "owner.invalid" : "localhost",
+        }.Uri;
         if (tls is not null)
         {
             await CheckUntrustedHttpsAsync(listener, address, tls.ServerCertificate, cancellationToken);
         }
 
         using FdoHttpServerSession binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
+        string? authority = null;
         var serving = listener.ServeSessionAsync(binding, cancellationToken, transformResponse: response =>
         {
             if (response.MessageType == (ushort)FdoTo2MessageType.Done2 &&
@@ -1442,12 +1468,13 @@ public sealed class Fdo11To0CodecTests
             }
 
             return response.EncodedBody;
-        }, serverCertificate: tls?.ServerCertificate);
+        }, serverCertificate: tls?.ServerCertificate, onHost: host => authority = host);
         FdoHttpPrivateTrust? trust = tls is null ? null : new FdoHttpPrivateTrust(tls.RootCertificate.RawData);
         await Task.WhenAll(serving, FdoHttp.RunFdo11DeviceReplacementAsync(
-            device, address, trust, cancellationToken).AsTask());
+            device, address, IPAddress.Loopback, trust, cancellationToken).AsTask());
         var requests = await serving;
         await Assert.That(binding.IsComplete).IsTrue();
+        await Assert.That(authority).IsEqualTo(address.Authority);
         await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/60");
         await Assert.That(requests[0].Authorization).IsNull();
         await Assert.That(requests[^1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/70");
@@ -1459,7 +1486,8 @@ public sealed class Fdo11To0CodecTests
         LoopbackHttpServer listener, Uri address, X509Certificate2 certificate, CancellationToken cancellationToken)
     {
         Task<bool> requestArrived = listener.AcceptTlsOnceAsync(certificate, cancellationToken);
-        using FdoHttpClient untrusted = FdoHttpClient.CreatePaired();
+        using FdoHttpClient untrusted = FdoHttpClient.CreatePaired(
+            resolvedEndpoint: new IPEndPoint(IPAddress.Loopback, address.Port));
         var session = new FdoHttpClientSession(
             untrusted, address, FdoProtocolKind.TransferOwnership2, FdoProtocolVersion.V11);
         FdoTransportException? rejected = null;

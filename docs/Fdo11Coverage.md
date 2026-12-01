@@ -84,6 +84,11 @@ connects to one bound address at a time without substituting it for the
 original HTTP authority or TLS name. Host-managed streams and external
 bypass still require host endpoint selection and authentication.
 
+For Device TO2 over HTTP(S), reuse and replacement can connect to one
+host-approved IP for the original DNS URI. The host orders and admits
+the destinations under §4.3; the runner does not select another address
+after a failure or retry a TO2 exchange.
+
 At `259485e`, the [six Go jobs][current-peer], the Linux and Windows managed
 jobs, and all six [NativeAOT jobs][current-ci] passed. The managed fixtures
 cover zero-entry direct TO2 reuse and replacement, and Linux exercises the

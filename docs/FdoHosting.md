@@ -757,7 +757,18 @@ The HTTP step runners expose each resolved IP to the host's admission
 callback and connect only to that address. The original DNS
 name still supplies the HTTP authority and TLS server name. The host must
 refresh the snapshot when needed. After an uncertain TO0 run, reconcile
-the outcome before the plan offers another address. For other HTTP runners, enforce
+the outcome before the plan offers another address.
+
+For FDO 1.1 TO2 over HTTP(S), the host can pass an approved
+`resolvedAddress` to `RunFdo11DeviceReuseAsync` or
+`RunFdo11DeviceReplacementAsync` alongside the original DNS URI. Try the
+DNS results in order, before a distinct IP literal from the same
+redirect entry. The runner connects to just the selected address and
+keeps the DNS name for HTTP and TLS. It does not select a second address,
+reuse a Device session, or authorize retry after an uncertain transfer.
+Reconcile any possible writes before deciding whether to start a new
+TO2 session. A TO1 route remains untrusted until TO2 verifies the signed
+redirect. For HTTP runners that do not bind an address, enforce
 address-based restrictions on the network path. HTTP alone does not
 authenticate a manufacturing station or protect the bearer token; use it only
 where the host establishes an equivalent trusted environment. A host that needs
