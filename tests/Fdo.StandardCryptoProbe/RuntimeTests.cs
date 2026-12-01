@@ -1,12 +1,14 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+extern alias PortablePrimitives;
+
 using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
-using Fdo.Cryptography;
+using PortablePrimitives::Fdo.Cryptography;
 
 namespace Fdo.StandardCryptoProbe;
 

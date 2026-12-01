@@ -7,10 +7,12 @@
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <DefineConstants>$(DefineConstants);FDO_STANDARD_CRYPTO_PROBE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TUnit" />
-    <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj" />
+    <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
+                      Aliases="PortablePrimitives" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCbcTests.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
   </ItemGroup>
