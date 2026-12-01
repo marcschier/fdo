@@ -399,6 +399,22 @@ with its original DNS name, or the private-root and no-download rules.
 The [handler's public TLS callback][net8-httpclienthandler] does not
 configure the underlying chain policy. The candidate is not used by FDO.
 
+The [bound TLS probe][standard-tls-alpn] combined the Standard socket
+connector and `SslStream` on .NET 8. On Windows x64, Linux x64 and Linux
+ARM64, an explicitly approved loopback IP received an HTTP/1.1 POST
+with the original DNS authority. The server observed that DNS name
+in SNI, and the client required HTTP/1.1 ALPN before writing. A wrong
+name, an unrelated private root, HTTP/2-only ALPN and absent ALPN each
+prevented the first HTTP write. Cancellation after ClientHello stopped
+the handshake without another connection.
+
+The .NET 8 harness supplied `SslClientAuthenticationOptions` with a
+private-root-only `CertificateChainPolicy` and issuer downloads disabled.
+Standard can pass those options to `SslStream`, but it cannot construct
+that policy using its reference APIs. This probe also does not qualify
+missing intermediates, servers without ALPN, response parsing, or replay
+handling after an HTTPS request. It does not change the production transport.
+
 A Windows .NET 8 smoke used a separate `netstandard2.1` probe assembly and
 the `netstandard2.0` asset from [Bouncy Castle 2.7.0][bc]. AES-GCM and AES-CTR
 matched known answers. AES-128/256-CCM with 7- and 13-byte nonces matched
@@ -592,6 +608,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-socket-runtime]: https://github.com/marcschier/fdo/actions/runs/46644420801
 [standard-http-runtime]: https://github.com/marcschier/fdo/actions/runs/46648509577
 [net8-httpclienthandler]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/HttpClientHandler.cs
+[standard-tls-alpn]: https://github.com/marcschier/fdo/actions/runs/46739355933
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115

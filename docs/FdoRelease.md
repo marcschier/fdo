@@ -56,9 +56,12 @@ report errors in the method bodies. Nothing from this pass runs or is
 packaged. A successful diagnostic does not qualify the Standard asset.
 The same dispatch runs CBC, GCM, CCM, bound-socket, and public HTTP
 handler tests on .NET 8 against a separate test-only Standard assembly.
-The handler probe covers plain loopback HTTP, not private TLS. These
-checks do not qualify an FDO session or the packed Standard asset. The
-probe reports when the platform does not provide CCM.
+The handler probe covers plain loopback HTTP. A separate bound TLS
+probe checks SNI, strict HTTP/1.1 ALPN, pre-write rejection and handshake
+cancellation on Windows and Linux. Its .NET 8 test host supplies the
+private-root policy; Standard cannot construct it with its own API
+surface. These checks do not qualify a complete transport, FDO session
+or the packed Standard asset. The probe reports when CCM is unavailable.
 It also evaluates Bouncy Castle CCM and CTR with the restored .NET 6
 asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
