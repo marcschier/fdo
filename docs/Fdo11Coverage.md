@@ -129,6 +129,13 @@ both coordinates. The decoder rejects X outside the field and X with
 no point on the selected curve. No private-key or agreement operations
 use this conversion.
 
+The [paired compressed-anchor cases][compressed-anchor-ci] use each
+curve's compressed manufacturer key in a voucher extension and in the
+Device's installed anchor. The Rendezvous store keeps the exact encoded
+key, TO1 returns the exact signed redirect, and TO2 reaches authenticated
+Done2 with a different Device attestation curve. The pinned Go peer
+rejects the Boolean Y field, so this is not independent peer evidence.
+
 All twelve [Go jobs][rsa-peer] passed at `193dd8f`. The new reverse
 RSA2048RESTR case verified a signed SPKI voucher and redirect at .NET
 Rendezvous and retrieved that exact redirect in TO1. It does not cover
@@ -450,6 +457,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
+[compressed-anchor-ci]: https://github.com/marcschier/fdo/actions/runs/46646457654/job/142639087453
 [standard-socket-runtime]: https://github.com/marcschier/fdo/actions/runs/46644420801
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
