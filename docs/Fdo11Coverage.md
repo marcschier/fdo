@@ -66,6 +66,11 @@ at `fba6b06` checked direct registration from a .NET Owner to a Go Rendezvous
 server, then queried that registration in TO1. An adapted FDO 2.0 fixture is
 not 1.1 evidence.
 
+Version-101 Error decoding permits an absent diagnostic correlation ID,
+as described in §5.1.1. This field does not correlate protocol turns:
+the preceding message ID is still required and is checked separately.
+Version-200 decoding is unchanged.
+
 For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
 that names `HelloRV` ends that attempt and lets the plan offer the next
 candidate. The next connection still requires host authorization. A wrong
@@ -240,6 +245,11 @@ The portable one-shot request serializer captures caller cancellation for
 the older `HttpContent` override and still rejects a second serialization.
 That does not prove exact version selection, transport-driven cancellation,
 or absence of replay by a handler that already buffered the request.
+The [hosted compile-only check][standard-compile] no longer reports the
+unavailable cancellation-aware override. It still stops at the existing
+CTR and finite-field DH native declarations, which use newer interop
+attributes. This check is not a full inventory of later compiler errors
+or evidence that a Standard package can be produced.
 An HTTP compatibility implementation needs evidence that version selection,
 request replay protections, cancellation, and private trust policy still
 hold. Compiling without those safeguards is not equivalent behavior.
@@ -315,6 +325,7 @@ servicing, other platforms, or production bindings.
 [coap-ci]: https://github.com/marcschier/fdo/actions/runs/46604195178/job/142492690557
 [coap-peer]: https://github.com/marcschier/fdo/actions/runs/46604185724
 [network-ci]: https://github.com/marcschier/fdo/actions/runs/46606173824
+[standard-compile]: https://github.com/marcschier/fdo/actions/runs/46611138344/job/142516395566
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034

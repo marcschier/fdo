@@ -558,14 +558,11 @@ internal sealed class FdoHttpClientSession
         return request;
     }
 
-    private static HttpContent CreateBufferedContent(ReadOnlyMemory<byte> body)
-    {
 #if NETSTANDARD2_1
-        return new ByteArrayContent(body.ToArray());
+    private static ByteArrayContent CreateBufferedContent(ReadOnlyMemory<byte> body) => new(body.ToArray());
 #else
-        return new ReadOnlyMemoryContent(body);
+    private static ReadOnlyMemoryContent CreateBufferedContent(ReadOnlyMemory<byte> body) => new(body);
 #endif
-    }
 
     private async Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
