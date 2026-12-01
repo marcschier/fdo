@@ -5,6 +5,10 @@ extern alias PortablePrimitives;
 #endif
 
 using System;
+#if FDO_STANDARD_CRYPTO_PROBE
+using System.Diagnostics;
+using System.Linq;
+#endif
 using System.Numerics;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -26,7 +30,7 @@ public sealed class FdoDhKeyExchangeTests
     public async Task BothPartiesAgreeOnFixedWidthSecretsAndConsumeTheirKeys(int groupValue, int width)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
@@ -52,6 +56,12 @@ public sealed class FdoDhKeyExchangeTests
             await Assert.That(Throws<InvalidOperationException>(() => device.ExportParameter())).IsTrue();
             await Assert.That(Throws<InvalidOperationException>(() => DeriveAndClear(device, ownerParameter))).IsTrue();
             await Assert.That(Throws<InvalidOperationException>(() => owner.ExportParameter())).IsTrue();
+#if FDO_STANDARD_CRYPTO_PROBE
+            if (OperatingSystem.IsWindows())
+            {
+                await VerifyWindowsProviderAsync();
+            }
+#endif
         }
         finally
         {
@@ -68,7 +78,7 @@ public sealed class FdoDhKeyExchangeTests
     public async Task GeneratorPeerProducesTheLocalPublicValueAtEitherWireWidth(int groupValue, int width, bool fdo11)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
@@ -116,7 +126,7 @@ public sealed class FdoDhKeyExchangeTests
     public async Task RejectsInvalidPeerValuesAndConsumesTheKey(int groupValue, int mutation)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
@@ -152,7 +162,7 @@ public sealed class FdoDhKeyExchangeTests
     {
         await Assert.That(Throws<ArgumentOutOfRangeException>(() =>
             FdoDhKeyExchange.Create((FdoDhGroup)99))).IsTrue();
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() =>
                 FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14))).IsTrue();
@@ -174,6 +184,24 @@ public sealed class FdoDhKeyExchangeTests
         number.CopyTo(result.AsSpan(width - number.Length));
         return result;
     }
+
+    private static bool IsSupportedPlatform() =>
+#if FDO_STANDARD_CRYPTO_PROBE
+        OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+#else
+        OperatingSystem.IsLinux();
+#endif
+
+#if FDO_STANDARD_CRYPTO_PROBE
+    private static async Task VerifyWindowsProviderAsync()
+    {
+        string expected = Environment.GetEnvironmentVariable("FDO_STANDARD_DH_PROVIDER")
+            ?? throw new InvalidOperationException("The Windows DH probe requires an expected provider path.");
+        using Process process = Process.GetCurrentProcess();
+        await Assert.That(process.Modules.Cast<ProcessModule>()
+            .Any(module => string.Equals(module.FileName, expected, StringComparison.OrdinalIgnoreCase))).IsTrue();
+    }
+#endif
 
     private static void DeriveAndClear(FdoDhKeyExchange exchange, byte[] peer)
     {

@@ -87,9 +87,22 @@ jobs:
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ecdh -OutputPath $ecdhSource
             $properties += "-p:FdoPortableEcdhProbeSource=$ecdhSource"
           }
-          if ($IsLinux) {
+          if ($IsLinux -or $IsWindows) {
             $dhSource = Join-Path $env:RUNNER_TEMP 'FdoDhKeyExchange.Probe.cs'
-            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource
+            $dhOptions = @{}
+            if ($IsWindows) {
+              # The runner image installs its checksum-verified OpenSSL under Program Files.
+              $openssl = Get-Item -LiteralPath (Join-Path $env:ProgramFiles 'OpenSSL/bin/libcrypto-3-x64.dll')
+              $binaryVersion = $openssl.VersionInfo.ProductVersion
+              if ($binaryVersion -notmatch '^3\.') {
+                throw "Expected the runner's OpenSSL 3 binary; got '$binaryVersion'."
+              }
+              Write-Host "Windows DH provider: $($openssl.FullName), $binaryVersion"
+              Get-FileHash -LiteralPath $openssl.FullName -Algorithm SHA256 | Format-List
+              $env:FDO_STANDARD_DH_PROVIDER = $openssl.FullName
+              $dhOptions.WindowsOpenSslLibrary = $openssl.FullName
+            }
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource @dhOptions
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties

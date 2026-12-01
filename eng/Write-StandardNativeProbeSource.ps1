@@ -2,7 +2,8 @@
 
 param(
     [Parameter(Mandatory)][ValidateSet('Ctr', 'Dh', 'Ecdh')][string]$Primitive,
-    [Parameter(Mandatory)][string]$OutputPath
+    [Parameter(Mandatory)][string]$OutputPath,
+    [string]$WindowsOpenSslLibrary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,26 @@ $file = switch ($Primitive) {
     'Ecdh' { 'FdoEcdhKeyExchange.cs' }
 }
 $source = Get-Content -LiteralPath (Join-Path $crypto $file) -Raw
+if ($WindowsOpenSslLibrary) {
+    if (!$IsWindows -or $Primitive -ne 'Dh' -or ![IO.Path]::IsPathFullyQualified($WindowsOpenSslLibrary)) {
+        throw 'An explicit OpenSSL library path is supported only for the Windows DH probe.'
+    }
+
+    $module = Get-Item -LiteralPath $WindowsOpenSslLibrary
+    if ($module -isnot [IO.FileInfo] -or $module.Extension -ine '.dll') {
+        throw 'The Windows DH probe requires an existing DLL.'
+    }
+
+    $platformCheck = 'if (!FdoPlatform.IsLinux())'
+    if (!$source.Contains($platformCheck)) {
+        throw 'Could not locate the DH platform guard.'
+    }
+
+    $source = $source.Replace($platformCheck, 'if (!FdoPlatform.IsWindows())')
+    $source = $source.Replace('requires OpenSSL 3 on Linux.', 'requires the configured Windows OpenSSL 3.')
+    $WindowsOpenSslLibrary = $module.FullName
+}
+
 if ($Primitive -eq 'Ecdh') {
     $probe = $source.Replace("`r`n", "`n")
     $bindings = [ordered]@{
@@ -68,10 +89,17 @@ $probe = $source -replace $nativeImport, {
     if ($_.Groups[3].Success) {
         $options += ', CharSet = CharSet.Unicode'
     }
-    $directory = if ($library -ceq 'bcrypt.dll') { 'System32' } else { 'SafeDirectories' }
+    $libraryLiteral = '"' + $library + '"'
+    $search = if ($library -ceq 'bcrypt.dll') { 'DllImportSearchPath.System32' } else {
+        'DllImportSearchPath.SafeDirectories'
+    }
+    if ($WindowsOpenSslLibrary -and $library -ceq 'libcrypto.so.3') {
+        $libraryLiteral = '@"' + $WindowsOpenSslLibrary.Replace('"', '""') + '"'
+        $search = 'DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32'
+    }
     @"
-    [DllImport("$library", EntryPoint = "$symbol", ExactSpelling = true$options)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.$directory)]
+    [DllImport($libraryLiteral, EntryPoint = "$symbol", ExactSpelling = true$options)]
+    [DefaultDllImportSearchPaths($search)]
 $($_.Groups[4].Value)extern$([char]32)
 "@
 }
