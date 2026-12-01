@@ -200,11 +200,11 @@ internal static class LinuxPrivateTlsProbe
                 throw new IOException("Could not read the OpenSSL BIO's pending ciphertext.");
             }
 
-            private static int ClampSize(nuint size, int limit) => size < (nuint)limit ? (int)size : limit;
-
             await network.WriteAsync(buffer, 0, count, token).ConfigureAwait(false);
         }
     }
+
+    private static int ClampSize(nuint size, int limit) => size < (nuint)limit ? (int)size : limit;
 
     private static unsafe bool NegotiatedHttp11(nint tls)
     {
