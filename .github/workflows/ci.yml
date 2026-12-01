@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-15]
+        os: [windows-latest, ubuntu-latest, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,13 +82,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Content -LiteralPath $report -ErrorAction Stop
           Get-Content -LiteralPath "$report.bc" -ErrorAction Stop
-      - name: Check the hosted macOS OpenSSL DH provider
-        if: runner.os == 'macOS'
+      - name: Check the hosted OpenSSL DH provider
+        if: runner.os != 'Windows'
         shell: pwsh
         run: |
-          $prefix = brew --prefix openssl@3
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./eng/Test-OpenSslDhCandidate.ps1 -OpenSsl (Join-Path $prefix 'bin/openssl') `
+          if ($IsMacOS) {
+            $prefix = brew --prefix openssl@3
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $openssl = Join-Path $prefix 'bin/openssl'
+          } else {
+            $openssl = (Get-Command openssl -CommandType Application).Source
+          }
+          ./eng/Test-OpenSslDhCandidate.ps1 -OpenSsl $openssl `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-openssl-dh')
           exit 0
 
