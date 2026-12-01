@@ -281,7 +281,7 @@ internal sealed class FdoHttpClientSession
         try
         {
             Uri requestUri = GetMessageUri(messageType);
-            using HttpRequestMessage request = CreateRequest(requestUri, body, paired);
+            using HttpRequestMessage request = CreateRequest(requestUri, body, paired, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             FdoHttpResponse result = await ReadResponseAsync(
@@ -427,7 +427,7 @@ internal sealed class FdoHttpClientSession
 
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
             using HttpRequestMessage request = CreateRequest(
-                requestUri, errorMessage, paired: Version == FdoProtocolVersion.V11);
+                requestUri, errorMessage, paired: Version == FdoProtocolVersion.V11, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             if (!response.IsSuccessStatusCode)
@@ -480,7 +480,7 @@ internal sealed class FdoHttpClientSession
             }
 
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
-            using HttpRequestMessage request = CreateRequest(requestUri, body, paired: true);
+            using HttpRequestMessage request = CreateRequest(requestUri, body, paired: true, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             if (response.StatusCode != HttpStatusCode.OK)
@@ -534,9 +534,10 @@ internal sealed class FdoHttpClientSession
 
     private void ExitExchange() => Volatile.Write(ref _busy, 0);
 
-    private HttpRequestMessage CreateRequest(Uri requestUri, ReadOnlyMemory<byte> body, bool paired = false)
+    private HttpRequestMessage CreateRequest(
+        Uri requestUri, ReadOnlyMemory<byte> body, bool paired, CancellationToken cancellationToken)
     {
-        HttpContent content = paired ? new SingleUseContent(body) : new ReadOnlyMemoryContent(body);
+        HttpContent content = paired ? new SingleUseContent(body, cancellationToken) : CreateBufferedContent(body);
         content.Headers.ContentType = new MediaTypeHeaderValue(CborMediaType);
 
         var request = new HttpRequestMessage(HttpMethod.Post, requestUri) { Content = content };
@@ -555,6 +556,15 @@ internal sealed class FdoHttpClientSession
         }
 
         return request;
+    }
+
+    private static HttpContent CreateBufferedContent(ReadOnlyMemory<byte> body)
+    {
+#if NETSTANDARD2_1
+        return new ByteArrayContent(body.ToArray());
+#else
+        return new ReadOnlyMemoryContent(body);
+#endif
     }
 
     private async Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -973,21 +983,27 @@ internal sealed class FdoHttpClientSession
             new(_session.SendErrorAsync(body, cancellationToken));
     }
 
-    private sealed class SingleUseContent(ReadOnlyMemory<byte> body) : HttpContent
+    private sealed class SingleUseContent(ReadOnlyMemory<byte> body, CancellationToken callerToken) : HttpContent
     {
         private int _serialized;
 
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            SerializeToStreamAsync(stream, context, CancellationToken.None);
+            SerializeOnceAsync(stream, callerToken);
 
-        protected override async Task SerializeToStreamAsync(
-            Stream stream, TransportContext? context, CancellationToken cancellationToken)
+#if !NETSTANDARD2_1
+        protected override Task SerializeToStreamAsync(
+            Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            SerializeOnceAsync(stream, cancellationToken);
+#endif
+
+        private async Task SerializeOnceAsync(Stream stream, CancellationToken cancellationToken)
         {
             if (Interlocked.Exchange(ref _serialized, 1) != 0)
             {
                 throw new InvalidOperationException("An FDO request body cannot be sent twice.");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);
         }
 

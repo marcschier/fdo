@@ -236,6 +236,10 @@ backport only for .NET Framework. It does not supply raw ECDH or CCM
 to the .NET Standard asset.
 The reference assembly also lacks `HttpVersionPolicy`, the cancellable
 `HttpContent.ReadAsStreamAsync` overload, and `X509ChainPolicy.TrustMode`.
+The portable one-shot request serializer captures caller cancellation for
+the older `HttpContent` override and still rejects a second serialization.
+That does not prove exact version selection, transport-driven cancellation,
+or absence of replay by a handler that already buffered the request.
 An HTTP compatibility implementation needs evidence that version selection,
 request replay protections, cancellation, and private trust policy still
 hold. Compiling without those safeguards is not equivalent behavior.
