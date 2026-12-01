@@ -102,12 +102,12 @@ whereas the [FDO 1.1 hash selection table][fdo11-hash-selection] specifies
 SHA-384/HMAC-SHA384 for this pairing and marks it not recommended. The
 fixture does not relax DI to reach TO2.
 
-The [mixed-curve reuse fixture][go-mixed-reuse] isolates TO2 from that DI
-difference. It provisions a test-only P-256 Device credential and matching
-P-384 Owner voucher with SHA-384/HMAC-SHA384, then runs the unchanged Go
-Device through TO1 and ECDH384/A128GCM TO2 reuse. It checks protected Done2
-and an unchanged credential file. This is not a passing mixed-curve DI or
-replacement fixture.
+The [mixed-curve reuse fixtures][go-mixed-reuse] isolate TO2 from that
+DI difference. They provision matching test credentials and vouchers with
+SHA-384/HMAC-SHA384, then run the unchanged Go Device through TO1 and TO2.
+The P-256 Device uses ECDH384 with a P-384 .NET Owner; the P-384 Device uses
+ECDH256 with a P-256 .NET Owner. Both use A128GCM and check protected Done2
+and an unchanged credential file. Neither qualifies mixed DI or replacement.
 
 The `--fdo11-reuse` mode is a diagnostic reproduction, not a passing
 fixture. The [isolated run][go-reuse-run] accepted the protected SetupDevice
@@ -197,6 +197,6 @@ FDO Base Profile conformance.
 [go-rsa-run]: https://github.com/marcschier/fdo/actions/runs/46402796747
 [go-reverse-rsa-dh]: https://github.com/marcschier/fdo/actions/runs/46730751650
 [go-mixed-reverse]: https://github.com/marcschier/fdo/actions/runs/46729369575/job/142936368470
-[go-mixed-reuse]: https://github.com/marcschier/fdo/actions/runs/46735764808/job/142959080052
+[go-mixed-reuse]: https://github.com/marcschier/fdo/actions/runs/46736825888
 [go-hash-selection]: https://github.com/fido-device-onboard/go-fdo/blob/65061850e1c91a2cfe83c2dea748989a7e70c110/voucher.go#L537-L555
 [fdo11-hash-selection]: https://fidoalliance.org/specs/FDO/FIDO-Device-Onboard-PS-v1.1-20220419/FIDO-Device-Onboard-PS-v1.1-20220419.html#hashhmac
