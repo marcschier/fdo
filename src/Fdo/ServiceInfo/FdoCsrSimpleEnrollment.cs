@@ -26,8 +26,8 @@ internal static class FdoCsrSimpleEnrollment
         CertificateRequest parsedRequest = ReadRequest(request);
         using X509Certificate2 parsedCertificate = FdoDerEncoding.LoadCertificate(certificate);
 
-        byte[] requestedKey = parsedRequest.PublicKey.ExportSubjectPublicKeyInfo();
-        byte[] certificateKey = parsedCertificate.PublicKey.ExportSubjectPublicKeyInfo();
+        byte[] requestedKey = FdoDerEncoding.ExportSubjectPublicKeyInfo(parsedRequest.PublicKey);
+        byte[] certificateKey = FdoDerEncoding.ExportSubjectPublicKeyInfo(parsedCertificate.PublicKey);
         if (!requestedKey.AsSpan().SequenceEqual(certificateKey))
         {
             throw new CryptographicException("The enrolled certificate public key does not match the request.");

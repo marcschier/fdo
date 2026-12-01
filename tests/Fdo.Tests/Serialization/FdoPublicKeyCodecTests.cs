@@ -18,6 +18,19 @@ public sealed class FdoPublicKeyCodecTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task PortableSpkiPreservesAlgorithmParametersAndPublicKeyBytes(bool rsa)
+    {
+        using AsymmetricAlgorithm privateKey = rsa ? RSA.Create(2048) : CreateKey(384);
+        byte[] expected = privateKey.ExportSubjectPublicKeyInfo();
+        PublicKey parsed = PublicKey.CreateFromSubjectPublicKeyInfo(expected, out int consumed);
+
+        await Assert.That(consumed).IsEqualTo(expected.Length);
+        await Assert.That(FdoDerEncoding.EncodeSubjectPublicKeyInfo(parsed).AsSpan().SequenceEqual(expected)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task Fdo11RsaCertificateRetainsTheLeafAndHonorsEnciphermentUsage(bool encipherment)
     {
         using RSA rsa = RSA.Create(2048);

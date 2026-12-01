@@ -113,7 +113,7 @@ public sealed class FdoPublicKeyCodec
                 restrictRsaKeyTransport = RestrictsRsaCertificateUsage(leaf, pss: keyType == RsaPss);
             }
 
-            subjectPublicKeyInfo = leaf.PublicKey.ExportSubjectPublicKeyInfo();
+            subjectPublicKeyInfo = FdoDerEncoding.ExportSubjectPublicKeyInfo(leaf.PublicKey);
             for (int i = 1; i < certificates.Count; i++)
             {
                 using X509Certificate2 attached = FdoDerEncoding.LoadCertificate(certificates[i]);

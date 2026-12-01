@@ -40,8 +40,8 @@ internal static class FdoCsrReenrollment
             throw new CryptographicException("The re-enrollment CSR identity does not match the prior certificate.");
         }
 
-        FdoReenrollmentKind kind = parsed.PublicKey.ExportSubjectPublicKeyInfo().AsSpan()
-            .SequenceEqual(prior.PublicKey.ExportSubjectPublicKeyInfo())
+        FdoReenrollmentKind kind = FdoDerEncoding.ExportSubjectPublicKeyInfo(parsed.PublicKey).AsSpan()
+            .SequenceEqual(FdoDerEncoding.ExportSubjectPublicKeyInfo(prior.PublicKey))
                 ? FdoReenrollmentKind.Renewal : FdoReenrollmentKind.Rekey;
         FdoReenrollmentIdentityChange? change = ReadIdentityChange(parsed.OtherRequestAttributes);
         return new FdoReenrollmentDetails(kind, priorSnapshot, change);

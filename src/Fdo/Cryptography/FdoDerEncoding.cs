@@ -25,6 +25,33 @@ internal static class FdoDerEncoding
         return certificate;
     }
 
+    public static byte[] ExportSubjectPublicKeyInfo(PublicKey key)
+    {
+#if NETSTANDARD2_1
+        return EncodeSubjectPublicKeyInfo(key);
+#else
+        return key.ExportSubjectPublicKeyInfo();
+#endif
+    }
+
+    internal static byte[] EncodeSubjectPublicKeyInfo(PublicKey key)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        writer.PushSequence();
+        writer.PushSequence();
+        writer.WriteObjectIdentifier(key.Oid.Value
+            ?? throw new CryptographicException("The public key algorithm has no object identifier."));
+        if (key.EncodedParameters?.RawData is { Length: > 0 } parameters)
+        {
+            writer.WriteEncodedValue(parameters);
+        }
+
+        writer.PopSequence();
+        writer.WriteBitString(key.EncodedKeyValue.RawData);
+        writer.PopSequence();
+        return writer.Encode();
+    }
+
     public static void RequireSigningKeyUsage(X509Certificate2 certificate)
     {
         foreach (X509Extension extension in certificate.Extensions)

@@ -77,7 +77,8 @@ internal static class FdoCsrServerKeygen
             }
 
             if (bytesRead != privateKeyPkcs8.Length ||
-                !generatedPublicKey.AsSpan().SequenceEqual(parsedCertificate.PublicKey.ExportSubjectPublicKeyInfo()))
+                !generatedPublicKey.AsSpan()
+                    .SequenceEqual(FdoDerEncoding.ExportSubjectPublicKeyInfo(parsedCertificate.PublicKey)))
             {
                 throw new CryptographicException("The generated private key does not match the issued certificate.");
             }

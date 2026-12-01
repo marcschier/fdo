@@ -186,6 +186,9 @@ The project references `Microsoft.Bcl.TimeProvider` only when targeting
 `netstandard2.1` so the Standard asset can retain the public
 `System.TimeProvider` properties. That target is still disabled;
 runtime type forwarding and the packed dependency group remain unverified.
+The portable SPKI encoder uses the public `PublicKey` fields without
+changing the modern export path. CSR parsing and signature verification
+still need a compatible implementation.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
 The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply
