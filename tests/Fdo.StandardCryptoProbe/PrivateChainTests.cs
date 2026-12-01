@@ -191,6 +191,43 @@ public sealed class PrivateChainTests
         await Assert.That(issuerListener.Pending()).IsFalse();
     }
 
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task PrivateTlsCancelsAStalledHandshakeWithoutWritingOrReconnecting()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        using RSA rootKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        bool sendingStarted = false;
+        Task sending = LinuxPrivateTlsProbe.SendAsync(endpoint, DnsName, root.RawData, [0x80],
+            () => sendingStarted = true, received: null, cancellation.Token);
+        using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+        await using var connection = new NetworkStream(peer);
+        byte[] recordType = new byte[1];
+        await connection.ReadExactlyAsync(recordType, deadline.Token);
+        await Assert.That(recordType[0]).IsEqualTo((byte)0x16);
+        await cancellation.CancelAsync();
+        try
+        {
+            await sending.WaitAsync(deadline.Token);
+            throw new InvalidOperationException("The private TLS probe did not cancel its handshake.");
+        }
+        catch (OperationCanceledException ex)
+        {
+            await Assert.That(ex.CancellationToken).IsEqualTo(cancellation.Token);
+        }
+
+        await Assert.That(deadline.IsCancellationRequested).IsFalse();
+        await Assert.That(sendingStarted).IsFalse();
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
     private static X509Certificate2 CreateLeaf(
         RSA key, X509Certificate2 issuer, DateTimeOffset now, string issuerUri, bool clientOnly)
     {
