@@ -232,7 +232,23 @@ public sealed class StandardHttpCandidateTests
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 leaf = request.Create(root, now.AddHours(-1), now.AddHours(1), [1]);
-        return leaf.CopyWithPrivateKey(key);
+        if (!OperatingSystem.IsWindows())
+        {
+            return leaf.CopyWithPrivateKey(key);
+        }
+
+        using X509Certificate2 ephemeral = leaf.CopyWithPrivateKey(key);
+        const string password = "fdo-loopback-fixture";
+        byte[] pfx = ephemeral.Export(X509ContentType.Pkcs12, password);
+        try
+        {
+            // Schannel needs a user key container, not the ephemeral private key.
+            return new X509Certificate2(pfx, password, X509KeyStorageFlags.UserKeySet);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pfx);
+        }
     }
 
     private static HttpRequestMessage CreatePost(TcpListener listener) =>
