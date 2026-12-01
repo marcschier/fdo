@@ -24,20 +24,38 @@ internal static partial class Program
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
         Uri address, bool runLookup, bool runReuse, string? replacementExchange, bool useCoseKey,
-        CancellationToken cancellationToken)
+        bool provisionMixedReuse, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
-        string phase = "DI";
+        string phase = provisionMixedReuse ? "provision" : "DI";
+        string? exchange = provisionMixedReuse ? "ECDH384" : replacementExchange;
         try
         {
             using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using AsymmetricAlgorithm manufacturerKey = CreateReverseOwnerKey(replacementExchange);
+            using AsymmetricAlgorithm manufacturerKey = CreateReverseOwnerKey(exchange);
             DateTimeOffset now = DateTimeOffset.UtcNow;
             var authority = new CertificateRequest("CN=FDO Go Device fixture CA", caKey, HashAlgorithmName.SHA256);
             authority.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             authority.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
             using X509Certificate2 ca = authority.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
             byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(address);
+            using HttpListener listener = StartReverseListener(address);
+            if (provisionMixedReuse)
+            {
+                if (manufacturerKey is not ECDsa { KeySize: 384 } p384)
+                {
+                    throw new InvalidOperationException("The mixed-curve fixture requires a P-384 Manufacturer.");
+                }
+
+                FdoManufacturerInitializeVoucher seeded = await ProvisionReverseMixedCredentialAsync(
+                    credentialPath, p384, ca, now, rendezvousInfo, cancellationToken).ConfigureAwait(false);
+                Console.WriteLine("version=101 phase=provision outcome=complete device-key=P-256 owner-key=P-384");
+                phase = "TO2";
+                await RunReverseDeviceLookupAsync(listener, address, seeded, p384, ca, now, credentialPath,
+                    exchange, runReuse, cancellationToken).ConfigureAwait(false);
+                return 0;
+            }
+
             var station = new RegistrationStation(request =>
                 PrepareGoDeviceVoucher(request, manufacturerKey, ca, rendezvousInfo, now, useCoseKey));
             var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
@@ -48,7 +66,6 @@ internal static partial class Program
                 UseVoucherHeaderHmac = true
             });
             using var binding = FdoHttpServerSession.ForManufacturer(manufacturer, MaxMessageSize);
-            using HttpListener listener = StartReverseListener(address);
             (FdoHttpServerResponse done, _) = await ExchangeReverseAsync(listener, binding,
                 token => RunGoPeerAsync(token, "client", "-di", address.AbsoluteUri, "-di-key", "ec256",
                     "-di-key-enc", useCoseKey ? "cose" : "x509", "-blob", credentialPath), cancellationToken)
@@ -83,6 +100,107 @@ internal static partial class Program
             Console.Error.WriteLine($"version=101 phase={phase} outcome=rejected reason={exception.GetType().Name}");
             Console.Error.WriteLine(exception.Message);
             return 1;
+        }
+    }
+
+    private static async Task<FdoManufacturerInitializeVoucher> ProvisionReverseMixedCredentialAsync(
+        string credentialPath, ECDsa manufacturerKey, X509Certificate2 ca, DateTimeOffset now,
+        ReadOnlyMemory<byte> rendezvousInfo, CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new PlatformNotSupportedException("The Go peer provisioning fixture requires Linux.");
+        }
+
+        using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=FDO Go Device fixture", deviceKey, HashAlgorithmName.SHA256);
+        using X509Certificate2 certificate = IssueReverseDeviceCertificate(request.PublicKey, ca, now);
+        var station = new RegistrationStation(_ => FdoManufacturerInitializeProposal.CreateFdo11(
+            ReverseDeviceInfo, manufacturerKey, [certificate.RawData], rendezvousInfo));
+        using var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
+        {
+            ProtocolVersion = 101,
+            Handler = station,
+            MaxMessageSize = MaxMessageSize,
+            UseVoucherHeaderHmac = true,
+        });
+        var transport = new StationTransport(manufacturer);
+        FdoDeviceInitializeResponse reply = await transport.SendAsync(
+            101, FdoDeviceInitializeMessageType.AppStart, new byte[] { 0x81, 0x41, 0xf6 }, cancellationToken)
+            .ConfigureAwait(false);
+        if (reply.MessageType != FdoDeviceInitializeMessageType.SetCredentials ||
+            manufacturer.PreparedProposal is not { } proposal)
+        {
+            throw new InvalidOperationException("The Manufacturer did not prepare the fixture voucher.");
+        }
+
+        byte[] secret = RandomNumberGenerator.GetBytes(64);
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        try
+        {
+            var header = new CborReader(proposal.EncodedVoucherHeaderTag, CborConformanceMode.Canonical);
+            writer.WriteStartArray(1);
+            writer.WriteStartArray(2);
+            writer.WriteInt32(6); // HMAC-SHA384
+            writer.WriteByteString(HMACSHA384.HashData(secret, header.ReadDefiniteLengthByteString().Span));
+            writer.WriteEndArray();
+            writer.WriteEndArray();
+            FdoDeviceInitializeResponse done = await transport.SendAsync(
+                101, FdoDeviceInitializeMessageType.SetHmac, writer.Encode(), cancellationToken)
+                .ConfigureAwait(false);
+            if (done.MessageType != FdoDeviceInitializeMessageType.Done ||
+                !manufacturer.DoneHandoffConfirmed || station.Voucher is not { } voucher ||
+                !ReferenceEquals(voucher, manufacturer.PersistedVoucher))
+            {
+                throw new InvalidOperationException("The Manufacturer did not accept the fixture HMAC.");
+            }
+
+            writer.Reset();
+            writer.WriteStartArray(8);
+            writer.WriteBoolean(true);
+            writer.WriteUInt32(101);
+            writer.WriteTextString(ReverseDeviceInfo);
+            writer.WriteByteString(voucher.DeviceGuid.Span);
+            writer.WriteEncodedValue(rendezvousInfo.Span);
+            writer.WriteStartArray(2);
+            writer.WriteInt32(-43); // SHA-384
+            writer.WriteByteString(SHA384.HashData(EncodeReverseOwnerKey(manufacturerKey).Span));
+            writer.WriteEndArray();
+            writer.WriteByteString(secret);
+            byte[] pkcs8 = deviceKey.ExportPkcs8PrivateKey();
+            try
+            {
+                writer.WriteByteString(pkcs8);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs8);
+            }
+
+            writer.WriteEndArray();
+            byte[] blob = writer.Encode();
+            try
+            {
+                await using var file = new FileStream(credentialPath, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                });
+                await file.WriteAsync(blob, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(blob);
+            }
+
+            return voucher;
+        }
+        finally
+        {
+            writer.Reset();
+            CryptographicOperations.ZeroMemory(secret);
         }
     }
 
@@ -191,10 +309,11 @@ internal static partial class Program
         using var owner = new Fdo11OwnerReuseSession(voucher.EncodedVoucher, ownerKey,
             registration.EncodedManufacturerKey, trustAnchor.RawData, X509RevocationMode.NoCheck);
         using var binding = FdoHttpServerSession.ForFdo11OwnerReuse(owner, MaxMessageSize);
+        string exchange = ownerKey.KeySize == 384 ? "ECDH384" : "ECDH256";
         (FdoHttpServerResponse done, string output) = await ExchangeReverseAsync(
             token => ServeReverseDeviceTo2Async(listener, resolver, registration, binding, token),
             token => RunGoPeerAsync(requireNoTo2Error: true,
-                ["client", "-blob", credentialPath, "-kex", "ECDH256", "-cipher", "A128GCM"], token),
+                ["client", "-blob", credentialPath, "-kex", exchange, "-cipher", "A128GCM"], token),
             cancellationToken).ConfigureAwait(false);
         byte[] after = await HashCredentialAsync().ConfigureAwait(false);
         if (done.MessageType != (ushort)FdoTo2MessageType.Done2 || !binding.IsComplete ||
@@ -204,7 +323,8 @@ internal static partial class Program
             throw new InvalidOperationException("The Go Device and .NET Owner did not complete credential reuse.");
         }
 
-        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=reused");
+        Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=reused " +
+            $"device-key=P-256 current-owner-key=P-{ownerKey.KeySize} exchange={exchange}");
 
         async Task<byte[]> HashCredentialAsync()
         {
@@ -305,12 +425,7 @@ internal static partial class Program
             throw new CryptographicException("The Go Device CSR must use P-256.");
         }
 
-        var leaf = new CertificateRequest(
-            new X500DistinguishedName("CN=FDO Go Device fixture"), proof.PublicKey, HashAlgorithmName.SHA256);
-        leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-        using X509Certificate2 certificate = leaf.Create(
-            ca, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
+        using X509Certificate2 certificate = IssueReverseDeviceCertificate(proof.PublicKey, ca, now);
         return (manufacturerKey, useCoseKey) switch
         {
             (ECDsa ec, true) => FdoManufacturerInitializeProposal.CreateFdo11WithCoseKey(
@@ -321,6 +436,16 @@ internal static partial class Program
                 ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: IsRestrictedRsa(rsa)),
             _ => throw new InvalidOperationException("The fixture does not support this Manufacturer key encoding."),
         };
+    }
+
+    private static X509Certificate2 IssueReverseDeviceCertificate(PublicKey publicKey, X509Certificate2 ca,
+        DateTimeOffset now)
+    {
+        var leaf = new CertificateRequest(
+            new X500DistinguishedName("CN=FDO Go Device fixture"), publicKey, HashAlgorithmName.SHA256);
+        leaf.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        leaf.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        return leaf.Create(ca, now.AddMinutes(-4), now.AddMinutes(55), RandomNumberGenerator.GetBytes(16));
     }
 
     private static AsymmetricAlgorithm CreateReverseOwnerKey(string? exchange) => exchange switch

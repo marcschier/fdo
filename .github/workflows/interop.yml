@@ -77,6 +77,10 @@ jobs:
             id: fdo11-reuse-reverse
             builder: build-go-peer-v11.sh
             mode: --fdo11-reuse-reverse
+          - name: FDO 1.1 upstream Go P-256 Device (.NET P-384 Owner TO2 reuse)
+            id: fdo11-reuse-mixed-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-reuse-mixed-reverse
           - name: FDO 1.1 upstream Go Device (.NET Owner ASYMKEX2048 TO2 replacement)
             id: fdo11-replace-rsa-reverse
             builder: build-go-peer-v11.sh
