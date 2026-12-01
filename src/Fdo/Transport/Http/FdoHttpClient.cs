@@ -105,7 +105,11 @@ internal sealed class FdoHttpClient : IDisposable
         try
         {
             socket.NoDelay = true;
+#if NETSTANDARD2_1
+            await FdoSocketConnect.ConnectPortableAsync(socket, endpoint, cancellationToken).ConfigureAwait(false);
+#else
             await socket.ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false);
+#endif
             var stream = new NetworkStream(socket, ownsSocket: true);
             connected = true;
             return stream;
