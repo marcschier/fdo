@@ -327,6 +327,7 @@ public sealed class FdoHttpServerSession : IDisposable
     /// Confirm the previous response handoff before another request. The HTTP server session is already processing a
     /// request. The paired role returned an invalid FDO response.
     /// </exception>
+    /// <exception cref="FdoTransportException">The request failed HTTP authorization or validation.</exception>
     public async ValueTask<FdoHttpServerResponse> ProcessAsync(
         FdoHttpServerRequest request, CancellationToken cancellationToken = default)
     {
