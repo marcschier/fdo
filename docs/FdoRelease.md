@@ -127,16 +127,17 @@ Only artifacts from a tagged run that passes both consumers can be staged.
    evidence that the desired bytes are already staged.
 
    From a checkout with the tag and `origin/main`, run
-   `./eng/Test-ReleaseRun.ps1 -Repository marcschier/fdo -Version <version> -RunId <id>`
+   `./eng/Test-ReleaseEvidence.ps1 -Repository marcschier/fdo -Version <version> -RunId <id>`
    to check the same CI-run eligibility without downloading or publishing
    anything. The digest check still runs separately during staging.
 3. After publication approval, create the GitHub release from the existing
    tag. Attach the inspected package and symbols. Mark prerelease versions
    as prereleases.
 4. Run **Promote Fdo to NuGet.org** from `main` with the exact staged version
-   and approved SHA-256. It verifies the download before requesting the
-   short-lived trusted publishing token. It does not rebuild or ignore
-   duplicate versions.
+   and approved SHA-256. It requires the published GitHub release to
+   contain the same `.nupkg` digest, then verifies the download from
+   staging before requesting the short-lived trusted publishing token.
+   It does not rebuild or ignore duplicate versions.
 5. Verify the GitHub release tag and downloads against the approved commit
    and checksums. On the hosted validation runner, run
    `eng/Test-StandardPackageConsumer.ps1 -RestoreFromNuGetOrg` with

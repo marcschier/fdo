@@ -46,7 +46,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           CI_RUN: ${{ inputs.workflow_run }}
         run: |
-          $commit = ./eng/Test-ReleaseRun.ps1 -Repository $env:GITHUB_REPOSITORY `
+          $commit = ./eng/Test-ReleaseEvidence.ps1 -Repository $env:GITHUB_REPOSITORY `
             -Version $env:VERSION -RunId $env:CI_RUN
           git merge-base --is-ancestor $commit HEAD
           if ($LASTEXITCODE) { throw 'The tagged commit must be in the staging checkout history.' }
