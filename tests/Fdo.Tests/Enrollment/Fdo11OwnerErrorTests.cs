@@ -116,6 +116,145 @@ public sealed class Fdo11OwnerErrorTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task HttpRejectedDeviceProofEndsTheBindingWithoutAnFdoResponseOrCommit(bool malformed)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using Fdo11OwnerReplacementSession owner = CreateReplacementOwner(keys, replacementKey, out var guid);
+        using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
+
+        ReadOnlyMemory<byte> hello = CreateHello(guid, RandomNumberGenerator.GetBytes(16));
+        FdoHttpServerResponse reply = await SendAsync("/fdo/101/msg/60", hello, []);
+        binding.ConfirmResponseSent();
+        await Assert.That(reply.MessageType).IsEqualTo((ushort)FdoTo2MessageType.ProveOVHdr11);
+        string token = reply.Authorization
+            ?? throw new InvalidOperationException("The first response must issue a token.");
+        ReadOnlyMemory<byte> invalidProof = CreateRejectedProof(malformed, guid, hello, reply.EncodedBody);
+
+        Exception? failure = null;
+        try
+        {
+            _ = await SendAsync("/fdo/101/msg/64", invalidProof, [token]);
+        }
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
+        {
+            failure = exception;
+        }
+
+        await Assert.That(failure?.GetType()).IsEqualTo(
+            malformed ? typeof(CborContentException) : typeof(CryptographicException));
+        await Assert.That(binding.IsComplete).IsFalse();
+        await Assert.That(owner.CommitStarted).IsFalse();
+        await Assert.That(owner.CommittedReplacement).IsNull();
+
+        bool closed = false;
+        try
+        {
+            _ = await SendAsync("/fdo/101/msg/64", invalidProof, [token]);
+        }
+        catch (ObjectDisposedException)
+        {
+            closed = true;
+        }
+
+        await Assert.That(closed).IsTrue();
+
+        async ValueTask<FdoHttpServerResponse> SendAsync(
+            string path, ReadOnlyMemory<byte> bytes, string[] authorization)
+        {
+            using var body = new MemoryStream(bytes.ToArray(), writable: false);
+            return await binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = path,
+                AuthorizationValues = authorization,
+                ContentTypeValues = ["application/cbor"],
+                ContentLength = bytes.Length,
+                Body = body,
+            });
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StreamRejectedDeviceProofEndsTheExchangeWithoutAFrameOrCommit(bool malformed)
+    {
+        if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
+        {
+            return;
+        }
+
+        using var keys = new AuthenticationFixture();
+        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using Fdo11OwnerReplacementSession owner = CreateReplacementOwner(keys, replacementKey, out var guid);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, timeout.Token);
+        await using NetworkStream stream = client.GetStream();
+        using TcpClient server = await listener.AcceptTcpClientAsync(timeout.Token);
+        Task<Exception?> serving = ServeAsync();
+        ReadOnlyMemory<byte> hello = CreateHello(guid, RandomNumberGenerator.GetBytes(16));
+        FdoOwnerResponse proof = await new StreamDeviceTransport(stream).SendAsync(
+            101, FdoTo2MessageType.HelloDevice11, hello, timeout.Token);
+        await Assert.That(proof.MessageType).IsEqualTo(FdoTo2MessageType.ProveOVHdr11);
+        await Fdo11StreamFraming.WriteAsync(stream, (ushort)FdoTo2MessageType.ProveDevice11,
+            null, CreateRejectedProof(malformed, guid, hello, proof.EncodedBody), timeout.Token);
+
+        await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
+        Exception? failure = await serving;
+        await Assert.That(failure?.GetType()).IsEqualTo(
+            malformed ? typeof(CborContentException) : typeof(CryptographicException));
+        await Assert.That(owner.CommitStarted).IsFalse();
+        await Assert.That(owner.CommittedReplacement).IsNull();
+
+        async Task<Exception?> ServeAsync()
+        {
+            await using NetworkStream peer = server.GetStream();
+            try
+            {
+                await Fdo11Stream.ServeOwnerReplacementAsync(owner, peer, timeout.Token);
+                return null;
+            }
+            catch (Exception exception) when (exception is CborContentException or CryptographicException)
+            {
+                return exception;
+            }
+        }
+    }
+
+    private static ReadOnlyMemory<byte> CreateHello(ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> nonce) =>
+        Fdo11To2HelloCodec.Encode(new Fdo11To2HelloCodec.Hello(ushort.MaxValue, guid, nonce,
+            FdoKeyExchangeSuite.Ecdh256, (int)FdoCoseAeadAlgorithm.A128Gcm,
+            new Fdo11SignatureInfo((int)FdoCoseSignatureAlgorithm.ES256, default)));
+
+    private static ReadOnlyMemory<byte> CreateRejectedProof(
+        bool malformed, ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> hello, ReadOnlyMemory<byte> ownerProof)
+    {
+        if (malformed)
+        {
+            return new byte[] { 0x80 };
+        }
+
+        Fdo11To2OwnerProofCodec.Candidate candidate = Fdo11To2OwnerProofCodec.DecodeCandidate(
+            ownerProof, hello.Span, Fdo11To2HelloCodec.Decode(hello).Nonce.Span);
+        using FdoEcdhKeyExchange exchange =
+            FdoEcdhKeyExchange.Create(FdoKeyExchangeSuite.Ecdh256, FdoEcdhParty.Device);
+        using ECDsa wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return Fdo11To2DeviceProofCodec.Sign(guid.Span, candidate.ProveDeviceNonce.Span,
+            RandomNumberGenerator.GetBytes(16), exchange.ExportParameter(), wrongKey, FdoCoseSignatureAlgorithm.ES256);
+    }
+
+    [Test]
     [Arguments(0, false)]
     [Arguments(64, true)]
     public async Task OwnerUsesDefaultForVoucherProofAndDeviceLimitForSetup(int advertised, bool rejectSetup)
@@ -433,13 +572,7 @@ public sealed class Fdo11OwnerErrorTests
         AuthenticationFixture keys, out ReadOnlyMemory<byte> guid, bool extended = false)
     {
         ECDsa manufacturer = keys.Voucher.Manufacturer;
-        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
-            "owner-error-fixture", manufacturer, [keys.DeviceCertificate.RawData],
-            Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
-        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
-        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, keys.Voucher.Secret, header.Contents.Span);
-        ReadOnlyMemory<byte> voucher = Fdo11VoucherCodec.EncodeNew(
-            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
+        ReadOnlyMemory<byte> voucher = CreateInitialVoucher(keys, out Fdo11VoucherHeader header);
         guid = header.DeviceGuid;
         if (extended)
         {
@@ -452,6 +585,34 @@ public sealed class Fdo11OwnerErrorTests
 
         return Fdo11OwnerReuseSession.CreateForInitialOwner(voucher, manufacturer,
             header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 0);
+    }
+
+    private static Fdo11OwnerReplacementSession CreateReplacementOwner(
+        AuthenticationFixture keys, ECDsa replacementKey, out ReadOnlyMemory<byte> guid)
+    {
+        ReadOnlyMemory<byte> voucher = CreateInitialVoucher(keys, out Fdo11VoucherHeader header);
+        guid = header.DeviceGuid;
+        return Fdo11OwnerReplacementSession.CreateForInitialOwner(voucher, keys.Voucher.Manufacturer,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck,
+            replacementKey, header.RendezvousInfo, new UnexpectedCommit(), 0);
+    }
+
+    private sealed class UnexpectedCommit : IFdoOwnerReplacementHandler
+    {
+        public ValueTask CommitAsync(FdoOwnerReplacementCommit replacement, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A rejected proof must not reach the commit callback.");
+    }
+
+    private static ReadOnlyMemory<byte> CreateInitialVoucher(
+        AuthenticationFixture keys, out Fdo11VoucherHeader header)
+    {
+        FdoManufacturerInitializeProposal proposal = FdoManufacturerInitializeProposal.CreateFdo11(
+            "owner-error-fixture", keys.Voucher.Manufacturer, [keys.DeviceCertificate.RawData],
+            Convert.FromHexString("8182810E82054A696C6F63616C686F7374"));
+        header = Fdo11VoucherHeader.Decode(proposal.EncodedVoucherHeaderTag, new FdoCborCodec());
+        var hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, keys.Voucher.Secret, header.Contents.Span);
+        return Fdo11VoucherCodec.EncodeNew(
+            header.EncodedTag, hmac, proposal.EncodedDeviceCertificateChain);
     }
 
     private static async Task CheckErrorAsync(

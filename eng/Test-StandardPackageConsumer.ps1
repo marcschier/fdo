@@ -78,7 +78,13 @@ $config | Set-Content -LiteralPath (Join-Path $work 'NuGet.Config') -Encoding ut
 
 Push-Location -LiteralPath $work
 try {
-    dotnet restore Fdo.PackageConsumer.csproj -p:FdoPackageVersion=$version `
+    $buildProperties = @(
+        "-p:FdoPackageVersion=$version"
+        '-p:ImportDirectoryBuildProps=false'
+        '-p:ImportDirectoryBuildTargets=false'
+        '-p:ImportDirectoryPackagesProps=false'
+    )
+    dotnet restore Fdo.PackageConsumer.csproj @buildProperties `
         --configfile NuGet.Config --packages (Join-Path $work 'packages') --no-http-cache
     if ($LASTEXITCODE) { throw "Package consumer restore failed: $LASTEXITCODE" }
 
@@ -96,7 +102,7 @@ try {
         throw 'NuGet did not use only the isolated package cache.'
     }
 
-    dotnet build Fdo.PackageConsumer.csproj -c Release -p:FdoPackageVersion=$version --no-restore
+    dotnet build Fdo.PackageConsumer.csproj -c Release @buildProperties --no-restore
     if ($LASTEXITCODE) { throw "Package consumer build failed: $LASTEXITCODE" }
     dotnet bin/Release/net8.0/Fdo.PackageConsumer.dll $expectedHash
     if ($LASTEXITCODE) { throw "Package consumer failed: $LASTEXITCODE" }

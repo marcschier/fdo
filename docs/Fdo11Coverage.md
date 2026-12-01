@@ -73,6 +73,18 @@ For a tokenless HTTP Error 1, an absent diagnostic ID does not change
 whether the client recognizes an Error naming the request or rejects one
 naming another turn. Version-200 decoding is unchanged.
 
+On a structurally invalid `TO2.ProveDevice`, or one whose signature
+does not verify against the voucher-bound Device key, the Owner stops
+before deriving the channel, creating `SetupDevice`, or committing a
+replacement. The HTTP binding propagates the rejection to its host
+and ends without returning an FDO response. The stream binding likewise
+propagates the rejection without writing an FDO frame; the host owns
+the connection. FDO 1.1 §5.5.6 specifies an Error on this failure.
+That response remains unimplemented: the Device expects a protected
+response after sending `ProveDevice`, and the Owner does not derive
+keys from the rejected proof. The Device does not accept a clear Error
+on that turn or stage credentials after receiving one.
+
 For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
 that names `HelloRV` ends that attempt and lets the plan offer the next
 candidate. The next connection still requires host authorization. A wrong

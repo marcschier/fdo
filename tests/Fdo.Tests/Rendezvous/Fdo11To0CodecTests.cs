@@ -614,8 +614,9 @@ public sealed class Fdo11To0CodecTests
 
         using var owner = Fdo11OwnerReuseSession.CreateForInitialOwner(original, keys.Voucher.Manufacturer,
             header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 1);
-        var secondDevice = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
-            credential, 1, keys.DeviceSigningKey, metadata);
+        var host = new ReplacementFixture();
+        var secondDevice = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata, host);
         var unprotected = new ReuseTransport((version, type, body, _) => ValueTask.FromResult(
             type == FdoTo2MessageType.ProveDevice11 ? PlainError(version, type) : owner.Process(version, type, body)),
             false);
@@ -631,6 +632,8 @@ public sealed class Fdo11To0CodecTests
 
         await Assert.That(rejected).IsTrue();
         await Assert.That(unprotected.DeviceServiceInfoRequests).IsEqualTo(0);
+        await Assert.That(secondDevice.StagedReplacement).IsNull();
+        await Assert.That(secondDevice.ActivationStarted).IsFalse();
 
         ReadOnlyMemory<byte> deviceError = new FdoErrorMessageCodec().Encode(
             100, (byte)FdoTo2MessageType.ProveOVHdr11, correlationId: 7);

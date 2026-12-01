@@ -17,14 +17,14 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args is not [string expectedHash])
-        {
-            return await RecoveryProbe.Program.Main(args).ConfigureAwait(false);
-        }
-
         if (Environment.Version.Major != 8)
         {
             throw new InvalidOperationException("The package consumer must be running on .NET 8.");
+        }
+
+        if (args is not [string expectedHash])
+        {
+            return await RecoveryProbe.Program.Main(args).ConfigureAwait(false);
         }
 
         string assemblyPath = typeof(FdoDeviceInitializeSession).Assembly.Location;
@@ -61,14 +61,14 @@ internal static class Program
             throw new InvalidOperationException("The default Device Initialize exchange did not complete as FDO 2.0.");
         }
 
-        private sealed class ConsumerClock : TimeProvider
-        {
-            public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
-        }
-
         fixture.Transfer(credential);
         Console.WriteLine("FDO 2.0 default DI and voucher transfer passed.");
         return await RecoveryProbe.Program.Main([]).ConfigureAwait(false);
+    }
+
+    private sealed class ConsumerClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
     }
 
     private sealed class Station(FdoManufacturerInitializeSession manufacturer) : IFdoDeviceInitializeTransport
