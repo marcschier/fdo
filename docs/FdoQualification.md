@@ -247,4 +247,4 @@ servicing and the production bindings still need approval.
 [infrastructure-ci]: https://github.com/marcschier/fdo/actions/runs/45825454836
 [dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46632726854
 [dual-version-peer]: https://github.com/marcschier/fdo/actions/runs/46631604985
-[standard-release-diagnostic]: https://github.com/marcschier/fdo/actions/runs/46747192443/job/143000094590
+[standard-release-diagnostic]: https://github.com/marcschier/fdo/actions/runs/46748268448/job/143004013267
