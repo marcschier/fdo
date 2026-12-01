@@ -46,7 +46,7 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
             FdoDhGroup.DhkexId15 => (384, 768),
             _ => throw new ArgumentOutOfRangeException(nameof(group)),
         };
-        if (!OperatingSystem.IsLinux())
+        if (!FdoPlatform.IsLinux())
         {
             throw new PlatformNotSupportedException("Finite-field DH currently requires OpenSSL 3 on Linux.");
         }

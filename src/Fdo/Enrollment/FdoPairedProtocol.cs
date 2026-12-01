@@ -35,7 +35,7 @@ internal static class FdoPairedProtocol
                 throw new InvalidOperationException("The paired DH encoding requires explicit opt-in.");
             }
 
-            if (!OperatingSystem.IsLinux())
+            if (!FdoPlatform.IsLinux())
             {
                 throw new PlatformNotSupportedException("Paired finite-field DH currently requires OpenSSL 3 on Linux.");
             }

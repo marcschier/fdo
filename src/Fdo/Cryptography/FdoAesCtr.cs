@@ -73,7 +73,7 @@ internal static partial class FdoAesCtr
             return;
         }
 
-        if (OperatingSystem.IsWindows())
+        if (FdoPlatform.IsWindows())
         {
             TransformCng(key, counterBlock, input, output);
             return;
@@ -83,7 +83,7 @@ internal static partial class FdoAesCtr
         bool completed = false;
         try
         {
-            int written = OperatingSystem.IsLinux()
+            int written = FdoPlatform.IsLinux()
                 ? TransformOpenSsl(key, counterBlock, input, buffer)
                 : TransformCommonCrypto(key, counterBlock, input, buffer);
             if (written != input.Length)
@@ -106,7 +106,7 @@ internal static partial class FdoAesCtr
 
     /// <summary>Gets whether this platform has a qualified AES-CTR implementation.</summary>
     public static bool IsSupported =>
-        OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
+        FdoPlatform.IsLinux() || FdoPlatform.IsMacOS() || FdoPlatform.IsWindows();
 
     /// <summary>
     /// Reserves the counter blocks for one message of <paramref name="length"/>

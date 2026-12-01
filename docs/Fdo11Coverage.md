@@ -180,7 +180,10 @@ compiled consumer and GUID byte-order vectors.
 Cold-path diagnostics and already-completed asynchronous responses use
 Standard-compatible BCL calls. The default discovery jitter still uses
 `Random.Shared` on modern targets; its Standard branch uses a source
-owned by the attempt plan. This does not enable the Standard asset.
+owned by the attempt plan. Future Standard builds use `RuntimeInformation`
+for existing platform checks and retain the unsupported-platform
+annotation. No provider or supported platform changes. This does not
+enable the Standard asset.
 
 The project references `Microsoft.Bcl.TimeProvider` only when targeting
 `netstandard2.1` so the Standard asset can retain the public

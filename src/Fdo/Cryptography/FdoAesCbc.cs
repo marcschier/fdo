@@ -16,7 +16,7 @@ internal static class FdoAesCbc
     public const int BlockSize = 16;
 
     public static bool IsSupported =>
-        OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
+        FdoPlatform.IsLinux() || FdoPlatform.IsMacOS() || FdoPlatform.IsWindows();
 
     public static int GetCiphertextLength(int plaintextLength)
     {
