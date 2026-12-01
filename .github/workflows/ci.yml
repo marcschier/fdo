@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-26]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +91,7 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $openssl = Join-Path $prefix 'bin/openssl'
           } else {
-            $openssl = (Get-Command openssl -CommandType Application).Source
+            $openssl = (Get-Command openssl -CommandType Application | Select-Object -First 1).Source
           }
           ./eng/Test-OpenSslDhCandidate.ps1 -OpenSsl $openssl `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-openssl-dh')
