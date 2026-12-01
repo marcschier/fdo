@@ -23,9 +23,16 @@ internal static class FdoSocketConnect
         if (socket.ConnectAsync(args))
         {
             // Register after starting so cancellation cannot miss the pending connect.
-            using CancellationTokenRegistration registration = cancellationToken.Register(
+            CancellationTokenRegistration registration = cancellationToken.Register(
                 static state => Socket.CancelConnectAsync((SocketAsyncEventArgs)state!), args);
-            error = await completion.Task.ConfigureAwait(false);
+#if NETSTANDARD2_1
+            using (registration)
+#else
+            await using (registration.ConfigureAwait(false))
+#endif
+            {
+                error = await completion.Task.ConfigureAwait(false);
+            }
         }
         else
         {
