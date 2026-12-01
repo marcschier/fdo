@@ -14,9 +14,35 @@ internal static class FdoDerEncoding
 {
     public static X509Certificate2 LoadCertificate(ReadOnlyMemory<byte> encoded)
     {
+#if NETSTANDARD2_1
+        return LoadPortableCertificate(encoded);
+#else
         RequireSingleSequence(encoded);
         X509Certificate2 certificate = X509CertificateLoader.LoadCertificate(encoded.Span);
-        if (!certificate.RawData.AsSpan().SequenceEqual(encoded.Span))
+        return RequireExactCertificate(certificate, encoded.Span);
+#endif
+    }
+
+    internal static X509Certificate2 LoadPortableCertificate(ReadOnlyMemory<byte> encoded)
+    {
+        byte[] der = encoded.ToArray();
+        RequireSingleSequence(der);
+        if (X509Certificate2.GetCertContentType(der) != X509ContentType.Cert)
+        {
+            throw new CryptographicException("The payload must be a DER certificate, not a certificate container.");
+        }
+
+#if NETSTANDARD2_1
+        X509Certificate2 certificate = new(der);
+#else
+        X509Certificate2 certificate = X509CertificateLoader.LoadCertificate(der);
+#endif
+        return RequireExactCertificate(certificate, der);
+    }
+
+    private static X509Certificate2 RequireExactCertificate(X509Certificate2 certificate, ReadOnlySpan<byte> der)
+    {
+        if (!certificate.RawData.AsSpan().SequenceEqual(der))
         {
             certificate.Dispose();
             throw new CryptographicException("The payload must contain exactly one DER certificate.");

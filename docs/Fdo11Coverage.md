@@ -198,6 +198,10 @@ runtime type forwarding and the packed dependency group remain unverified.
 The portable SPKI encoder uses the public `PublicKey` fields without
 changing the modern export path. CSR parsing and signature verification
 still need a compatible implementation.
+For the future Standard path, the certificate loader requires one DER
+sequence, checks that the content type is a certificate rather than a
+container, and compares the loaded DER against its input. It does not
+replace certificate chain validation.
 The installed `System.Formats.Cbor` 10.0.15 package has a `netstandard2.0`
 asset; its additional dependency group must be checked when packing `Fdo`.
 The [Microsoft.Bcl.Cryptography build][bcl-crypto] can supply

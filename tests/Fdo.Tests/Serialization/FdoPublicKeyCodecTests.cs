@@ -16,6 +16,36 @@ namespace Fdo.Tests.Serialization;
 public sealed class FdoPublicKeyCodecTests
 {
     [Test]
+    public async Task PortableCertificateLoaderAcceptsOnlyAnExactDerCertificate()
+    {
+        using ECDsa key = CreateKey(256);
+        using X509Certificate2 certificate = CreateKeyCertificate(key);
+        byte[] der = certificate.RawData;
+        using X509Certificate2 loaded = FdoDerEncoding.LoadPortableCertificate(der);
+        await Assert.That(loaded.RawData.AsSpan().SequenceEqual(der)).IsTrue();
+        await Assert.That(loaded.HasPrivateKey).IsFalse();
+
+        byte[] container = certificate.Export(X509ContentType.Pkcs12, "fixture");
+        try
+        {
+            await Assert.That(Throws<CryptographicException>(() =>
+            {
+                using X509Certificate2 rejected = FdoDerEncoding.LoadPortableCertificate(container);
+            })).IsTrue();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(container);
+        }
+
+        byte[] trailing = [.. der, 0x00];
+        await Assert.That(Throws<CryptographicException>(() =>
+        {
+            using X509Certificate2 rejected = FdoDerEncoding.LoadPortableCertificate(trailing);
+        })).IsTrue();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task PortableSpkiPreservesAlgorithmParametersAndPublicKeyBytes(bool rsa)
