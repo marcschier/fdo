@@ -165,6 +165,14 @@ retain CoAP and secure CoAP as separate Owner transport identifiers.
 These routes require a host-supplied transport. The [13 peer regressions][coap-peer]
 do not establish a CoAP exchange.
 
+At `5c30172`, [Windows and Linux managed CI][network-ci] exercised Device
+user-input, Wi-Fi and medium instructions. These instructions accompany
+the candidate across DNS expansion for host approval. The Owner ignores them,
+and the HTTP step runner rejects an attempt that needs host network
+selection without opening a connection. The same run checked that the
+portable certificate loader preserves exact DER and rejects PFX and
+trailing bytes. It did not build a Standard assembly.
+
 The managed `Fdo.RecoveryProbe` passed on [Windows, Linux, and macOS][recovery-ci]
 at `289514b` on .NET 10 and 11. It uses separate writer and recovery
 processes and interrupts replacement after staging, activation, Owner
@@ -288,6 +296,7 @@ servicing, other platforms, or production bindings.
 [rsa-chain-matrix]: https://github.com/marcschier/fdo/actions/runs/46487766314
 [coap-ci]: https://github.com/marcschier/fdo/actions/runs/46604195178/job/142492690557
 [coap-peer]: https://github.com/marcschier/fdo/actions/runs/46604185724
+[network-ci]: https://github.com/marcschier/fdo/actions/runs/46606173824
 [peer-reverse-to1]: https://github.com/marcschier/fdo/actions/runs/46429960752/job/141886946945
 [peer-reverse-to2]: https://github.com/marcschier/fdo/actions/runs/46431257842/job/141891513115
 [peer-reuse]: https://github.com/marcschier/fdo/actions/runs/46384436462/job/141731118034
