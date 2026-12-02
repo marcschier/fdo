@@ -137,18 +137,6 @@ internal static class FdoWindowsCertificatePath
                 CertFreeCertificateChain(chain);
             }
 
-            private static unsafe uint BuildAndVerify(nint engine, nint leaf, nint issuers, uint flags,
-                in ChainParameters parameters, nint policyId, nint extra, out nint chain)
-            {
-                var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters), Extra = extra };
-                var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
-                Require(CertGetCertificateChain(engine, leaf, 0, issuers, in parameters, flags, 0, out chain),
-                    nameof(CertGetCertificateChain));
-                Require(CertVerifyCertificateChainPolicy(policyId, chain, in policy, ref status),
-                    nameof(CertVerifyCertificateChainPolicy));
-                return status.Error;
-            }
-
             if (leaf != 0)
             {
                 CertFreeCertificateContext(leaf);
@@ -169,6 +157,18 @@ internal static class FdoWindowsCertificatePath
                 CertCloseStore(roots, 0);
             }
         }
+    }
+
+    private static unsafe uint BuildAndVerify(nint engine, nint leaf, nint issuers, uint flags,
+        in ChainParameters parameters, nint policyId, nint extra, out nint chain)
+    {
+        var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters), Extra = extra };
+        var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
+        Require(CertGetCertificateChain(engine, leaf, 0, issuers, in parameters, flags, 0, out chain),
+            nameof(CertGetCertificateChain));
+        Require(CertVerifyCertificateChainPolicy(policyId, chain, in policy, ref status),
+            nameof(CertVerifyCertificateChainPolicy));
+        return status.Error;
     }
 
     private static nint OpenStore()
