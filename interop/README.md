@@ -29,6 +29,13 @@ diagnostic archive in a standalone .NET 8 probe. It checks the loaded
 `netstandard2.1/Fdo.dll` hash inside each peer container and runs all 19
 existing FDO 1.1 fixtures. The Go source and revision are unchanged.
 
+Two separate RSA-PSS replacement fixtures use the same archive with a
+test-only constrained-SPKI decoder overlaid into the Go peer. It accepts
+the fixture PS256 and PS384 key profiles. The upstream COSE verifier,
+DH exchange, FDO state machine, and credential writer are unchanged.
+These fixtures are not evidence of unmodified Go SPKI or RSA-PSS
+`COSE_Key` support.
+
 Pass `--fdo11-di-reverse` to run version-101 Device Initialize with the
 unmodified Go Device and .NET Manufacturer. The fixture verifies the Device's
 P-256 CSR and confirms voucher retention and `DI.Done` handoff. It then

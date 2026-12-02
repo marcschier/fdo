@@ -100,8 +100,10 @@ the `DHKEXid14` and `DHKEXid15` offers on the wire and completes
 replacement with RSA-PSS initial Owner keys.
 A separate Linux .NET 8 job restores the same archive and runs all 19
 existing FDO 1.1 fixtures against the pinned upstream Go peer. Each
-fixture verifies the loaded Standard DLL hash. The diagnostic artifact
-cannot be used for staging or publication.
+fixture verifies the loaded Standard DLL hash. Two additional RSA-PSS
+SPKI cases use a test-only key decoder in the Go peer; they do not
+qualify unmodified Go key parsing. The diagnostic artifact cannot be
+used for staging or publication.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.

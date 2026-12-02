@@ -200,6 +200,15 @@ The [unchanged Go peer][pss-peer] supports PSS signatures but leaves
 does not recognize that key OID. Its passing jobs are regression
 evidence, not independent RSA-PSS wire interoperability.
 
+The [packed RSA-PSS SPKI run][standard-packed-pss-go-spki] used the same
+Standard DLL as the standalone Windows and Linux .NET 8 consumers.
+The Go Device completed FDO 1.1 initialization and protected replacement
+with PS256 over `DHKEXid14` and PS384 over `DHKEXid15`. A test-only
+decoder supplied the constrained SPKI public key; the original wire
+bytes stayed in the signed transcripts. Upstream Go verified the COSE
+signatures, derived the channel, and saved the replacement credential.
+This does not qualify unmodified Go SPKI parsing or RSA-PSS `COSE_Key`.
+
 `Fdo11RsaPssVectorTests` uses public fixtures generated outside Fdo.
 OpenSSL 3.5.9 signed fixed [COSE Sign1 inputs][cose-sign1] with empty
 external AAD and CBOR payload `8101`, using [RFC 8230 PS256 and
@@ -1048,6 +1057,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [cose-operations-peer]: https://github.com/marcschier/fdo/actions/runs/46480006652
 [pss-ci]: https://github.com/marcschier/fdo/actions/runs/46483816406/job/142077913876
 [pss-peer]: https://github.com/marcschier/fdo/actions/runs/46483809215
+[standard-packed-pss-go-spki]: https://github.com/marcschier/fdo/actions/runs/46848189488/job/143346436252
 [pss-cose]: https://www.rfc-editor.org/rfc/rfc8230.html#section-2
 [pss-cose-ci]: https://github.com/marcschier/fdo/actions/runs/46604927283
 [rsa-chain-ci]: https://github.com/marcschier/fdo/actions/runs/46487776692
