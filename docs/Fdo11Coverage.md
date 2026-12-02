@@ -505,14 +505,21 @@ future-dated CRL did not establish revocation. An expired response was not
 stored in the process cache; offline retention and CRL-to-OCSP fallback
 are not qualified by this run.
 
+The [PEM CRL run][standard-linux-pem-crl] adds support for a single
+`X509 CRL` PEM block on Linux .NET 8 x64 and ARM64. The downloader accepts
+LF or CRLF and normalizes the body to DER before the same issuer, signature,
+scope and freshness checks. Wrong labels, invalid Base64, appended text,
+concatenated blocks and trailing bytes inside the decoded DER were rejected.
+
 Neither cache is wired into the shared voucher policy. The candidate
-requires a DER CRL with a next-update time and rejects redirects.
+requires a CRL with a next-update time and rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] can retain
 authenticated revocation from an expired CRL and consults OCSP when
 the CRL leaves status unknown. Its [CRL downloader][dotnet-linux-assets]
-also accepts PEM, and its [CRL cache][dotnet-linux-crl-cache] persists
-to disk. These differences need qualification before the Standard
-voucher policy can claim parity.
+uses OpenSSL's PEM reader instead of requiring a single standalone block,
+and its [CRL cache][dotnet-linux-crl-cache] persists to disk. Offline
+retention, fallback and differences in accepted inputs still need
+qualification before the Standard voucher policy can claim parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -819,6 +826,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-ocsp-cache]: https://github.com/marcschier/fdo/actions/runs/46819001891
 [standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
 [standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669
+[standard-linux-pem-crl]: https://github.com/marcschier/fdo/actions/runs/46820473307
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
