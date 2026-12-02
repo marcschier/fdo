@@ -1023,6 +1023,13 @@ signature. The hosted probe extracted only that DLL. Both DH groups
 completed with paired Windows .NET 8 roles and again with the pinned Go
 Device and .NET Owner. This verifies the test binary's publisher and
 identity, not the source-to-binary build or the Windows ARM64 release.
+The [controlled-load run][standard-windows-symcrypt-path] repeated both
+Windows exchanges with dependency directory searches restricted to
+System32. Before calling the SymCrypt API, the probe checked that Windows
+had mapped the exact requested DLL path. It still assumes the test
+directory is trusted: the path check runs after Windows maps the DLL,
+and does not establish the identity of dependencies already loaded by
+the process.
 [Microsoft's servicing guidance][symcrypt-servicing] recommends that
 application developers update their deployed copy. Production still
 needs an approved installation location, update owner, and
@@ -1136,6 +1143,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
 [symcrypt-servicing]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/README.md#versioning-and-servicing
 [standard-windows-symcrypt-signed]: https://github.com/marcschier/fdo/actions/runs/46858590526/job/143381964505
+[standard-windows-symcrypt-path]: https://github.com/marcschier/fdo/actions/runs/46859371517
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
