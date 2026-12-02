@@ -1040,8 +1040,13 @@ The [ARM64 prototype run][standard-windows-symcrypt-arm64] repeated
 paired DH14 and DH15 replacement in a native Windows ARM64 .NET 8
 process. The ARM64 DLL had its own archive and module SHA-256 pins and
 a valid Microsoft Authenticode signature. Both exchanges authenticated
-`Done2` and matched the Owner commit. This does not qualify an
-independent ARM64 peer or a shipping asset.
+`Done2` and matched the Owner commit. The [native Go follow-up][standard-windows-symcrypt-native-go]
+verified the Go executable's PE architecture and ran it against a
+.NET 8 Owner of the same architecture on Windows ARM64 and x64.
+On both platforms the Device completed DI and saved replacement
+credentials for DH14 with RSA2048RESTR and DH15 with 3072-bit RSAPKCS.
+Only the unused Windows TPM CLI hook was changed in the Go build.
+Neither run qualifies a shipping asset or approves deployment.
 [Microsoft's servicing guidance][symcrypt-servicing] recommends that
 application developers update their deployed copy. Production still
 needs an approved installation location, update owner, and
@@ -1157,6 +1162,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-signed]: https://github.com/marcschier/fdo/actions/runs/46858590526/job/143381964505
 [standard-windows-symcrypt-path]: https://github.com/marcschier/fdo/actions/runs/46859371517
 [standard-windows-symcrypt-arm64]: https://github.com/marcschier/fdo/actions/runs/46865891934/job/143407062680
+[standard-windows-symcrypt-native-go]: https://github.com/marcschier/fdo/actions/runs/46866558345
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
