@@ -328,6 +328,17 @@ Appendix D specifies just the legacy certificate. The archive can
 exercise negotiation framing, but matching a layout does not verify
 individual list signatures or prove that a Device accepts it.
 
+The [FIDO Alliance public conformance suite][fdo-functional] does not
+fill the proof gap. In [release v0.6.0][fdo-conformance-v060], the
+[signing code][fdo-conformance-sign] explicitly rejects both EPID
+variants, and the [voucher verifier][fdo-conformance-voucher] rejects
+the null Device certificate chain required for EPID. The maintainers
+also confirmed the unsupported case in [the EPID voucher report][fdo-conformance-epid-issue].
+Intel's [FDO setup guide][intel-client-fdo] lists a separate Client-FIDO
+for DAL-enabled devices. That is a lead for obtaining an authorized
+hardware reference, not a publicly verified signer or proof for
+either exact FDO variant.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -1237,6 +1248,12 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [epid-verifier-release]: https://github.com/fido-device-onboard/release-fidoiot/releases/tag/v1.1.9
 [fdo-cse-client]: https://github.com/fido-device-onboard/client-sdk-fidoiot/blob/27b066efd913309bbf345e32fa1c48ebe4df346f/docs/cse.md
 [epid-pri-negotiation]: https://github.com/fido-device-onboard/pri-fidoiot/blob/ff5235be0220ef4dd30b57dc300c8d40de5167d4/protocol/src/main/java/org/fidoalliance/fdo/protocol/EpidService.java#L109-L209
+[fdo-functional]: https://fidoalliance.org/fdo-functional-certification/
+[fdo-conformance-v060]: https://github.com/fido-alliance/iot-fdo-conformance-tools/releases/tag/v0.6.0
+[fdo-conformance-sign]: https://github.com/fido-alliance/iot-fdo-conformance-tools/blob/f3c7e50e55fa74e2661aa5738a5b3fe6b8b871d0/core/shared/signing.crypto.go
+[fdo-conformance-voucher]: https://github.com/fido-alliance/iot-fdo-conformance-tools/blob/f3c7e50e55fa74e2661aa5738a5b3fe6b8b871d0/core/shared/voucher.go
+[fdo-conformance-epid-issue]: https://github.com/fido-alliance/iot-fdo-conformance-tools/issues/21#issuecomment-1549775076
+[intel-client-fdo]: https://cdrdv2-public.intel.com/749823/749823_FDO%20Getting%20Started%20Guide_Rev1.0.pdf
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
