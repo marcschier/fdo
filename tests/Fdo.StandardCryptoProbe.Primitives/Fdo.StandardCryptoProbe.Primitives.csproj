@@ -33,6 +33,7 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationDownloader.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationStatus.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCache.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCacheDirectory.cs" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Remove="LinuxPrivateTlsProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"

@@ -42,6 +42,21 @@ internal static class Program
             });
         }
 
+        if (args is ["user-directory", "online" or "offline"])
+        {
+            try
+            {
+                string? directoryPath = FdoLinuxRevocationCacheDirectory.OpenUserDirectory(create: args[1] == "online");
+                Console.WriteLine(directoryPath ?? "missing");
+                return 0;
+            }
+            catch (IOException exception)
+            {
+                Console.Error.WriteLine(exception.Message);
+                return 1;
+            }
+        }
+
         return 2;
     }
 }

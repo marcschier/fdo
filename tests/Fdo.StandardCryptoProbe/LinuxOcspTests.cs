@@ -495,7 +495,134 @@ public sealed class LinuxOcspTests
         }
     }
 
-    private static Process StartCacheProbe(params string[] args)
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task LinuxUserCacheSelectionCreatesPrivateDirectoriesOnlyOnline(bool relativeXdg)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new PlatformNotSupportedException();
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        DirectoryInfo home = CreateUserCacheFixture();
+        try
+        {
+            string xdg = relativeXdg ? "relative" : Path.Combine(home.FullName, "custom-cache");
+            string cacheHome = relativeXdg ? Path.Combine(home.FullName, ".cache") : xdg;
+            string expected = Path.Combine(cacheHome, "fdo-revocation-v1");
+            var before = await RunUserCacheProbeAsync(home.FullName, xdg, "offline", deadline.Token);
+            await Assert.That(before).IsEqualTo((0, "missing"));
+            await Assert.That(Directory.Exists(cacheHome)).IsFalse();
+
+            var online = await RunUserCacheProbeAsync(home.FullName, xdg, "online", deadline.Token);
+            await Assert.That(online).IsEqualTo((0, expected));
+            await Assert.That(File.GetUnixFileMode(expected)).IsEqualTo(ownerOnly);
+            await Assert.That(File.GetUnixFileMode(cacheHome)).IsEqualTo(ownerOnly);
+            var after = await RunUserCacheProbeAsync(home.FullName, xdg, "offline", deadline.Token);
+            await Assert.That(after).IsEqualTo((0, expected));
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("leaf-link")]
+    [Arguments("ancestor-link")]
+    [Arguments("writable-ancestor")]
+    [Arguments("nonprivate-leaf")]
+    [Arguments("file-leaf")]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task LinuxUserCacheRejectsUntrustedDirectoryTopology(string scenario)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new PlatformNotSupportedException();
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        DirectoryInfo home = CreateUserCacheFixture();
+        try
+        {
+            string cacheHome = Path.Combine(home.FullName, "xdg");
+            string leaf = Path.Combine(cacheHome, "fdo-revocation-v1");
+            string target = Path.Combine(home.FullName, "target");
+            _ = Directory.CreateDirectory(target, ownerOnly);
+            if (scenario == "ancestor-link")
+            {
+                _ = Directory.CreateSymbolicLink(cacheHome, target);
+            }
+            else
+            {
+                _ = Directory.CreateDirectory(cacheHome, ownerOnly);
+                switch (scenario)
+                {
+                    case "leaf-link":
+                        _ = Directory.CreateSymbolicLink(leaf, target);
+                        break;
+                    case "writable-ancestor":
+                        File.SetUnixFileMode(cacheHome, ownerOnly | UnixFileMode.GroupWrite);
+                        break;
+                    case "nonprivate-leaf":
+                        _ = Directory.CreateDirectory(leaf, ownerOnly);
+                        File.SetUnixFileMode(leaf, ownerOnly | UnixFileMode.OtherExecute);
+                        break;
+                    case "file-leaf":
+                        await File.WriteAllTextAsync(leaf, "not a directory", deadline.Token);
+                        break;
+                }
+            }
+
+            var offline = await RunUserCacheProbeAsync(home.FullName, cacheHome, "offline", deadline.Token);
+            var online = await RunUserCacheProbeAsync(home.FullName, cacheHome, "online", deadline.Token);
+            await Assert.That(offline).IsEqualTo((1, (string?)null));
+            await Assert.That(online).IsEqualTo((1, (string?)null));
+            await Assert.That(Directory.GetFileSystemEntries(target).Length).IsEqualTo(0);
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static DirectoryInfo CreateUserCacheFixture()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string location = Path.Combine(home, $"fdo-cache-fixture-{Guid.NewGuid():N}");
+        return Directory.CreateDirectory(location, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.UserExecute);
+    }
+
+    private static async Task<(int ExitCode, string? Output)> RunUserCacheProbeAsync(
+        string home, string xdg, string mode, CancellationToken cancellationToken)
+    {
+        using Process probe = StartCacheProbe(["user-directory", mode], info =>
+        {
+            info.Environment["HOME"] = home;
+            info.Environment["XDG_CACHE_HOME"] = xdg;
+        });
+        try
+        {
+            string? output = await probe.StandardOutput.ReadLineAsync(cancellationToken);
+            await probe.WaitForExitAsync(cancellationToken);
+            return (probe.ExitCode, output);
+        }
+        finally
+        {
+            await StopCacheProbeAsync(probe);
+        }
+    }
+
+    private static Process StartCacheProbe(params string[] args) => StartCacheProbe(args, configure: null);
+
+    private static Process StartCacheProbe(string[] args, Action<ProcessStartInfo>? configure)
     {
         string host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         var startInfo = new ProcessStartInfo(host) { UseShellExecute = false, RedirectStandardOutput = true };
@@ -511,6 +638,7 @@ public sealed class LinuxOcspTests
             startInfo.ArgumentList.Add(arg);
         }
 
+        configure?.Invoke(startInfo);
         return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the revocation probe.");
     }
 
