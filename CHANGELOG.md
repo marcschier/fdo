@@ -9,6 +9,8 @@
   with host-defined handlers, and phase-aware Error reporting.
 - Add RSA Owner certificate-chain validation and RSA-PSS ownership over
   supported finite-field DH. RSA-PSS keys are not used for OAEP.
+- Add opt-in FDO 1.1 DH14/15 on Windows x64 and ARM64 in the Standard asset
+  using host-provisioned SymCrypt. No native DLL is bundled or downloaded.
 - Decode compressed P-256 and P-384 COSE EC2 Owner keys in FDO 1.1
   without rewriting the signed voucher bytes.
 - Qualify replacement recovery across process restarts. A completed

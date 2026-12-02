@@ -1083,7 +1083,16 @@ rejected a missing absolute path even with an identically named OpenSSL
 module already loaded, a 32-bit DLL in the x64 process, and a 64-bit DLL
 without the required `BN_new` export. These runs do not establish
 deployment provenance, dependency identity, or patch ownership.
-No Windows DH binding has been added to the library.
+Those OpenSSL results remain test-only. The approved host-provisioned
+SymCrypt binding is now part of the .NET Standard FDO 1.1 implementation.
+The [packed Windows DH run][standard-packed-windows-dh] used the same
+managed DLL on Windows x64 and ARM64 .NET 8. Both refused DH before
+configuration, rejected a relative path and a wrong digest, and then
+completed DH14 and DH15 with the approved module. The separate
+[Windows Go jobs][standard-production-dh-go] used the same production
+source in the non-packable fixture and completed both groups. The
+normal release artifact still needs qualification after the remaining
+release blockers close. See [host setup](FdoHosting.md) for deployment.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -1178,6 +1187,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-arm64]: https://github.com/marcschier/fdo/actions/runs/46865891934/job/143407062680
 [standard-windows-symcrypt-native-go]: https://github.com/marcschier/fdo/actions/runs/46866558345
 [standard-windows-symcrypt-load-pin]: https://github.com/marcschier/fdo/actions/runs/46867342200
+[standard-packed-windows-dh]: https://github.com/marcschier/fdo/actions/runs/46875319591
+[standard-production-dh-go]: https://github.com/marcschier/fdo/actions/runs/46875346353
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718

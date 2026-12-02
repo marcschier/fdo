@@ -210,10 +210,24 @@ module or establishes that reported metadata is true.
 For version-101 RSA-PSS ownership, use `CreateFdo11RsaPss` to provision the
 initial Owner. `ExtendFdo11Rsa` preserves that voucher's key type; sign
 with the RSA key matching the voucher. TO2 uses DHKEXid14 for a 2048-bit
-Owner and DHKEXid15 for a 3072-bit Owner, with the existing Linux DH
-provider. The library never uses an RSA-PSS key for OAEP. If the current
+Owner and DHKEXid15 for a 3072-bit Owner. The library never uses an
+RSA-PSS key for OAEP. If the current
 Owner uses RSA-PSS and the replacement key is RSA, the replacement
 retains RSA-PSS unless the host explicitly selects RSA2048RESTR.
+
+Linux uses its existing OpenSSL provider. When using the .NET Standard
+asset on Windows x64 or ARM64, call
+`Fdo.Cryptography.FdoWindowsFiniteFieldDh.Configure(modulePath, sha256)`
+once at startup before either role uses DH. The deploying operator must
+verify the Microsoft signature, install `symcrypt.dll` in an
+administrator-controlled directory, and supply its absolute drive-letter
+path and approved SHA-256. Configure from trusted application settings;
+do not accept the path or digest from a peer. Fdo verifies the bytes
+before loading. The operator services the installation; restart the
+process to admit an updated DLL. Fdo neither downloads nor bundles the
+DLL. Without explicit configuration the Windows Standard Device fails
+before `HelloDevice` rather than selecting another exchange. This option
+does not enable Windows DH for FDO 2.0 or for the modern assets.
 
 Use `CreateFdo11WithCoseRsaPssKey` and `ExtendFdo11WithCoseRsaPssKey`
 for a voucher using RSA-PSS COSE_Key throughout. The key permits

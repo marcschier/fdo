@@ -193,15 +193,14 @@ match the loaded Standard DLL to the archive entry by SHA-256. A probe
 assembly, a successful compile, or a .NET 8 app referencing the source
 project cannot substitute for this check.
 
-`0.2.0-preview` remains blocked on three items:
+The Windows Standard DH14/15 implementation now passes paired
+qualification on x64 and ARM64 when the deploying operator provisions
+the signed SymCrypt DLL. The diagnostic package contains the managed
+binding, not the native DLL. See [host setup](FdoHosting.md) for
+installation, admission, and update responsibilities. The tagged
+package must repeat both Windows checks.
 
-- **Windows Standard DH14/15.** The signed SymCrypt prototype passes
-  paired and Go peer exchanges on x64 and ARM64. The recommended production
-  path is a host-provisioned DLL installed at an administrator-controlled
-  absolute path, not a bundled DLL or an automatic download. Approval must
-  identify who installs it, who tracks and deploys updates, and how the
-  host admits an approved version. Then qualify the shipping package on
-  both architectures. Prototype evidence is not a substitute.
+`0.2.0-preview` remains blocked on two items:
 - **EPID10/11.** The archived Intel SDK verifies its own EPID 1.1
   vectors. It does not qualify FDO-framed signing or verification for
   either variant, or supply deployment group trust and revocation material.
