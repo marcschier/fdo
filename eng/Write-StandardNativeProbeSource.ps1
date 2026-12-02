@@ -19,9 +19,13 @@ if ($Primitive -in 'Tls', 'TlsChain') {
         throw 'The Windows TLS projection requires an existing libcrypto DLL.'
     }
 
-    $folder = Join-Path $PSScriptRoot '../tests/Fdo.StandardCryptoProbe.Primitives'
-    $file = if ($Primitive -eq 'Tls') { 'LinuxPrivateTlsProbe.cs' } else { 'LinuxPrivateChainProbe.cs' }
-    $source = Get-Content -LiteralPath (Join-Path $folder $file) -Raw
+    $file = if ($Primitive -eq 'Tls') {
+        '../tests/Fdo.StandardCryptoProbe.Primitives/LinuxPrivateTlsProbe.cs'
+    } else {
+        '../src/Fdo/Cryptography/FdoLinuxCertificatePath.cs'
+    }
+
+    $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Raw
     $bindings = [ordered]@{
         'DllImportSearchPath.SafeDirectories' =
             'DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32'
@@ -47,6 +51,8 @@ if ($Primitive -in 'Tls', 'TlsChain') {
             'int BIO_ctrl(nint bio, int command, int value'
     } else {
         $bindings['ref byte* data, nint length'] = 'ref byte* data, int length'
+        $bindings['X509_VERIFY_PARAM_set_flags(nint parameters, nuint flags)'] =
+            'X509_VERIFY_PARAM_set_flags(nint parameters, uint flags)'
     }
 
     foreach ($binding in $bindings.GetEnumerator()) {

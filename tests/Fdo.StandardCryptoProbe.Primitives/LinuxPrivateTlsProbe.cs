@@ -9,6 +9,7 @@ using System.Runtime.Versioning;
 using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Transport.Http;
 
 namespace Fdo.StandardCryptoProbe;
@@ -69,7 +70,7 @@ internal static class LinuxPrivateTlsProbe
         {
             nint store = SSL_CTX_get_cert_store(context);
             Require(store != 0, "open the private certificate store");
-            LinuxPrivateChainProbe.AddTrustedRoot(store, root);
+            FdoLinuxCertificatePath.AddTrustedRoot(store, root);
             SSL_CTX_set_verify(context, VerifyPeer, 0);
             Require(SSL_CTX_ctrl(context, SetMinimumProtocol, Tls12, 0) == 1, "set the minimum TLS version");
 

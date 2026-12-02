@@ -1,0 +1,346 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+#if NETSTANDARD2_1
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+
+namespace Fdo.Cryptography;
+
+[UnsupportedOSPlatform("browser")]
+internal static class FdoLinuxCertificatePath
+{
+    private const string Library = "libcrypto.so.3";
+    private const int SslServerPurpose = 2;
+    private const uint CheckLeafCrl = 4;
+
+    public static int Verify(
+        IReadOnlyList<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> root,
+        IReadOnlyList<ReadOnlyMemory<byte>>? revocationLists)
+    {
+        int result = VerifyCore(certificates, 0, root, null, null);
+        if (result != 0 || revocationLists is null)
+        {
+            return result;
+        }
+
+        int targets = certificates.Count - (certificates[certificates.Count - 1].Span.SequenceEqual(root.Span) ? 1 : 0);
+        for (int i = 0; i < targets; i++)
+        {
+            // OpenSSL's all-chain flag also checks the configured root. Check each non-anchor as a target instead.
+            result = VerifyCore(certificates, i, root, revocationLists, null);
+            if (result != 0)
+            {
+                return result;
+            }
+        }
+
+        return 0;
+    }
+
+    public static int VerifyServer(byte[] leafDer, byte[] rootDer, byte[]? issuerDer, string dnsName) =>
+        VerifyCore(issuerDer is null ? [leafDer] : [leafDer, issuerDer], 0, rootDer, null, dnsName);
+
+    private static int VerifyCore(IReadOnlyList<ReadOnlyMemory<byte>> certificates, int start,
+        ReadOnlyMemory<byte> root, IReadOnlyList<ReadOnlyMemory<byte>>? revocationLists, string? dnsName)
+    {
+        if (!FdoPlatform.IsLinux())
+        {
+            throw new PlatformNotSupportedException("The OpenSSL private certificate path requires Linux.");
+        }
+
+        if (certificates.Count == 0)
+        {
+            throw new CryptographicException("A certificate path must contain a leaf.");
+        }
+
+        nint store = 0;
+        nint context = 0;
+        var decoded = new nint[certificates.Count - start];
+        nint untrusted = 0;
+        try
+        {
+            store = X509_STORE_new();
+            context = X509_STORE_CTX_new();
+            if (store == 0 || context == 0)
+            {
+                throw new CryptographicException("OpenSSL could not allocate a private chain context.");
+            }
+
+            untrusted = OPENSSL_sk_new_null();
+            if (untrusted == 0)
+            {
+                throw new CryptographicException("OpenSSL could not allocate the untrusted chain input.");
+            }
+
+            for (int i = 0; i < decoded.Length; i++)
+            {
+                decoded[i] = Decode(certificates[start + i].Span);
+                if (i != 0 && OPENSSL_sk_push(untrusted, decoded[i]) <= 0)
+                {
+                    throw new CryptographicException("OpenSSL could not add the supplied issuer.");
+                }
+            }
+
+            AddTrustedRoot(store, root.Span);
+            if (revocationLists is not null)
+            {
+                foreach (ReadOnlyMemory<byte> crl in revocationLists)
+                {
+                    AddRevocationList(store, crl.Span);
+                }
+            }
+
+            if (X509_STORE_CTX_init(context, store, decoded[0], untrusted) != 1)
+            {
+                throw new CryptographicException("OpenSSL could not configure private certificate validation.");
+            }
+
+            nint parameters = X509_STORE_CTX_get0_param(context);
+            if (parameters == 0 ||
+                (revocationLists is not null && X509_VERIFY_PARAM_set_flags(parameters, CheckLeafCrl) != 1) ||
+                (dnsName is not null && (X509_STORE_CTX_set_purpose(context, SslServerPurpose) != 1 ||
+                    X509_VERIFY_PARAM_set1_host(parameters, dnsName, 0) != 1)))
+            {
+                throw new CryptographicException("OpenSSL could not configure certificate validation parameters.");
+            }
+
+            int result = X509_verify_cert(context);
+            int error = X509_STORE_CTX_get_error(context);
+            if (result == 1 && error == 0)
+            {
+                RequireExactPath(context, certificates, start, root.Span);
+                return 0;
+            }
+
+            if (result == 0 && error > 0)
+            {
+                return error;
+            }
+
+            throw new CryptographicException($"Unexpected OpenSSL chain result: {result}, {error}.");
+        }
+        finally
+        {
+            if (context != 0)
+            {
+                X509_STORE_CTX_free(context);
+            }
+
+            if (store != 0)
+            {
+                X509_STORE_free(store);
+            }
+
+            if (untrusted != 0)
+            {
+                OPENSSL_sk_free(untrusted);
+            }
+
+            foreach (nint certificate in decoded)
+            {
+                FreeCertificate(certificate);
+            }
+        }
+    }
+
+    internal static void AddTrustedRoot(nint store, ReadOnlySpan<byte> rootDer)
+    {
+        nint root = Decode(rootDer);
+        try
+        {
+            if (X509_STORE_add_cert(store, root) != 1)
+            {
+                throw new CryptographicException("OpenSSL could not add the configured root.");
+            }
+        }
+        finally
+        {
+            FreeCertificate(root);
+        }
+    }
+
+    private static unsafe void AddRevocationList(nint store, ReadOnlySpan<byte> der)
+    {
+        fixed (byte* start = der)
+        {
+            byte* end = start;
+            nint crl = d2i_X509_CRL(0, ref end, der.Length);
+            try
+            {
+                if (crl == 0 || end != start + der.Length || X509_STORE_add_crl(store, crl) != 1)
+                {
+                    throw new CryptographicException("OpenSSL could not add the supplied DER CRL.");
+                }
+            }
+            finally
+            {
+                if (crl != 0)
+                {
+                    X509_CRL_free(crl);
+                }
+            }
+        }
+    }
+
+    private static void RequireExactPath(nint context, IReadOnlyList<ReadOnlyMemory<byte>> supplied,
+        int start, ReadOnlySpan<byte> root)
+    {
+        nint path = X509_STORE_CTX_get0_chain(context);
+        int suppliedCount = supplied.Count - start;
+        int count = path == 0 ? 0 : OPENSSL_sk_num(path);
+        if ((count != suppliedCount && count != suppliedCount + 1) ||
+            !Matches(OPENSSL_sk_value(path, count - 1), root))
+        {
+            throw new CryptographicException("OpenSSL selected a different certificate path or trust anchor.");
+        }
+
+        for (int i = 0; i < suppliedCount; i++)
+        {
+            if (!Matches(OPENSSL_sk_value(path, i), supplied[start + i].Span))
+            {
+                throw new CryptographicException("OpenSSL did not preserve the supplied certificate leaf order.");
+            }
+        }
+    }
+
+    private static unsafe bool Matches(nint certificate, ReadOnlySpan<byte> expected)
+    {
+        if (certificate == 0 || i2d_X509(certificate, null) != expected.Length)
+        {
+            return false;
+        }
+
+        var encoded = new byte[expected.Length];
+        fixed (byte* start = encoded)
+        {
+            byte* end = start;
+            return i2d_X509(certificate, &end) == encoded.Length && end == start + encoded.Length &&
+                encoded.AsSpan().SequenceEqual(expected);
+        }
+    }
+
+    private static void FreeCertificate(nint certificate)
+    {
+        if (certificate != 0)
+        {
+            X509_free(certificate);
+        }
+    }
+
+    private static unsafe nint Decode(ReadOnlySpan<byte> der)
+    {
+        fixed (byte* start = der)
+        {
+            byte* end = start;
+            nint certificate = d2i_X509(0, ref end, der.Length);
+            if (certificate != 0 && end == start + der.Length)
+            {
+                return certificate;
+            }
+
+            FreeCertificate(certificate);
+            throw new CryptographicException("OpenSSL did not consume exactly one certificate.");
+        }
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_STORE_new();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void X509_STORE_free(nint store);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_add_cert(nint store, nint certificate);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_add_crl(nint store, nint crl);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_STORE_CTX_new();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void X509_STORE_CTX_free(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_CTX_init(nint context, nint store, nint leaf, nint untrusted);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_CTX_set_purpose(nint context, int purpose);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_STORE_CTX_get0_param(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_STORE_CTX_get0_chain(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_VERIFY_PARAM_set_flags(nint parameters, nuint flags);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_VERIFY_PARAM_set1_host(
+        nint parameters, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, nuint length);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_verify_cert(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_CTX_get_error(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern unsafe nint d2i_X509(nint destination, ref byte* data, nint length);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern unsafe int i2d_X509(nint certificate, byte** output);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern unsafe nint d2i_X509_CRL(nint destination, ref byte* data, nint length);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void X509_CRL_free(nint crl);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void X509_free(nint certificate);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint OPENSSL_sk_new_null();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int OPENSSL_sk_push(nint stack, nint item);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int OPENSSL_sk_num(nint stack);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint OPENSSL_sk_value(nint stack, int index);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void OPENSSL_sk_free(nint stack);
+}
+#endif

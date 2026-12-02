@@ -88,7 +88,7 @@ public sealed class PrivateChainTests
         }
         else
         {
-            int actual = LinuxPrivateChainProbe.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
+            int actual = FdoLinuxCertificatePath.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
             await Assert.That(actual).IsEqualTo(expectedOpenSsl);
         }
 
@@ -144,9 +144,8 @@ public sealed class PrivateChainTests
         using RSA rootKey = RSA.Create(2048);
         using RSA leafKey = RSA.Create(2048);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        CertificateRequest authority = Authority("Revocation root", rootKey, 0);
-        authority.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(authority.PublicKey, false));
-        using X509Certificate2 root = authority.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 root = Authority("Revocation root", rootKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
         var issuance = new CertificateRequest("CN=Voucher Device", leafKey, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
         byte[] serial = [1, 2, 3];
@@ -214,6 +213,76 @@ public sealed class PrivateChainTests
         await Assert.That(listener.Pending()).IsFalse();
     }
 
+    [Test]
+    [Arguments("valid", 0)]
+    [Arguments("missing-leaf-crl", 3)]
+    [Arguments("missing-issuer-crl", 3)]
+    [Arguments("revoked-leaf", 23)]
+    [Arguments("revoked-issuer", 23)]
+    [Arguments("expired-crl", 12)]
+    [TUnit.Core.RunOn(TestOs.Linux)]
+    public async Task LinuxVoucherPathChecksSignedCrlForEachNonRootCertificate(string scenario, int expected)
+    {
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 publicIssuer = Authority("Fixture issuer", issuerKey, 0)
+            .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = publicIssuer.CopyWithPrivateKey(issuerKey);
+        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now, issuerUri: null, clientOnly: true);
+        byte[] anchor = root.RawData;
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData, issuer.RawData];
+        var lists = new List<ReadOnlyMemory<byte>>();
+        if (scenario != "missing-leaf-crl")
+        {
+            lists.Add(BuildVoucherCrl(issuer, leaf, now, scenario == "revoked-leaf", scenario == "expired-crl"));
+        }
+
+        if (scenario != "missing-issuer-crl")
+        {
+            lists.Add(BuildVoucherCrl(root, issuer, now, scenario == "revoked-issuer", expired: false));
+        }
+
+        await Assert.That(FdoLinuxCertificatePath.Verify(path, anchor, lists)).IsEqualTo(expected);
+        await Assert.That(FdoLinuxCertificatePath.Verify(path, anchor, revocationLists: null)).IsEqualTo(0);
+        if (scenario == "valid")
+        {
+            IReadOnlyList<ReadOnlyMemory<byte>> includingRoot = [leaf.RawData, issuer.RawData, anchor];
+            await Assert.That(FdoLinuxCertificatePath.Verify(includingRoot, anchor, lists)).IsEqualTo(0);
+            await Assert.That(FdoLinuxCertificatePath.Verify([leaf.RawData], anchor, lists))
+                .IsEqualTo(IssuerNotFound);
+            bool rejected = false;
+            try
+            {
+                _ = FdoLinuxCertificatePath.Verify([leaf.RawData, anchor, issuer.RawData], anchor, lists);
+            }
+            catch (CryptographicException ex) when (ex.Message.Contains("supplied certificate leaf order",
+                StringComparison.Ordinal))
+            {
+                rejected = true;
+            }
+
+            await Assert.That(rejected).IsTrue();
+        }
+    }
+
+    private static byte[] BuildVoucherCrl(
+        X509Certificate2 issuer, X509Certificate2 target, DateTimeOffset now, bool revoked, bool expired)
+    {
+        var builder = new CertificateRevocationListBuilder();
+        if (revoked)
+        {
+            builder.AddEntry(target, now.AddMinutes(-20), X509RevocationReason.KeyCompromise);
+        }
+
+        DateTimeOffset nextUpdate = expired ? now.AddMinutes(-1) : now.AddHours(1);
+        return builder.Build(issuer, BigInteger.One, nextUpdate, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30));
+    }
+
     private static CertificateRequest Authority(string name, RSA key, int pathLength)
     {
         var request = new CertificateRequest($"CN={name} {Guid.NewGuid():N}", key, HashAlgorithmName.SHA256,
@@ -221,6 +290,7 @@ public sealed class PrivateChainTests
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
             X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         return request;
     }
 
