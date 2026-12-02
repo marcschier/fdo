@@ -89,6 +89,12 @@ keys from the rejected proof. The Device does not accept a clear Error
 on that turn or stage credentials after receiving one.
 The [managed rejection fixtures][proof-rejection-ci] check malformed
 and wrong-key proofs at both Owner bindings.
+The [packed HTTP rejection run][standard-packed-proof-rejection]
+confirmed that behavior on Windows and Linux .NET 8 for a malformed
+proof and an invalid signature. The binding returned no FDO response,
+the fixture host closed the connection, and neither role advanced the
+credential. This verifies rejection behavior, not the §5.5.6 Error
+response.
 
 For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
 that names `HelloRV` ends that attempt and lets the plan offer the next
@@ -1177,6 +1183,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-cipher-matrix]: https://github.com/marcschier/fdo/actions/runs/46855552355
 [standard-packed-rsa-oaep]: https://github.com/marcschier/fdo/actions/runs/46857616903
+[standard-packed-proof-rejection]: https://github.com/marcschier/fdo/actions/runs/46860733229
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369
 [standard-packed-full-peer-matrix]: https://github.com/marcschier/fdo/actions/runs/46838596827
