@@ -559,14 +559,21 @@ before accessing the cache or revocation endpoint. Modern .NET continues
 to use `X509Chain`. At this checkpoint the production Standard compile
 still reported HTTP errors; this run did not build the Standard package.
 
-The Linux checker requires a CRL with a next-update time and rejects
-redirects.
+The [missing-next-update CRL run][standard-linux-crl-no-next-update]
+verified that a CRL without `nextUpdate` can establish good status
+for less than three days from its signed `thisUpdate`. Reopening or
+downloading the CRL does not restart that window. An older issuer-signed
+CRL can still establish revocation, but not good status. A future
+`thisUpdate` or a damaged signature does not establish revocation.
+
+The Linux checker rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
 [OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
 single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
-persists to disk in the platform's cache directory. The private
-Standard cache does not read or modify that cache, and the differences
-in accepted revocation inputs remain unqualified for parity.
+uses file modification time when deciding whether to refresh a CRL
+without `nextUpdate`. The private Standard cache does not read or
+modify that cache. The differences in accepted revocation inputs
+remain unqualified for parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -1005,6 +1012,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
 [standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669
 [standard-linux-pem-crl]: https://github.com/marcschier/fdo/actions/runs/46820473307
+[standard-linux-crl-no-next-update]: https://github.com/marcschier/fdo/actions/runs/46836465953
 [standard-linux-revocation-fallback]: https://github.com/marcschier/fdo/actions/runs/46820976514
 [standard-linux-revocation-disk]: https://github.com/marcschier/fdo/actions/runs/46821597076
 [standard-linux-revocation-cross-process]: https://github.com/marcschier/fdo/actions/runs/46822096930
