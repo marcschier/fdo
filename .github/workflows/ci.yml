@@ -212,6 +212,9 @@ jobs:
             'https://github.com/fido-device-onboard/release-fidoiot/releases/download/v1.1.9/epid-verification-service-v1.1.9.tar.gz' \
             --output "$archive"
           python3 eng/Test-EpidNegotiationArchive.py "$archive" "$RUNNER_TEMP/epid-sdk-fixture"
+      - name: Compare the historical X.509 and SDK group public keys
+        shell: pwsh
+        run: ./eng/Test-EpidGroupCertificate.ps1 -FixtureDirectory (Join-Path $env:RUNNER_TEMP 'epid-sdk-fixture')
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Intel-EPID-SDK/epid-sdk

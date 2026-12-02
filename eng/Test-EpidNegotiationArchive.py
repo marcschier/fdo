@@ -14,7 +14,7 @@ RELEASE_SHA256 = "5a45136fa1a59ef4da2e2db3f748e4c6ac9591cfd7cf629b2a6ae202a05c52
 SNAPSHOT = "epid-verification-service-v1.1.9/cryptoMaterial.tgz"
 GROUP = "cryptoMaterial/static/prod/epid11/000004DB/"
 FIELDS = ("pubkey.crt.bin", "pubkey.crt", "sigrl.signed", "sigrl")
-SDK_FIELDS = ("pubkey", "pubkey.crt.bin", "sigrl", "sigrl.signed")
+SDK_FIELDS = ("pubkey", "pubkey.crt.bin", "pubkey.crt", "sigrl", "sigrl.signed")
 SIGNED_LIST = re.compile(r"cryptoMaterial/static/prod/epid11/([0-9A-F]{8})/sigrl[.]signed")
 
 
