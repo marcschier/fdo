@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Formats.Cbor;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -42,6 +43,14 @@ internal static class HttpReplacementProbe
         RunCasesAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true),
             trust, Fdo11CipherSuite.A128Gcm);
 
+    public static async Task RunLinuxDhAsync()
+    {
+        await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
+            rsaPssOwnerKeySize: 2048).ConfigureAwait(false);
+        await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
+            rsaPssOwnerKeySize: 3072).ConfigureAwait(false);
+    }
+
     private static async Task RunCasesAsync(
         Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite)
     {
@@ -50,15 +59,22 @@ internal static class HttpReplacementProbe
     }
 
     private static async Task RunAsync(
-        Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2)
+        Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2,
+        int rsaPssOwnerKeySize = 0)
     {
+        string? expectedExchange = rsaPssOwnerKeySize switch
+        {
+            2048 => "DHKEXid14",
+            3072 => "DHKEXid15",
+            _ => null,
+        };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-replacement-");
         try
         {
             await RecoveryProbe.Program.RunReplacementFixtureAsync(new RecoveryJournal(directory.FullName),
                 "packed-http", (owner, device, _, _, token) => ExchangeAsync(owner, device, token),
-                suite, timeout.Token).ConfigureAwait(false);
+                suite, rsaPssOwnerKeySize, timeout.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -71,12 +87,18 @@ internal static class HttpReplacementProbe
             using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
             using var gate = new SemaphoreSlim(1, 1);
             var requests = new ConcurrentQueue<(string? Path, string Authority, string Authorization)>();
+            string? observedExchange = null;
             bool dropped = false;
             await using WebApplication app = createServer();
             app.Run(async context =>
             {
                 requests.Enqueue((context.Request.Path.Value, context.Request.Host.Value,
                     context.Request.Headers.Authorization.ToString()));
+                if (expectedExchange is not null && context.Request.Path == HelloPath)
+                {
+                    observedExchange = await ReadOfferedExchangeAsync(context.Request).ConfigureAwait(false);
+                }
+
                 if (dropDone2 && context.Request.Path == DonePath)
                 {
                     CancellationToken aborted = context.RequestAborted;
@@ -123,7 +145,7 @@ internal static class HttpReplacementProbe
 
             if (owner.CommittedReplacement is not { } commit || device.ActivatedReplacement is null ||
                 dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
-                device.Done2Authenticated == dropDone2)
+                device.Done2Authenticated == dropDone2 || observedExchange != expectedExchange)
             {
                 throw new InvalidOperationException("The packed HTTP replacement did not reach the expected state.");
             }
@@ -146,11 +168,32 @@ internal static class HttpReplacementProbe
                     "The packed HTTP exchange changed authority, token, or Done count.");
             }
 
-            string label = $"Packed Standard protected TO2 ({address.Scheme}, {suite})";
+            string exchange = expectedExchange is null ? "" : $", {expectedExchange}, RSA-PSS";
+            string label = $"Packed Standard protected TO2 ({address.Scheme}, {suite}{exchange})";
             Console.WriteLine(dropDone2
                 ? $"{label} lost Done2 without replay or releasing a credential."
                 : $"{label} authenticated Done2 and matched the Owner commit.");
         }
+    }
+
+    private static async Task<string> ReadOfferedExchangeAsync(HttpRequest request)
+    {
+        const int maxHelloBytes = 256;
+        if (request.ContentLength is not (>= 1 and <= maxHelloBytes))
+        {
+            throw new InvalidOperationException("The fixture expected a bounded FDO HelloDevice request.");
+        }
+
+        request.EnableBuffering(bufferThreshold: maxHelloBytes, bufferLimit: maxHelloBytes);
+        byte[] body = new byte[(int)request.ContentLength.Value];
+        await request.Body.ReadExactlyAsync(body, request.HttpContext.RequestAborted).ConfigureAwait(false);
+        request.Body.Position = 0;
+        var hello = new CborReader(body, CborConformanceMode.Canonical);
+        _ = hello.ReadStartArray();
+        hello.SkipValue();
+        hello.SkipValue();
+        hello.SkipValue();
+        return hello.ReadTextString();
     }
 
     private static WebApplication CreateClearHttpServer()

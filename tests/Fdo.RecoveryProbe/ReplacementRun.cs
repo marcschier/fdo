@@ -20,18 +20,19 @@ internal static partial class Program
 
     private static Task WriteRunAsync(
         RecoveryJournal journal, string boundary, CancellationToken cancellationToken) =>
-        RunReplacementFixtureAsync(journal, boundary, RunInProcessAsync, Fdo11CipherSuite.A128Gcm, cancellationToken);
+        RunReplacementFixtureAsync(journal, boundary, RunInProcessAsync, Fdo11CipherSuite.A128Gcm,
+            rsaPssOwnerKeySize: 0, cancellationToken);
 
     internal static async Task RunReplacementFixtureAsync(
         RecoveryJournal journal, string boundary,
         Func<Fdo11OwnerReplacementSession, Fdo11DeviceReplacementSession, RecoveryJournal, string, CancellationToken,
             Task> exchange,
-        Fdo11CipherSuite cipherSuite, CancellationToken cancellationToken)
+        Fdo11CipherSuite cipherSuite, int rsaPssOwnerKeySize, CancellationToken cancellationToken)
     {
         using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        using ECDsa replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using AsymmetricAlgorithm manufacturerKey = CreateOwnerKey(rsaPssOwnerKeySize);
+        using AsymmetricAlgorithm replacementKey = CreateOwnerKey(rsaPssOwnerKeySize);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         var ca = new CertificateRequest("CN=FDO recovery fixture CA", caKey, HashAlgorithmName.SHA256);
         ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -47,20 +48,36 @@ internal static partial class Program
         journal.WriteSecret("owner-key", replacementKey.ExportPkcs8PrivateKey());
         journal.WriteSecret("initial-key-ref", RandomNumberGenerator.GetBytes(32));
 
-        var di = new ManufacturingHost(FdoManufacturerInitializeProposal.CreateFdo11(
-            "recovery-fixture", manufacturerKey, [certificate.RawData], Routes),
+        const string deviceInfo = "recovery-fixture";
+        ReadOnlyMemory<byte>[] chain = [certificate.RawData];
+        (FdoManufacturerInitializeProposal proposal, ReadOnlyMemory<byte> trustedManufacturer) = manufacturerKey switch
+        {
+            RSA rsa when rsaPssOwnerKeySize == 3072 => (
+                FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaPssKey(deviceInfo, rsa, chain, Routes),
+                keys.EncodeFdo11RsaPssCoseKey(rsa)),
+            RSA rsa => (FdoManufacturerInitializeProposal.CreateFdo11RsaPss(deviceInfo, rsa, chain, Routes),
+                keys.EncodeFdo11RsaPss(rsa)),
+            ECDsa ec => (FdoManufacturerInitializeProposal.CreateFdo11(deviceInfo, ec, chain, Routes), keys.Encode(ec)),
+            _ => throw new InvalidOperationException("The replacement fixture needs an ECDSA or RSA-PSS Owner key."),
+        };
+        var di = new ManufacturingHost(proposal,
             new RecoveryJournal.SecretHandle(journal, "initial-key-ref"));
         FdoDeviceInitializeCredential credential = await di.RunAsync(deviceKey, cancellationToken)
             .ConfigureAwait(false);
         journal.Record("active", credential.RunId, credential.EncodedVoucherHeaderTag.Span);
-        var host = new ReplacementHost(journal, boundary, keys.Encode(replacementKey), credential.DeviceGuid);
+        ReadOnlyMemory<byte> nextOwner = replacementKey is RSA nextRsa
+            ? keys.EncodeFdo11RsaPss(nextRsa) : keys.Encode((ECDsa)replacementKey);
+        var host = new ReplacementHost(journal, boundary, nextOwner, credential.DeviceGuid);
         var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
             credential, 0, deviceKey, Metadata, host, cipherSuite);
         using Fdo11OwnerReplacementSession owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
-            di.Voucher, manufacturerKey, keys.Encode(manufacturerKey), anchor.RawData, X509RevocationMode.NoCheck,
+            di.Voucher, manufacturerKey, trustedManufacturer, anchor.RawData, X509RevocationMode.NoCheck,
             replacementKey, Routes, host, 0);
         await exchange(owner, device, journal, boundary, cancellationToken).ConfigureAwait(false);
     }
+
+    private static AsymmetricAlgorithm CreateOwnerKey(int rsaPssOwnerKeySize) =>
+        rsaPssOwnerKeySize == 0 ? ECDsa.Create(ECCurve.NamedCurves.nistP256) : RSA.Create(rsaPssOwnerKeySize);
 
     private static async Task RunInProcessAsync(
         Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, RecoveryJournal journal,

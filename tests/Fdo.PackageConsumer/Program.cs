@@ -54,6 +54,7 @@ internal static class Program
         await HttpReplacementProbe.RunClearHttpAsync().ConfigureAwait(false);
         if (OperatingSystem.IsLinux())
         {
+            await HttpReplacementProbe.RunLinuxDhAsync().ConfigureAwait(false);
             await PrivateHttpsProbe.RunAsync().ConfigureAwait(false);
         }
 
