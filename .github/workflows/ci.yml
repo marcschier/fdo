@@ -227,7 +227,7 @@ jobs:
           cmake -S epid-sdk -B $build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DCMAKE_C_FLAGS=-Wno-error=array-parameter
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build $build --target verifier_test verifier --parallel 2
+          cmake --build $build --target verifier_test verifier epid_util --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tests = @(
             'VerifyAcceptsSigWithBaseNameAllRl'
@@ -250,10 +250,12 @@ jobs:
           build="$RUNNER_TEMP/epid-sdk-build"
           fixture="$RUNNER_TEMP/epid-sdk-fixture"
           cc -std=c99 -Wall -Wextra -Werror -Iepid-sdk/epid/defs/include -Iepid-sdk/epid/verifier/include \
-            eng/Test-EpidHistoricalInputs.c "$build/epid/verifier/libverifier.a" \
+            -Iepid-sdk/epid/util/include eng/Test-EpidHistoricalInputs.c "$build/epid/verifier/libverifier.a" \
+            "$build/epid/util/libepid_util.a" \
             "$build/epid/internal/common/libcommon.a" "$build/epid/internal/ippmath/libipp_math.a" \
             "$build/ext/ipp-crypto/libipp-crypto.a" -lm -o "$build/historical-inputs"
-          "$build/historical-inputs" "$fixture/pubkey" "$fixture/sigrl" "$fixture/sigrl.signed"
+          "$build/historical-inputs" "$fixture/pubkey" "$fixture/sigrl" "$fixture/sigrl.signed" \
+            "$fixture/pubkey.crt.bin" epid-sdk/example/data/cacert.bin epid-sdk/example/data/pubkey.bin
 
   standard-windows-dh-go-build:
     name: Build the pinned upstream Go Device for the Windows DH probe
