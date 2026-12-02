@@ -111,7 +111,9 @@ internal static class FdoWindowsCertificatePath
                 {
                     var ssl = new SslPolicy
                     {
-                        Size = (uint)sizeof(SslPolicy), AuthType = ServerAuth, Name = serverName,
+                        Size = (uint)sizeof(SslPolicy),
+                        AuthType = ServerAuth,
+                        Name = serverName,
                     };
                     byte* oid = serverUsage;
                     parameters.RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } };
