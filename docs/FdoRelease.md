@@ -99,6 +99,10 @@ replay `Done`. The Linux consumer also checks signed good and revoked
 OCSP status when the CRL is unavailable, including `Offline` admission
 without another request. It verifies `DHKEXid14` and `DHKEXid15` offers
 on the wire and completes replacement with RSA-PSS initial Owner keys.
+The hosted Windows consumer also runs approved-IP replacement with
+system trust. It checks the original DNS name in SNI and HTTP, rejects
+an untrusted CA or wrong name before a POST, and verifies removal of the
+test root from the disposable runner.
 A separate Linux .NET 8 job restores the same archive and runs all 19
 existing FDO 1.1 fixtures against the pinned upstream Go peer. Each
 fixture verifies the loaded Standard DLL hash. Four additional RSA-PSS

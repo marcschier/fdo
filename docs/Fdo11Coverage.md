@@ -712,6 +712,15 @@ accepted an authenticated HTTP/1.1 peer that did not negotiate ALPN.
 Positive system TLS on Windows and the packed DLL's approved-IP path
 were not exercised by this run.
 
+The [packed Windows system TLS run][standard-packed-windows-system-tls]
+exercised the public FDO 1.1 replacement path on Windows .NET 8 without
+a private CA override. The Device connected to the approved loopback IP,
+sent the Owner DNS name in SNI and the HTTP authority, authenticated
+`Done2`, and matched the Owner's commit. An untrusted CA and a wrong DNS
+name each prevented any HTTP request or credential change. The test
+installed only its fresh public root certificate on a disposable GitHub
+runner and verified its removal. Fdo itself did not change system trust.
+
 The [diagnostic package run][standard-diagnostic-package] packed
 `netstandard2.1`, `net10.0` and `net11.0` together and checked their
 strong-name identity and symbols. Standalone Windows and Linux .NET 8
@@ -1118,6 +1127,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
 [standard-bound-system-tls]: https://github.com/marcschier/fdo/actions/runs/46831229906
+[standard-packed-windows-system-tls]: https://github.com/marcschier/fdo/actions/runs/46854538643/job/143368422235
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
