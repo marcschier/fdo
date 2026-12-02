@@ -37,10 +37,10 @@ internal static class LinuxPrivateTlsProbe
         Action responseBlocked, CancellationToken token) =>
         ExchangeAsync(endpoint, targetHost, root, request, null, null, responseBlocked, ReadFirstByteAsync, token);
 
-    public static Task<BoundedHttpResponseProbe.Response> ExchangeHttpResponseAsync(
+    public static Task<FdoBoundedHttpResponse.Response> ExchangeHttpResponseAsync(
         IPEndPoint endpoint, string targetHost, byte[] root, byte[] request, int bodyLimit, CancellationToken token) =>
         ExchangeAsync(endpoint, targetHost, root, request, null, null, null,
-            (read, cancellation) => BoundedHttpResponseProbe.ReadAsync(read, bodyLimit, cancellation), token);
+            (read, cancellation) => FdoBoundedHttpResponse.ReadAsync(read, bodyLimit, cancellation), token);
 
     private static async Task<int> ReadFirstByteAsync(
         Func<byte[], CancellationToken, Task<int>> read, CancellationToken token)

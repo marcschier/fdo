@@ -1,5 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if NETSTANDARD2_1
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -8,11 +9,12 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Fdo.StandardCryptoProbe;
+namespace Fdo.Transport.Http;
 
-internal static class BoundedHttpResponseProbe
+internal static class FdoBoundedHttpResponse
 {
     private const int MetadataLimit = 16 * 1024;
+    private const int InterimLimit = 16;
     private const string ContentLength = "Content-Length";
     private const string TransferEncoding = "Transfer-Encoding";
 
@@ -25,28 +27,40 @@ internal static class BoundedHttpResponseProbe
         }
 
         var source = new Reader(read);
-        string line = await source.ReadLineAsync(token).ConfigureAwait(false);
-        int status = ReadStatus(line);
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        while ((line = await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
+        int status;
+        bool http11;
+        Dictionary<string, string> headers;
+        for (int interim = 0; ; interim++)
         {
-            (string name, string value) = ReadField(line);
-            if (!headers.TryAdd(name, value))
+            (status, http11) = ReadStatus(await source.ReadLineAsync(token).ConfigureAwait(false));
+            headers = await ReadHeadersAsync(source, token).ConfigureAwait(false);
+            if (status >= 200)
             {
-                throw new InvalidDataException("A response header occurred more than once.");
+                break;
+            }
+
+            if (interim == InterimLimit || !http11 || status == 101 ||
+                headers.ContainsKey(ContentLength) || headers.ContainsKey(TransferEncoding))
+            {
+                throw new InvalidDataException("The response uses an unsupported or invalid informational response.");
             }
         }
 
         bool hasLength = headers.TryGetValue(ContentLength, out string? length);
         bool hasTransfer = headers.TryGetValue(TransferEncoding, out string? transfer);
-        if (hasLength == hasTransfer)
+        if ((hasLength && hasTransfer) || (hasTransfer && !http11) || (status == 204 && (hasLength || hasTransfer)))
         {
-            throw new InvalidDataException("The response must use exactly one framing mechanism.");
+            throw new InvalidDataException("The response has conflicting or invalid body framing.");
+        }
+
+        if (status is 204 or 304)
+        {
+            return new Response(status, headers, []);
         }
 
         if (headers.ContainsKey("Content-Encoding"))
         {
-            throw new InvalidDataException("The probe does not decode content encodings.");
+            throw new InvalidDataException("The response uses an unsupported content encoding.");
         }
 
         byte[] body;
@@ -56,7 +70,7 @@ internal static class BoundedHttpResponseProbe
             body = new byte[count];
             await source.ReadExactlyAsync(body.AsMemory(), token).ConfigureAwait(false);
         }
-        else
+        else if (hasTransfer)
         {
             if (!string.Equals(transfer, "chunked", StringComparison.OrdinalIgnoreCase))
             {
@@ -65,20 +79,42 @@ internal static class BoundedHttpResponseProbe
 
             body = await ReadChunksAsync(source, bodyLimit, token).ConfigureAwait(false);
         }
+        else
+        {
+            body = await ReadUntilCloseAsync(source, bodyLimit, token).ConfigureAwait(false);
+        }
 
         return new Response(status, headers, body);
     }
 
-    private static int ReadStatus(string line)
+    private static async Task<Dictionary<string, string>> ReadHeadersAsync(Reader source, CancellationToken token)
     {
-        if (line.Length < 13 || !line.StartsWith("HTTP/1.1 ", StringComparison.Ordinal) || line[12] != ' ' ||
-            !int.TryParse(line.AsSpan(9, 3), NumberStyles.None, CultureInfo.InvariantCulture, out int status) ||
-            status is < 200 or > 599 or 204 or 304)
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string line;
+        while ((line = await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
         {
-            throw new InvalidDataException("The probe requires a final HTTP/1.1 response with body framing.");
+            (string name, string value) = ReadField(line);
+            if (!headers.TryAdd(name, value))
+            {
+                throw new InvalidDataException("A response header occurred more than once.");
+            }
         }
 
-        return status;
+        return headers;
+    }
+
+    private static (int Status, bool Http11) ReadStatus(string line)
+    {
+        bool http11 = line.StartsWith("HTTP/1.1 ", StringComparison.Ordinal);
+        if (line.Length < 13 || (!http11 && !line.StartsWith("HTTP/1.0 ", StringComparison.Ordinal)) ||
+            line[12] != ' ' ||
+            !int.TryParse(line.AsSpan(9, 3), NumberStyles.None, CultureInfo.InvariantCulture, out int status) ||
+            status is < 100 or > 599)
+        {
+            throw new InvalidDataException("The response has an invalid HTTP status line.");
+        }
+
+        return (status, http11);
     }
 
     private static (string Name, string Value) ReadField(string line)
@@ -135,10 +171,33 @@ internal static class BoundedHttpResponseProbe
 
         if ((await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
         {
-            throw new InvalidDataException("The probe does not accept response trailers.");
+            throw new InvalidDataException("The response uses unsupported trailers.");
         }
 
         return buffer.AsSpan(0, used).ToArray();
+    }
+
+    private static async Task<byte[]> ReadUntilCloseAsync(Reader source, int bodyLimit, CancellationToken token)
+    {
+        byte[] buffer = new byte[bodyLimit];
+        int used = 0;
+        while (used < bodyLimit)
+        {
+            int count = await source.ReadAsync(buffer.AsMemory(used), token).ConfigureAwait(false);
+            if (count == 0)
+            {
+                return buffer.AsSpan(0, used).ToArray();
+            }
+
+            used += count;
+        }
+
+        if (await source.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0)
+        {
+            throw new InvalidDataException("The response length exceeds its limit.");
+        }
+
+        return buffer;
     }
 
     internal sealed class Response(int statusCode, IReadOnlyDictionary<string, string> headers, byte[] body)
@@ -185,12 +244,27 @@ internal static class BoundedHttpResponseProbe
         {
             while (!output.IsEmpty)
             {
-                await FillAsync(token).ConfigureAwait(false);
-                int count = Math.Min(output.Length, _length - _offset);
-                _input.AsMemory(_offset, count).CopyTo(output);
+                int count = await ReadAsync(output, token).ConfigureAwait(false);
+                if (count == 0)
+                {
+                    throw new EndOfStreamException("The response ended before its declared boundary.");
+                }
+
                 output = output.Slice(count);
-                _offset += count;
             }
+        }
+
+        public async ValueTask<int> ReadAsync(Memory<byte> output, CancellationToken token)
+        {
+            if (!await FillAsync(token).ConfigureAwait(false))
+            {
+                return 0;
+            }
+
+            int count = Math.Min(output.Length, _length - _offset);
+            _input.AsMemory(_offset, count).CopyTo(output);
+            _offset += count;
+            return count;
         }
 
         private async ValueTask<byte> ReadMetadataByteAsync(CancellationToken token)
@@ -200,27 +274,29 @@ internal static class BoundedHttpResponseProbe
                 throw new InvalidDataException("Response metadata exceeded its limit.");
             }
 
-            await FillAsync(token).ConfigureAwait(false);
+            if (!await FillAsync(token).ConfigureAwait(false))
+            {
+                throw new EndOfStreamException("The response ended before its declared boundary.");
+            }
+
             return _input[_offset++];
         }
 
-        private async ValueTask FillAsync(CancellationToken token)
+        private async ValueTask<bool> FillAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (_offset == _length)
             {
                 _length = await read(_input, token).ConfigureAwait(false);
                 _offset = 0;
-                if (_length == 0)
-                {
-                    throw new EndOfStreamException("The response ended before its declared boundary.");
-                }
-
                 if (_length < 0 || _length > _input.Length)
                 {
                     throw new IOException("The transport returned an invalid read length.");
                 }
             }
+
+            return _length != 0;
         }
     }
 }
+#endif

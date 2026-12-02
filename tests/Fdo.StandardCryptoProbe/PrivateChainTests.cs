@@ -24,6 +24,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.Cryptography;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
+using PortablePrimitives::Fdo.Transport.Http;
 using TestOs = TUnit.Core.Enums.OS;
 using RevocationVerdict = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath.RevocationVerdict;
 
@@ -662,6 +663,14 @@ public sealed class PrivateChainTests
     [Arguments("oversized")]
     [Arguments("truncated")]
     [Arguments("truncated-chunk")]
+    [Arguments("http10")]
+    [Arguments("close")]
+    [Arguments("close-oversized")]
+    [Arguments("no-content")]
+    [Arguments("interim")]
+    [Arguments("interim-framing")]
+    [Arguments("interim-excess")]
+    [Arguments("upgrade")]
     [TUnit.Core.RunOn(NativeTlsHosts)]
     public async Task PrivateTlsReadsBoundedHttpResponseWithoutReplayingPost(string framing)
     {
@@ -679,7 +688,7 @@ public sealed class PrivateChainTests
         byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
             $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
         post = [.. post, 0x80];
-        Task<BoundedHttpResponseProbe.Response> exchange = LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
+        Task<FdoBoundedHttpResponse.Response> exchange = LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
             endpoint, DnsName, root.RawData, post, bodyLimit: 3, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
@@ -693,7 +702,13 @@ public sealed class PrivateChainTests
         await tls.ReadExactlyAsync(received, deadline.Token);
         await Assert.That(received.AsSpan().SequenceEqual(post)).IsTrue();
 
-        string status = framing == "chunked" ? "500 Internal Server Error" : "200 OK";
+        string status = framing switch
+        {
+            "chunked" => "500 Internal Server Error",
+            "no-content" => "204 No Content",
+            _ => "200 OK",
+        };
+        string version = framing == "http10" ? "HTTP/1.0" : "HTTP/1.1";
         const string fields = "Content-Type: application/cbor\r\nMessage-Type: 255\r\n" +
             "Authorization: Bearer fixture\r\n";
         string framingHeader = framing switch
@@ -702,31 +717,67 @@ public sealed class PrivateChainTests
             "ambiguous" => "Content-Length: 3\r\nTransfer-Encoding: chunked",
             "duplicate" => "Content-Length: 3\r\ncontent-length: 3",
             "oversized" => "Content-Length: 4",
+            "close" or "close-oversized" or "no-content" => "",
             _ => "Content-Length: 3",
         };
-        await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\n{fields}{framingHeader}\r\n\r\n"),
-            deadline.Token);
-
-        if (framing is "fixed" or "chunked")
+        string boundary = framingHeader.Length == 0 ? "\r\n" : $"{framingHeader}\r\n\r\n";
+        var wire = new StringBuilder();
+        if (framing == "interim-excess")
         {
-            if (framing == "fixed")
+            for (int i = 0; i < 17; i++)
             {
-                await tls.WriteAsync(new byte[] { 0x82 }, deadline.Token);
-                await tls.WriteAsync(new byte[] { 0x01, 0x02 }, deadline.Token);
+                wire.Append("HTTP/1.1 100 Continue\r\n\r\n");
             }
-            else
+        }
+        else
+        {
+            wire.Append(framing switch
+            {
+                "interim" => "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nMessage-Type: 66\r\n\r\n",
+                "interim-framing" => "HTTP/1.1 100 Continue\r\nContent-Length: 3\r\n\r\n",
+                "upgrade" => "HTTP/1.1 101 Switching Protocols\r\nUpgrade: fixture\r\n\r\n",
+                _ => "",
+            });
+        }
+
+        wire.Append($"{version} {status}\r\n{fields}{boundary}");
+        await tls.WriteAsync(Encoding.ASCII.GetBytes(wire.ToString()), deadline.Token);
+
+        if (framing is "fixed" or "chunked" or "http10" or "close" or "interim" or "no-content")
+        {
+            if (framing == "chunked")
             {
                 await tls.WriteAsync(new byte[] { (byte)'1', 13, 10, 0x82, 13, 10 }, deadline.Token);
                 await tls.WriteAsync(new byte[] { (byte)'2', 13, 10, 0x01, 0x02, 13, 10 }, deadline.Token);
                 await tls.WriteAsync("0\r\n\r\n"u8.ToArray(), deadline.Token);
             }
+            else if (framing != "no-content")
+            {
+                await tls.WriteAsync(new byte[] { 0x82 }, deadline.Token);
+                await tls.WriteAsync(new byte[] { 0x01, 0x02 }, deadline.Token);
+                if (framing == "close")
+                {
+                    await tls.ShutdownAsync().WaitAsync(deadline.Token);
+                }
+            }
 
-            BoundedHttpResponseProbe.Response response = await exchange;
-            await Assert.That(response.StatusCode).IsEqualTo(framing == "chunked" ? 500 : 200);
+            FdoBoundedHttpResponse.Response response = await exchange;
+            await Assert.That(response.StatusCode).IsEqualTo(framing switch
+            {
+                "chunked" => 500,
+                "no-content" => 204,
+                _ => 200,
+            });
             await Assert.That(response.Headers["content-type"]).IsEqualTo("application/cbor");
             await Assert.That(response.Headers["message-type"]).IsEqualTo("255");
             await Assert.That(response.Headers["authorization"]).IsEqualTo("Bearer fixture");
-            await Assert.That(response.Body.AsSpan().SequenceEqual(new byte[] { 0x82, 0x01, 0x02 })).IsTrue();
+            byte[] expected = framing == "no-content" ? [] : [0x82, 0x01, 0x02];
+            await Assert.That(response.Body.AsSpan().SequenceEqual(expected)).IsTrue();
+        }
+        else if (framing == "close-oversized")
+        {
+            await tls.WriteAsync(new byte[] { 0x82, 0x01, 0x02, 0x00 }, deadline.Token);
+            await RequireResponseFailureAsync<InvalidDataException>(exchange);
         }
         else if (framing is "truncated" or "truncated-chunk")
         {
