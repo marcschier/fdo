@@ -556,8 +556,8 @@ download, rejected a cold `Offline` check, and distinguished current good
 and revoked status in `Online` then `Offline`. Linux used independent
 processes and the private user cache. A wrong Linux anchor was rejected
 before accessing the cache or revocation endpoint. Modern .NET continues
-to use `X509Chain`. The production Standard compile now reports errors
-only in HTTP transport; this run did not build the Standard package.
+to use `X509Chain`. At this checkpoint the production Standard compile
+still reported HTTP errors; this run did not build the Standard package.
 
 The Linux checker requires a CRL with a next-update time and rejects
 redirects.
@@ -583,8 +583,8 @@ and ARM64 .NET 8, its leaf-pin check received the exact peer leaf DER
 after private-root and name validation and before any POST. A matching
 pin allowed the request. A mismatched pin stopped it, and an untrusted
 chain stopped the exchange before the pin check ran. The same cases
-passed in the Windows test-only OpenSSL projection. The shipping HTTP
-client does not yet invoke this transport.
+passed in the Windows test-only OpenSSL projection. At this checkpoint
+the shipping HTTP client did not invoke this transport.
 
 The [native Linux response probe][standard-linux-tls-response] waited
 for the approved peer to read the entire POST and for the client's
@@ -627,16 +627,27 @@ headers, read HTTP/1.0 and bodyless responses, and read a close-delimited
 body through TLS `close_notify`. It rejected an oversized close-delimited
 body, informational responses that advertise a body, a protocol upgrade,
 and too many informational responses. Content encodings, chunk extensions
-and trailers remain unsupported. The shipping HTTP client does not yet
-use this reader.
+and trailers remain unsupported.
 
 The [Standard HTTP session run][standard-http-session-api] qualified
 cancellation while a response content factory is still opening a stream.
 The session returns the caller's cancellation token and disposes any
 stream that arrives later; .NET Standard cannot interrupt the factory
 itself. A pre-canceled operation does not start the factory. The linked
-tests also read from a real `HttpClientHandler` response. The production
-Standard compiler now reports errors only in `FdoHttpClient.cs`.
+tests also read from a real `HttpClientHandler` response.
+
+The [Standard direct HTTP run][standard-direct-http] compiled the full
+production library against `netstandard2.1`, without packing it.
+The Standard client uses one direct HTTP/1.1 POST for paired clear HTTP
+and uses distro OpenSSL on Linux with private CA HTTPS. Unbound HTTPS
+without a private CA uses platform validation. The Standard client rejects
+private CA HTTPS on Windows and approved-IP HTTPS without a configured
+private CA rather than dropping the address or trust policy. The linked
+tests verified that an approved IP receives the original DNS authority,
+and that peer EOF or an HTTP redirect does not replay the POST. On each
+Windows and Linux runner, four modern role integration cases exercised
+the same direct request and response code over the linked TLS exchange.
+This does not qualify production Windows private TLS or the packed DLL.
 
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
@@ -887,6 +898,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-openssl-tls-core]: https://github.com/marcschier/fdo/actions/runs/46825103156
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
+[standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
