@@ -91,11 +91,11 @@ restore the same archive and verify that the loaded Standard DLL matches
 the packaged bytes. They run default FDO 2.0 Device Initialize over
 loopback HTTP, FDO 1.1 replacement recovery, both protected
 AES-CTR/HMAC suites with delivered and lost `Done2`, and good and
-revoked voucher admission with signed CRLs. Linux also runs DI
-over private CA HTTPS with and without ALPN and checks that a wrong CA
-or name sends no POST. Linux also runs protected FDO 1.1 TO2 replacement
-at an approved IP and checks that losing `Done2` does not release a
-completed credential or replay `Done`. The Linux consumer also checks
+revoked voucher admission with signed CRLs. Both run DI over private CA
+HTTPS with and without ALPN and check that a wrong CA or name sends no
+POST. Both run protected FDO 1.1 TO2 replacement at an approved IP and
+check that losing `Done2` does not release a completed credential or
+replay `Done`. The Linux consumer also checks
 the `DHKEXid14` and `DHKEXid15` offers on the wire and completes
 replacement with RSA-PSS initial Owner keys.
 A separate Linux .NET 8 job restores the same archive and runs all 19
@@ -172,7 +172,7 @@ assembly, a successful compile, or a .NET 8 app referencing the source
 project cannot substitute for this check.
 
 `0.2.0-preview` remains blocked by EPID10/11, production Windows Standard
-finite-field DH and private CA HTTPS, and the required protected Error on a
+finite-field DH, and the required protected Error on a
 rejected TO2 Device proof. Linux Standard revocation uses a separate cache
 and narrower redirect rules than modern .NET. See the [FDO 1.1 coverage
 matrix](Fdo11Coverage.md) for wire and compatibility gaps. The diagnostic

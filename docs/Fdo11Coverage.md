@@ -722,6 +722,18 @@ it does not retry failed handshakes or accept a different selected
 protocol. Windows loaded the same diagnostic DLL but did not exercise
 private HTTPS.
 
+The [Windows platform private HTTPS run][standard-windows-platform-private-https]
+exercised the same diagnostic package on Windows and Linux .NET 8.
+Windows uses `SslStream` with the runtime's public chain policy, not the
+test-only OpenSSL projection. A [linked policy test][standard-windows-platform-policy]
+checked that the client configures only the explicit root, server
+authentication usage, and disabled issuer downloads before connecting.
+The packed Windows consumer completed FDO 2.0 DI with and without ALPN,
+rejected a wrong CA and name before sending a POST, and completed
+approved-IP FDO 1.1 replacement. Losing `Done2` did not replay `Done`
+or expose a completed credential. This does not qualify older or trimmed
+Windows runtimes or make Windows finite-field DH available.
+
 The [packed protected replacement run][standard-packed-private-to2]
 used both public FDO 1.1 roles from the Standard DLL on Linux .NET 8.
 TO2 connected only to the fixture's approved loopback IP while retaining
@@ -1024,6 +1036,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
+[standard-windows-platform-private-https]: https://github.com/marcschier/fdo/actions/runs/46839948074
+[standard-windows-platform-policy]: https://github.com/marcschier/fdo/actions/runs/46839947986
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
