@@ -335,6 +335,16 @@ a truncated raw list, and a wrong-group list. A production verifier
 would still have to authenticate the signed list and check freshness
 before passing its raw payload to the SDK. No Device proof was tested.
 
+The [issuer-file probe][epid-historical-issuer] confirmed that the
+legacy binary certificate contains the exact raw SDK group key.
+Both historical wrappers start with `00 01`, as Appendix D specifies
+for the signed list; Intel SDK 8.0.0 expects `01 00` for legacy issuer
+files and rejects these wrappers before signature verification. Its
+own signed group-file control passed. A production verifier cannot
+rewrite the version bytes: they are part of what was signed. This
+check does not establish an approved issuer or authenticate either
+historical wrapper.
+
 The [FIDO Alliance public conformance suite][fdo-functional] does not
 fill the proof gap. In [release v0.6.0][fdo-conformance-v060], the
 [signing code][fdo-conformance-sign] explicitly rejects both EPID
@@ -1256,6 +1266,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [fdo-cse-client]: https://github.com/fido-device-onboard/client-sdk-fidoiot/blob/27b066efd913309bbf345e32fa1c48ebe4df346f/docs/cse.md
 [epid-pri-negotiation]: https://github.com/fido-device-onboard/pri-fidoiot/blob/ff5235be0220ef4dd30b57dc300c8d40de5167d4/protocol/src/main/java/org/fidoalliance/fdo/protocol/EpidService.java#L109-L209
 [epid-historical-sdk]: https://github.com/marcschier/fdo/actions/runs/46884169640/job/143470814007
+[epid-historical-issuer]: https://github.com/marcschier/fdo/actions/runs/46884973826/job/143473629576
 [fdo-functional]: https://fidoalliance.org/fdo-functional-certification/
 [fdo-conformance-v060]: https://github.com/fido-alliance/iot-fdo-conformance-tools/releases/tag/v0.6.0
 [fdo-conformance-sign]: https://github.com/fido-alliance/iot-fdo-conformance-tools/blob/f3c7e50e55fa74e2661aa5738a5b3fe6b8b871d0/core/shared/signing.crypto.go
