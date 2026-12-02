@@ -18,5 +18,31 @@ if ($digest -cne '90ea7631331d23a43e0abc7f7af89b44bda67cfa183a70a8b76d988d9d3036
 }
 
 $moduleDir = Join-Path $work 'module'
-Expand-Archive -LiteralPath $archive -DestinationPath $moduleDir
-(Get-Item -LiteralPath (Join-Path $moduleDir 'dll/symcrypt.dll')).FullName
+$null = New-Item -Path $moduleDir -ItemType Directory
+$module = Join-Path $moduleDir 'symcrypt.dll'
+$zip = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    $entries = @($zip.Entries | Where-Object FullName -CEQ 'dll/symcrypt.dll')
+    if ($entries.Count -ne 1) {
+        throw 'Expected one Windows x64 module in the pinned SymCrypt archive.'
+    }
+
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $module)
+} finally {
+    $zip.Dispose()
+}
+
+$moduleDigest = (Get-FileHash -LiteralPath $module -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($moduleDigest -cne '55532eb177f309cc68e23e44b58b68f86e0b06cd72405cdb497b53bba09a222a') {
+    throw 'The extracted SymCrypt DLL did not match its pinned SHA-256.'
+}
+
+$signature = Get-AuthenticodeSignature -LiteralPath $module
+if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+    !$signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne
+        'Microsoft Corporation') {
+    throw "Expected a valid Microsoft Authenticode signature on the test-only SymCrypt DLL; got $($signature.Status)."
+}
+
+Write-Host "Verified Microsoft SymCrypt x64 module ($moduleDigest)."
+$module
