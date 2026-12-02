@@ -24,9 +24,9 @@ internal static partial class Program
 
     private enum RsaPssEncoding
     {
-        None,
-        Spki,
-        CoseKey,
+        None = 0,
+        Spki = 1,
+        CoseKey = 2,
     }
 
     private static async Task<int> RunReverseDeviceInitializeAsync(
