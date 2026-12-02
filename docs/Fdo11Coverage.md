@@ -928,6 +928,16 @@ outside CNG using fixed, non-secret test inputs. This qualifies import and
 agreement, not live exact-width generation, constant-time derivation
 of the local public value, or production Windows DH.
 
+The [Windows SymCrypt run][standard-windows-symcrypt-dh] tested the
+checksum-pinned Microsoft SymCrypt 103.13.0 Windows x64 release module.
+For RFC 3526 groups 14 and 15, it imported only a fixed 256- or 768-bit
+test exponent, derived the public value in the DLL, and matched independent
+public and shared-secret results. The [pinned source][symcrypt-dh-import]
+uses its side-channel-safe modular exponentiation for this import. This
+is a different module from the Windows CNG API. The run did not qualify
+live key generation, a packaged provider, or deployment and servicing.
+The DLL is downloaded only by the hosted test.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1026,6 +1036,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-cng-dh-import]: https://github.com/marcschier/fdo/actions/runs/46842144449/job/143325198967
 [windows-dh-key-blob]: https://learn.microsoft.com/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_dh_key_blob
+[standard-windows-symcrypt-dh]: https://github.com/marcschier/fdo/actions/runs/46843263096/job/143329010481
+[symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
