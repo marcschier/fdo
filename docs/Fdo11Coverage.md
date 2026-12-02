@@ -497,6 +497,14 @@ verified evidence for the selected certificate, without a connection.
 CRL and OCSP cache entries are separate and share an 8 MiB, 128-entry
 process-local limit.
 
+The [expired CRL run][standard-linux-expired-crl] adds a second OpenSSL
+check when a CRL has expired. On .NET 8 x64 and ARM64, a correctly signed
+expired CRL could still establish that the exact leaf or intermediate was
+revoked. It could not establish good status. A damaged signature or a
+future-dated CRL did not establish revocation. An expired response was not
+stored in the process cache; offline retention and CRL-to-OCSP fallback
+are not qualified by this run.
+
 Neither cache is wired into the shared voucher policy. The candidate
 requires a DER CRL with a next-update time and rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] can retain
@@ -810,6 +818,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-retrieval]: https://github.com/marcschier/fdo/actions/runs/46818503977
 [standard-linux-ocsp-cache]: https://github.com/marcschier/fdo/actions/runs/46819001891
 [standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
+[standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
