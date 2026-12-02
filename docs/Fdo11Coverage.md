@@ -954,6 +954,15 @@ secret kept its full group width. Fresh cross-provider agreements also
 passed using FDO 1.1 minimal unsigned public encoding. These checks do
 not qualify a complete Windows FDO exchange or ship SymCrypt.
 
+The [Windows SymCrypt wire run][standard-windows-symcrypt-wire] used
+the public Device and Owner roles over loopback HTTP on Windows .NET 8.
+The separately named, non-packable Standard prototype substituted
+SymCrypt only at the FDO 1.1 DH factory. Both `DHKEXid14` and `DHKEXid15`
+appeared in `HelloDevice`; both exchanges authenticated `Done2` and
+produced a credential matching the Owner's commit. Both roles used the
+same prototype. This is not independent peer evidence or approval to
+deploy the DLL, and it does not enable DH in the shipping Windows asset.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1055,6 +1064,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-dh]: https://github.com/marcschier/fdo/actions/runs/46843263096/job/143329010481
 [standard-windows-symcrypt-live-dh]: https://github.com/marcschier/fdo/actions/runs/46844033180/job/143331636347
 [standard-windows-symcrypt-share-checks]: https://github.com/marcschier/fdo/actions/runs/46844944551/job/143334751456
+[standard-windows-symcrypt-wire]: https://github.com/marcschier/fdo/actions/runs/46846128537/job/143338762075
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
