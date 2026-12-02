@@ -122,8 +122,10 @@ Before asking to merge or tag, dispatch **CI** on the exact candidate
 with `qualify_release_candidate` enabled. Linux packs once, inspects all
 three assets, and runs the standalone .NET 8 consumer. Windows downloads
 that same artifact, verifies the package SHA-256, and runs the consumer
-without rebuilding `Fdo`. Repeat the qualification on the merged commit.
-Only artifacts from a tagged run that passes both consumers can be staged.
+without rebuilding `Fdo`. The Go peer job also checks that package digest
+and runs its FDO 1.1 matrix against the restored Standard DLL. Repeat
+qualification on the merged commit. Staging requires a tagged run that
+passes both consumers and the Go peer matrix.
 
 1. Dispatch **CI** on the candidate branch with `preflight_release_version`
    set to the exact candidate version. This runs only the read-only version
@@ -134,9 +136,10 @@ Only artifacts from a tagged run that passes both consumers can be staged.
    Tag CI runs the managed and NativeAOT matrix and checks the package
    version and source commit against the tag. It requires the Standard,
    .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
-   of the same tagged package on Linux and Windows. Each checks the loaded Standard DLL hash
-   and runs version-101 replacement recovery and default version-200 DI
-   over loopback HTTP followed by voucher transfer. Tag CI uploads the
+   of the same tagged package on Linux and Windows. Each checks the loaded
+   Standard DLL hash and runs version-101 replacement recovery and default
+   version-200 DI over loopback HTTP followed by voucher transfer. The
+   same tagged package is used for the Go peer matrix. Tag CI uploads the
    package, symbols and SHA-256 checksums as run artifacts. It does not
    publish to any feed.
 2. After reviewing the exact artifacts and approving staging, run **Stage

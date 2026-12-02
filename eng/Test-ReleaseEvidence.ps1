@@ -78,7 +78,12 @@ if ($LASTEXITCODE -or !$pages) {
 }
 
 $jobs = @($pages | ForEach-Object { $_.jobs })
-$unqualified = foreach ($required in 'Qualify release artifact', 'Verify the packed Standard asset on Windows .NET 8') {
+$requiredJobs = @(
+    'Qualify release artifact'
+    'Verify the packed Standard asset on Windows .NET 8'
+    'Verify the packed Standard FDO 1.1 roles with the upstream Go peer'
+)
+$unqualified = foreach ($required in $requiredJobs) {
     $matched = @($jobs | Where-Object name -CEQ $required)
     if ($matched.Count -ne 1 -or $matched[0].conclusion -cne 'success') {
         $required
