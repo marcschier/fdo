@@ -709,7 +709,8 @@ public sealed class Fdo11ServiceInfoRoleTests
             ReadOnlyMemory<byte> Setup(ReadOnlyMemory<byte> body)
             {
                 Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
-                    body, header.DeviceGuid.Span, _nonce, keys.DeviceSigningKey, FdoCoseSignatureAlgorithm.ES256)!;
+                    body, header.DeviceGuid.Span, _nonce, keys.DeviceSigningKey, FdoCoseSignatureAlgorithm.ES256,
+                    FdoKeyExchangeSuite.Ecdh256)!;
                 _wrongSetupNonce = proof.SetupNonce.ToArray();
                 _wrongSetupNonce[0] ^= 1;
                 _channel = Fdo11To2Protection.Create(

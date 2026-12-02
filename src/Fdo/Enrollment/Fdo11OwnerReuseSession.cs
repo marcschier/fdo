@@ -46,6 +46,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private byte[] _ownerNonce = [];
     private ReadOnlyMemory<byte> _setupNonce;
     private IFdoPairedKeyExchange? _exchange;
+    private FdoKeyExchangeSuite _selectedExchangeSuite;
     private FdoCoseAeadAlgorithm _cipher;
     private IFdoTo2PairedChannel? _channel;
     private Fdo11ServiceInfoExchange.Owner? _serviceInfo;
@@ -401,6 +402,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
         }
 
         _ownerNonce = FdoRandom.GetBytes(16);
+        _selectedExchangeSuite = hello.KeyExchangeSuite;
         _exchange = dh
             ? FdoKeyExchangeSuites.CreateFdo11Dh(hello.KeyExchangeSuite)
             : FdoPairedProtocol.CreateOwnerExchange(_exchangeSuite, _signingKey);
@@ -431,7 +433,7 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
     private FdoOwnerResponse ProcessProof(ReadOnlyMemory<byte> body)
     {
         Fdo11To2DeviceProofCodec.VerifiedProof? proof = Fdo11To2DeviceProofCodec.Verify(
-            body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm);
+            body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm, _selectedExchangeSuite);
         if (proof is null)
         {
             return Respond(FdoTo2MessageType.Error,

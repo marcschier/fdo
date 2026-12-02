@@ -116,9 +116,11 @@ public sealed class Fdo11OwnerErrorTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task HttpSignatureRejectionSendsOneTerminalErrorButMalformedProofDoesNot(bool malformed)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task HttpSignatureRejectionSendsOneTerminalErrorButMalformedProofDoesNot(
+        bool malformed, bool malformedExchange)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -136,7 +138,8 @@ public sealed class Fdo11OwnerErrorTests
         await Assert.That(reply.MessageType).IsEqualTo((ushort)FdoTo2MessageType.ProveOVHdr11);
         string token = reply.Authorization
             ?? throw new InvalidOperationException("The first response must issue a token.");
-        ReadOnlyMemory<byte> invalidProof = CreateRejectedProof(malformed, guid, hello, reply.EncodedBody);
+        ReadOnlyMemory<byte> invalidProof =
+            CreateRejectedProof(malformed, guid, hello, reply.EncodedBody, malformedExchange);
 
         FdoTransportFailure? admissionFailure = null;
         try
@@ -155,14 +158,15 @@ public sealed class Fdo11OwnerErrorTests
         {
             rejection = await SendAsync("/fdo/101/msg/64", invalidProof, [token]);
         }
-        catch (CborContentException exception)
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
         {
             failure = exception;
         }
 
-        if (malformed)
+        if (malformed || malformedExchange)
         {
-            await Assert.That(failure?.GetType()).IsEqualTo(typeof(CborContentException));
+            await Assert.That(failure?.GetType())
+                .IsEqualTo(malformed ? typeof(CborContentException) : typeof(CryptographicException));
             await Assert.That(rejection).IsNull();
         }
         else
@@ -282,7 +286,8 @@ public sealed class Fdo11OwnerErrorTests
             new Fdo11SignatureInfo((int)FdoCoseSignatureAlgorithm.ES256, default)));
 
     private static ReadOnlyMemory<byte> CreateRejectedProof(
-        bool malformed, ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> hello, ReadOnlyMemory<byte> ownerProof)
+        bool malformed, ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> hello, ReadOnlyMemory<byte> ownerProof,
+        bool malformedExchange = false)
     {
         if (malformed)
         {
@@ -295,7 +300,8 @@ public sealed class Fdo11OwnerErrorTests
             FdoEcdhKeyExchange.Create(FdoKeyExchangeSuite.Ecdh256, FdoEcdhParty.Device);
         using ECDsa wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         return Fdo11To2DeviceProofCodec.Sign(guid.Span, candidate.ProveDeviceNonce.Span,
-            RandomNumberGenerator.GetBytes(16), exchange.ExportParameter(), wrongKey, FdoCoseSignatureAlgorithm.ES256);
+            RandomNumberGenerator.GetBytes(16), malformedExchange ? [1] : exchange.ExportParameter(),
+            wrongKey, FdoCoseSignatureAlgorithm.ES256);
     }
 
     [Test]

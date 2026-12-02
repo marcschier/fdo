@@ -72,7 +72,7 @@ internal static class FdoKeyExchangeSuites
     };
 
     public static void RequireParameterShape(
-        FdoKeyExchangeSuite suite, bool isOwner, ReadOnlySpan<byte> parameter)
+        FdoKeyExchangeSuite suite, bool isOwner, ReadOnlySpan<byte> parameter, bool allowShortDh = false)
     {
         if (suite is FdoKeyExchangeSuite.Ecdh256 or FdoKeyExchangeSuite.Ecdh384)
         {
@@ -99,7 +99,8 @@ internal static class FdoKeyExchangeSuites
             FdoKeyExchangeSuite.Asymkex3072 => isOwner ? 96 : 384,
             _ => throw new ArgumentOutOfRangeException(nameof(suite)),
         };
-        if (parameter.Length != expectedLength)
+        if (parameter.Length != expectedLength &&
+            !(allowShortDh && IsDh(suite) && parameter.Length > 0 && parameter.Length < expectedLength))
         {
             throw new CryptographicException("The key-exchange parameter has an invalid length.");
         }

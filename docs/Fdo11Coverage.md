@@ -77,7 +77,8 @@ whether the client recognizes an Error naming the request or rejects one
 naming another turn. Version-200 decoding is unchanged.
 
 If a well-formed `TO2.ProveDevice` names the expected Device and Owner
-challenge but its signature fails verification, the Owner sends one
+challenge and carries a correctly framed contribution for the chosen
+key exchange, but its signature fails verification, the Owner sends one
 clear Error 255 (code 101) and ends the session without deriving keys.
 HTTP returns 500 with the active token; the stream binding sends a
 tokenless frame. The description is fixed and does not identify a key

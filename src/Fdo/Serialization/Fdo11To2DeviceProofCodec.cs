@@ -70,18 +70,19 @@ internal static class Fdo11To2DeviceProofCodec
     /// <summary>
     /// Checks the signature, GUID, and Owner challenge using the voucher-bound Device key.
     /// Returns null only when the well-formed proof's signature fails verification.
-    /// The caller checks a verified key-exchange contribution against the selected suite.
+    /// Checks the contribution's framing without importing its key or deriving a secret.
     /// </summary>
     /// <param name="encoded">The complete tagged Device proof.</param>
     /// <param name="guid">The Device GUID in the verified voucher.</param>
     /// <param name="ownerNonce">The challenge issued in ProveOVHdr.</param>
     /// <param name="deviceKey">The independently verified Device attestation key.</param>
     /// <param name="algorithm">The ECDSA algorithm selected for this proof.</param>
+    /// <param name="suite">The key-exchange suite admitted for this session.</param>
     /// <exception cref="CborContentException">The Device proof has an invalid envelope.</exception>
     /// <exception cref="CryptographicException">The proof claims do not match the session.</exception>
     public static VerifiedProof? Verify(
         ReadOnlyMemory<byte> encoded, ReadOnlySpan<byte> guid, ReadOnlySpan<byte> ownerNonce,
-        ECDsa deviceKey, FdoCoseSignatureAlgorithm algorithm)
+        ECDsa deviceKey, FdoCoseSignatureAlgorithm algorithm, FdoKeyExchangeSuite suite)
     {
         RequireAnchors(guid, ownerNonce, algorithm);
         var reader = new CborReader(Cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
@@ -117,6 +118,7 @@ internal static class Fdo11To2DeviceProofCodec
         bool valid = Signatures.TryVerify(FdoSignatureOperation.TO2ProveDevice, algorithm, deviceKey,
             protectedHeader, payload, signature, out ReadOnlyMemory<byte> verified, FdoProtocolVersion.V11);
         ReadOnlyMemory<byte> exchange = ReadClaims(valid ? verified : payload, guid, ownerNonce);
+        FdoKeyExchangeSuites.RequireParameterShape(suite, isOwner: false, exchange.Span, allowShortDh: true);
         return valid ? new VerifiedProof(exchange, setupNonce) : null;
     }
 
