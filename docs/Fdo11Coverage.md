@@ -370,6 +370,15 @@ for DAL-enabled devices. That is a lead for obtaining an authorized
 hardware reference, not a publicly verified signer or proof for
 either exact FDO variant.
 
+For each variant, qualification needs an approved provider and a
+replayable FDO 1.1 fixture. Keep the exact `eA`, `eB`, signed EAT
+bytes, and challenge for both TO1 and TO2, together with the expected
+group, issuer, and revocation verdict at a stated verification time.
+Verify that each role rejects a changed challenge, mismatched group,
+and revoked signer. Historical fixture trust is separate from the
+production source and update policy. Do not include production member
+keys in the fixture.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
