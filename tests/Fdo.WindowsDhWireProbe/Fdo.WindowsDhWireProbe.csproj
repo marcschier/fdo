@@ -10,6 +10,7 @@
     <ProjectReference Include="..\Fdo.WindowsDhPrototype\Fdo.WindowsDhPrototype.csproj" />
     <Compile Include="..\Fdo.PackageConsumer\HttpReplacementProbe.cs" />
     <Compile Include="..\Fdo.PackageConsumer\PrivateHttpsProbe.cs" />
+    <Compile Include="..\Fdo.PackageConsumer\StreamReplacementProbe.cs" />
     <Compile Include="..\Fdo.RecoveryProbe\*.cs" />
     <Compile Include="..\..\samples\Fdo.HttpLoopback\Program.cs" />
     <Compile Include="..\..\samples\Shared\ManufacturingFixture.cs" />

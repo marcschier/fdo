@@ -109,6 +109,7 @@ internal static class PrivateHttpsProbe
         if (advertiseAlpn)
         {
             await HttpReplacementProbe.RunPrivateHttpsAsync(server, trust).ConfigureAwait(false);
+            await StreamReplacementProbe.RunAsync((server, root)).ConfigureAwait(false);
         }
     }
 

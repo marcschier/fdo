@@ -54,6 +54,7 @@ internal static class Program
         string enrollment = await Fdo.Tests.Transport.Program.RunStandardPackageScenarioAsync().ConfigureAwait(false);
         Console.WriteLine($"Packed Standard FDO 2.0 CSR enrollment: {enrollment}.");
         await HttpReplacementProbe.RunClearHttpAsync().ConfigureAwait(false);
+        await StreamReplacementProbe.RunAsync().ConfigureAwait(false);
         await VoucherRevocationProbe.RunAsync().ConfigureAwait(false);
         if (OperatingSystem.IsLinux())
         {
