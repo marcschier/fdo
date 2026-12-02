@@ -8,8 +8,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($GoPeer -and (!$IsLinux -or $RestoreFromNuGetOrg)) {
-    throw 'The packaged Go interop diagnostic uses an isolated Linux runner and the local package.'
+if ($GoPeer -and ((!$IsLinux -and !$IsWindows) -or $RestoreFromNuGetOrg)) {
+    throw 'The packed Go fixture requires a local archive on Linux or Windows.'
 }
 
 $file = Get-Item -LiteralPath $Package
@@ -106,6 +106,9 @@ try {
     if ($GoPeer) {
         $buildProperties += @('-p:TargetFramework=net8.0', '-p:CheckEolTargetFramework=false',
             '-p:LangVersion=latest', '-p:Nullable=enable', '-p:TreatWarningsAsErrors=true')
+        if ($IsWindows) {
+            $buildProperties += '-p:FdoWindowsPackedPeer=true'
+        }
     }
 
     dotnet restore $project @buildProperties `
@@ -132,6 +135,30 @@ try {
         $inputs = Join-Path $work 'peer-inputs'
         dotnet publish $project -c Release @buildProperties --no-restore -o (Join-Path $inputs 'probe')
         if ($LASTEXITCODE) { throw "Package peer build failed: $LASTEXITCODE" }
+    }
+
+    if ($GoPeer -and $IsWindows) {
+        $previousHash = $env:FDO_PEER_STANDARD_SHA256
+        try {
+            $env:FDO_PEER_STANDARD_SHA256 = $expectedHash
+            foreach ($group in '14', '15') {
+                $case = (New-Item -Path (Join-Path $work "dh$group") -ItemType Directory).FullName
+                $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+                try {
+                    $listener.Start()
+                    $port = $listener.LocalEndpoint.Port
+                } finally { $listener.Stop() }
+                Push-Location -LiteralPath $case
+                try {
+                    dotnet (Join-Path $inputs 'probe/Fdo.PeerProbe.dll') "http://127.0.0.1:$port/" `
+                        "--fdo11-replace-dh$group-reverse"
+                    if ($LASTEXITCODE) { throw "Packed Windows DH$group peer case failed: $LASTEXITCODE" }
+                } finally { Pop-Location }
+            }
+        } finally {
+            $env:FDO_PEER_STANDARD_SHA256 = $previousHash
+        }
+    } elseif ($GoPeer) {
         bash (Join-Path $repo 'interop/build-go-peer-v11.sh') (Join-Path $inputs 'fdo-go-peer')
         if ($LASTEXITCODE) { throw "Pinned upstream Go build failed: $LASTEXITCODE" }
         $previousHash = $env:FDO_PEER_STANDARD_SHA256

@@ -236,7 +236,11 @@ jobs:
 
   standard-windows-dh-go-build:
     name: Build the pinned upstream Go Device for the Windows DH probe
-    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    needs: [standard-diagnostic-package, release-artifact]
+    if: >-
+      !cancelled() &&
+      ((needs.standard-diagnostic-package.result == 'success' && needs.release-artifact.result == 'skipped') ||
+       (needs.release-artifact.result == 'success' && needs.standard-diagnostic-package.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -273,8 +277,12 @@ jobs:
           retention-days: 7
 
   standard-windows-dh-go-peer:
-    name: Verify the test-only Windows DH Owner with the upstream Go Device (${{ matrix.architecture }})
-    needs: standard-windows-dh-go-build
+    name: Verify the packed Windows DH Owner with the upstream Go Device (${{ matrix.architecture }})
+    needs: [standard-windows-dh-go-build, standard-diagnostic-package, release-artifact]
+    if: >-
+      !cancelled() && needs.standard-windows-dh-go-build.result == 'success' &&
+      ((needs.standard-diagnostic-package.result == 'success' && needs.release-artifact.result == 'skipped') ||
+       (needs.release-artifact.result == 'success' && needs.standard-diagnostic-package.result == 'skipped'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -300,10 +308,16 @@ jobs:
           artifact-ids: ${{ needs.standard-windows-dh-go-build.outputs.artifact-id }}
           path: ${{ runner.temp }}/fdo-windows-go-input
           digest-mismatch: error
-      - name: Run both loopback FDO 1.1 DH exchanges without packing a library
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact-id || needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/packed-standard
+          digest-mismatch: error
+      - name: Run both loopback FDO 1.1 DH exchanges with the exact packed DLL
         shell: pwsh
         env:
           EXPECTED_GO_SHA256: ${{ needs.standard-windows-dh-go-build.outputs[format('sha256-{0}', matrix.architecture)] }}
+          EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 || needs.standard-diagnostic-package.outputs.package-sha256 }}
           FDO_WINDOWS_DH_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -329,26 +343,14 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe') -Architecture $arch
           $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
           $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
-          $output = Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer'
-          dotnet publish tests/Fdo.WindowsDhPeerProbe -c Release -o $output
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $prototype = Join-Path $output 'Fdo.WindowsDhPrototype.dll'
-          $env:FDO_PEER_STANDARD_SHA256 = (Get-FileHash -LiteralPath $prototype -Algorithm SHA256).Hash
-          foreach ($group in '14', '15') {
-            $work = Join-Path $env:RUNNER_TEMP "fdo-windows-go-dh$group"
-            New-Item -Path $work -ItemType Directory | Out-Null
-            $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-            try {
-              $socket.Start()
-              $port = $socket.LocalEndpoint.Port
-            } finally { $socket.Stop() }
-            Push-Location -LiteralPath $work
-            try {
-              dotnet (Join-Path $output 'Fdo.WindowsDhPeerProbe.dll') "http://127.0.0.1:$port/" `
-                "--fdo11-replace-dh$group-reverse"
-              if ($LASTEXITCODE) { throw "Windows prototype DH$group peer case failed: $LASTEXITCODE" }
-            } finally { Pop-Location }
+          $packages = @(Get-ChildItem -LiteralPath bin/packed-standard -File -Filter 'Fdo.*.nupkg')
+          if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
+              (Get-FileHash -LiteralPath $packages[0].FullName).Hash.ToLowerInvariant() -cne
+                $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded Fdo package differs from the Linux-tested package.'
           }
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $packages[0].FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer') -GoPeer
 
   standard-diagnostic-package:
     name: Build and verify the diagnostic Standard package on Linux .NET 8

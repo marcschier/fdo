@@ -229,7 +229,7 @@ internal static partial class Program
         bool requireNoTo2Error, string[] arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
         string peerPath = Environment.GetEnvironmentVariable("FDO_WINDOWS_GO_PEER")
             ?? throw new InvalidOperationException("The Windows peer path was not supplied by the test harness.");
         if (!Path.IsPathFullyQualified(peerPath) || !File.Exists(peerPath))
@@ -245,7 +245,7 @@ internal static partial class Program
             RedirectStandardOutput = true,
             RedirectStandardError = requireNoTo2Error,
         };
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
         startInfo.Environment.Clear();
         startInfo.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         startInfo.Environment["TMP"] = Environment.CurrentDirectory;

@@ -83,6 +83,8 @@ $requiredJobs = @(
     'Verify the packed Standard asset on Windows x64 .NET 8'
     'Verify the packed Standard asset on Windows arm64 .NET 8'
     'Verify the packed Standard FDO 1.1 roles with the upstream Go peer'
+    'Verify the packed Windows DH Owner with the upstream Go Device (x64)'
+    'Verify the packed Windows DH Owner with the upstream Go Device (arm64)'
 )
 $unqualified = foreach ($required in $requiredJobs) {
     $matched = @($jobs | Where-Object name -CEQ $required)

@@ -6,14 +6,14 @@ using System.Formats.Cbor;
 using System.IO;
 #endif
 using System.Linq;
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
 using System.Runtime.InteropServices;
 #endif
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
 using Fdo.Cryptography;
 #endif
 using Fdo.Enrollment;
@@ -38,14 +38,14 @@ internal static partial class Program
         var assembly = typeof(FdoDeviceInitializeSession).Assembly;
         using FileStream asset = File.OpenRead(assembly.Location);
         string actual = Convert.ToHexString(SHA256.HashData(asset));
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
         string architecture = RuntimeInformation.ProcessArchitecture.ToString();
         string? expectedArchitecture = Environment.GetEnvironmentVariable("FDO_WINDOWS_DH_ARCHITECTURE");
-        if (!OperatingSystem.IsWindows() || assembly.GetName().Name != "Fdo.WindowsDhPrototype" ||
+        if (!OperatingSystem.IsWindows() || assembly.GetName().Name != "Fdo" ||
             !string.Equals(architecture, expectedArchitecture, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                "The Windows peer requires the separate Standard DH prototype on the requested architecture.");
+                "The Windows peer requires the packed Standard DLL on the requested architecture.");
         }
 #endif
         if (Environment.Version.Major != 8 || !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
@@ -53,15 +53,14 @@ internal static partial class Program
             throw new InvalidOperationException("The .NET 8 peer probe did not load the expected Standard DLL.");
         }
 
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
-        Console.WriteLine($"Loaded test-only Windows {architecture} DH prototype: {actual}");
+        Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
+#if FDO_WINDOWS_PACKED_PEER
+        Console.WriteLine($"Packed Windows Go peer fixture process: {architecture}.");
         string path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER")
             ?? throw new InvalidOperationException("The Windows Go peer probe requires a provisioned SymCrypt DLL.");
         string digest = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_SHA256")
             ?? throw new InvalidOperationException("The Windows Go peer probe requires a SymCrypt digest.");
         FdoWindowsFiniteFieldDh.Configure(path, digest);
-#else
-        Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
 #endif
     }
 #endif
@@ -71,7 +70,7 @@ internal static partial class Program
 #if NET8_0
         VerifyStandardAssembly();
 #endif
-#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+#if FDO_WINDOWS_PACKED_PEER
         if (args is not [_, "--fdo11-replace-dh14-reverse" or "--fdo11-replace-dh15-reverse"])
         {
             throw new ArgumentException("The Windows peer probe accepts only the two FDO 1.1 DH fixtures.",
