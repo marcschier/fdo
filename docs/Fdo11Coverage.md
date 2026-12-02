@@ -705,6 +705,14 @@ failure, did not resend `Done`, and exposed no completed credential.
 This fixture uses provisioned Rendezvous bypass; it does not qualify
 independent TO0 or TO1 exchanges.
 
+The [packed AES-CTR replacement run][standard-packed-ctr-to2] exercised
+both FDO 1.1 AES-CTR/HMAC suites over loopback HTTP from the same
+Standard DLL on Windows and Linux .NET 8. In both suites, an authenticated
+`Done2` produced a credential matching the Owner's commit. Dropping
+`Done2` after commit resulted in one `Done` request and no completed
+credential. This qualifies the packed Windows CNG and Linux OpenSSL CTR
+paths in a protected exchange, not Windows private HTTPS or finite-field DH.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -961,6 +969,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
+[standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
