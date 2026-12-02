@@ -548,14 +548,25 @@ non-private leaves and a regular file in place of the cache directory.
 The selector uses Linux `statx`; this evidence covers the hosted
 x64 and ARM64 distributions, not every Linux libc or filesystem.
 
-The Linux checker is not wired into the shared voucher policy.
-It requires a CRL with a next-update time and rejects redirects.
+The [shared Standard voucher policy run][standard-voucher-policy]
+exercised the same pinned-certificate policy used for Device and current
+Owner voucher paths. The Standard implementation uses Crypt32 on Windows
+and OpenSSL on Linux. On linked .NET 8, both accepted `NoCheck` without a
+download, rejected a cold `Offline` check, and distinguished current good
+and revoked status in `Online` then `Offline`. Linux used independent
+processes and the private user cache. A wrong Linux anchor was rejected
+before accessing the cache or revocation endpoint. Modern .NET continues
+to use `X509Chain`. The production Standard compile now reports errors
+only in HTTP transport; this run did not build the Standard package.
+
+The Linux checker requires a CRL with a next-update time and rejects
+redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
 [OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
 single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
-persists to disk in the platform's cache directory. Connecting the
-private directory selector to the shared policy and qualifying
-differences in accepted inputs are still required for parity.
+persists to disk in the platform's cache directory. The private
+Standard cache does not read or modify that cache, and the differences
+in accepted revocation inputs remain unqualified for parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -867,6 +878,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-disk]: https://github.com/marcschier/fdo/actions/runs/46821597076
 [standard-linux-revocation-cross-process]: https://github.com/marcschier/fdo/actions/runs/46822096930
 [standard-linux-revocation-directory]: https://github.com/marcschier/fdo/actions/runs/46822622303
+[standard-voucher-policy]: https://github.com/marcschier/fdo/actions/runs/46823209555
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
