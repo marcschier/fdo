@@ -1047,6 +1047,12 @@ On both platforms the Device completed DI and saved replacement
 credentials for DH14 with RSA2048RESTR and DH15 with 3072-bit RSAPKCS.
 Only the unused Windows TPM CLI hook was changed in the Go build.
 Neither run qualifies a shipping asset or approves deployment.
+The [load-time pin run][standard-windows-symcrypt-load-pin] repeated the
+paired and Go exchanges on both architectures. The probe now hashes
+the DLL through a file handle that denies writes and deletion while
+Windows maps it, and rejects a different digest before loading.
+The directory and its parents must still be trusted. This check is
+not production deployment or servicing approval.
 [Microsoft's servicing guidance][symcrypt-servicing] recommends that
 application developers update their deployed copy. Production still
 needs an approved installation location, update owner, and
@@ -1163,6 +1169,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-path]: https://github.com/marcschier/fdo/actions/runs/46859371517
 [standard-windows-symcrypt-arm64]: https://github.com/marcschier/fdo/actions/runs/46865891934/job/143407062680
 [standard-windows-symcrypt-native-go]: https://github.com/marcschier/fdo/actions/runs/46866558345
+[standard-windows-symcrypt-load-pin]: https://github.com/marcschier/fdo/actions/runs/46867342200
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
