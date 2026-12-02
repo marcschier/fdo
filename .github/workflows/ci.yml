@@ -210,7 +210,7 @@ jobs:
           }
 
   standard-windows-dh-go-build:
-    name: Build the unchanged upstream Go Device for the Windows DH probe
+    name: Build the pinned upstream Go Device for the Windows DH probe
     if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -225,7 +225,7 @@ jobs:
         with:
           go-version: '1.26.10'
           cache: false
-      - name: Cross-build the pinned, unmodified peer
+      - name: Cross-build the pinned peer with its unused TPM CLI hook disabled
         id: build
         env:
           GOOS: windows

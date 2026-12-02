@@ -11,8 +11,9 @@ if [[ $# != 1 || "$(GOTOOLCHAIN=local go env GOVERSION)" != go1.26.10 ]]; then
 fi
 
 output="$(realpath -m "$1")"
+scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
 work="$(mktemp -d)"
-trap 'rm -f -- "$work/peer.tar.gz"; rm -rf -- "$work/source"; rmdir -- "$work"' EXIT
+trap 'rm -f -- "$work/peer.tar.gz" "$work/windows-overlay.json"; rm -rf -- "$work/source"; rmdir -- "$work"' EXIT
 mkdir -p "$(dirname "$output")" "$work/source"
 curl --fail --silent --show-error --location --max-time 60 \
     "https://codeload.github.com/fido-device-onboard/go-fdo/tar.gz/$revision" -o "$work/peer.tar.gz"
@@ -25,8 +26,16 @@ GOWORK=off go work init
 export GOWORK="$work/source/go.work"
 go work use -r .
 cd examples
+build_options=()
+if [[ ${GOOS:-} == windows ]]; then
+    # The upstream CLI's TPM driver is Linux-only. The Windows fixture uses no TPM.
+    # Only the unused CLI helper is overlaid; the peer's protocol and crypto sources stay pinned.
+    python3 -c 'import json, sys; json.dump({"Replace": {sys.argv[1]: sys.argv[2]}}, sys.stdout)' \
+        "$PWD/cmd/tpm.go" "$scripts/go-peer-windows-tpm.go" > "$work/windows-overlay.json"
+    build_options=(-overlay "$work/windows-overlay.json")
+fi
 # Fetch dependencies for the CLI, not every module in its workspace graph.
 # Hosted runners have reported HTTP/2 stream resets from the Go module services.
-GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go list -mod=readonly -deps ./cmd >/dev/null
+GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go list "${build_options[@]}" -mod=readonly -deps ./cmd >/dev/null
 GODEBUG="${GODEBUG:+$GODEBUG,}http2client=0" go mod verify
-GOPROXY=off go build -mod=readonly -trimpath -o "$output" ./cmd
+GOPROXY=off go build "${build_options[@]}" -mod=readonly -trimpath -o "$output" ./cmd
