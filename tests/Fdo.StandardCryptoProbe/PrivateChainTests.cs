@@ -13,6 +13,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -20,6 +21,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using PortablePrimitives::Fdo.Cryptography;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
 using TestOs = TUnit.Core.Enums.OS;
 
@@ -75,7 +77,7 @@ public sealed class PrivateChainTests
         string target = scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName;
         if (OperatingSystem.IsWindows())
         {
-            uint actual = WindowsPrivateChainProbe.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
+            uint actual = FdoWindowsCertificatePath.VerifyServer(leaf.RawData, anchor, suppliedIssuer, target);
             if (expectedWindows == UntrustedRoot && actual == IncompleteChain)
             {
                 actual = UntrustedRoot;
@@ -92,12 +94,129 @@ public sealed class PrivateChainTests
         await Assert.That(listener.Pending()).IsFalse();
     }
 
+    [Test]
+    [TUnit.Core.RunOn(TestOs.Windows)]
+    public async Task WindowsVoucherPathRequiresExactSuppliedOrderAndAllowsExplicitRoot()
+    {
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Fixture root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 publicIssuer = Authority("Fixture issuer", issuerKey, 0)
+            .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = publicIssuer.CopyWithPrivateKey(issuerKey);
+        using X509Certificate2 leaf = CreateLeaf(leafKey, issuer, now, issuerUri: null, clientOnly: true);
+        byte[] anchor = root.RawData;
+
+        await Assert.That(FdoWindowsCertificatePath.Verify([leaf.RawData, issuer.RawData], anchor,
+            X509RevocationMode.NoCheck)).IsEqualTo(0U);
+        await Assert.That(FdoWindowsCertificatePath.Verify([leaf.RawData, issuer.RawData, anchor], anchor,
+            X509RevocationMode.NoCheck)).IsEqualTo(0U);
+        await Assert.That(FdoWindowsCertificatePath.Verify([leaf.RawData], anchor,
+            X509RevocationMode.NoCheck)).IsNotEqualTo(0U);
+        bool rejected = false;
+        try
+        {
+            _ = FdoWindowsCertificatePath.Verify([leaf.RawData, anchor, issuer.RawData], anchor,
+                X509RevocationMode.NoCheck);
+        }
+        catch (CryptographicException ex) when (ex.Message.Contains("supplied certificate leaf order",
+            StringComparison.Ordinal))
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [TUnit.Core.RunOn(TestOs.Windows)]
+    public async Task WindowsVoucherPathPreservesOfflineAndOnlineRevocation(bool revoked)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CertificateRequest authority = Authority("Revocation root", rootKey, 0);
+        authority.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(authority.PublicKey, false));
+        using X509Certificate2 root = authority.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=Voucher Device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        byte[] serial = [1, 2, 3];
+        string uri = $"http://{listener.LocalEndpoint}/{Guid.NewGuid():N}.crl";
+        issuance.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([uri]));
+        using X509Certificate2 leaf = issuance.Create(root, now.AddHours(-1), now.AddHours(1), serial);
+        var builder = new CertificateRevocationListBuilder();
+        if (revoked)
+        {
+            builder.AddEntry(serial, revocationTime: now.AddMinutes(-5), reason: X509RevocationReason.KeyCompromise);
+        }
+
+        byte[] crl = builder.Build(root, BigInteger.One, now.AddHours(1), HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-10));
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData];
+        byte[] anchor = root.RawData;
+        await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.NoCheck)).IsEqualTo(0U);
+        await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Offline)).IsNotEqualTo(0U);
+        await Assert.That(listener.Pending()).IsFalse();
+
+        Task<uint> online = Task.Run(() => FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Online),
+            deadline.Token);
+        using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
+        {
+            await using var stream = new NetworkStream(peer);
+            var request = new byte[4096];
+            int length = 0;
+            do
+            {
+                if (length == request.Length)
+                {
+                    throw new InvalidDataException("The fixture CRL request exceeded its header limit.");
+                }
+
+                await stream.ReadExactlyAsync(request.AsMemory(length, 1), deadline.Token);
+                length++;
+            }
+            while (length < 4 || !request.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8));
+
+            var crlUri = new Uri(uri);
+            await Assert.That(Encoding.ASCII.GetString(request, 0, length)
+                .StartsWith($"GET {crlUri.AbsolutePath} HTTP/", StringComparison.Ordinal)).IsTrue();
+            byte[] headers = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+                $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-crl\r\nContent-Length: {crl.Length}\r\n\r\n"));
+            await stream.WriteAsync(headers, deadline.Token);
+            await stream.WriteAsync(crl, deadline.Token);
+        }
+
+        const uint revokedError = 0x800B010C;
+        uint expected = revoked ? revokedError : 0U;
+        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo(expected);
+        uint offline = FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Offline);
+        await Assert.That(offline).IsEqualTo(expected);
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(root);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.Offline;
+        chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        await Assert.That(chain.Build(leaf)).IsEqualTo(!revoked);
+        await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.NoCheck)).IsEqualTo(0U);
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
     private static CertificateRequest Authority(string name, RSA key, int pathLength)
     {
         var request = new CertificateRequest($"CN={name} {Guid.NewGuid():N}", key, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         return request;
     }
 

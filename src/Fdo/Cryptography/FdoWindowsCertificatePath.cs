@@ -1,31 +1,73 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if NETSTANDARD2_1
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
-namespace Fdo.StandardCryptoProbe;
+namespace Fdo.Cryptography;
 
-internal static class WindowsPrivateChainProbe
+[UnsupportedOSPlatform("browser")]
+internal static class FdoWindowsCertificatePath
 {
     private const string Library = "crypt32.dll";
     private const int MemoryStoreProvider = 2;
     private const int X509AsnEncoding = 1;
-    private const int AddNew = 1;
+    private const int UseExisting = 2;
+    private const int BaseChainPolicy = 1;
+#if FDO_STANDARD_CHAIN_FIXTURES
     private const int SslChainPolicy = 4;
     private const int ServerAuth = 2;
+#endif
     private const uint CacheOnlyUrlRetrieval = 0x00000004;
     private const uint DisableAutomaticRootUpdate = 0x00000100;
     private const uint DisableAia = 0x00002000;
+    private const uint RevocationExcludeRoot = 0x40000000;
+    private const uint RevocationCacheOnly = 0x80000000;
 
-    public static unsafe uint VerifyServer(byte[] leafDer, byte[] rootDer, byte[]? issuerDer, string dnsName)
+    public static uint Verify(
+        IReadOnlyList<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> root,
+        X509RevocationMode revocationMode) =>
+        VerifyCore(certificates, root, revocationMode
+#if FDO_STANDARD_CHAIN_FIXTURES
+            , null
+#endif
+        );
+
+#if FDO_STANDARD_CHAIN_FIXTURES
+    internal static uint VerifyServer(byte[] leaf, byte[] root, byte[]? issuer, string dnsName) =>
+        VerifyCore(issuer is null ? [leaf] : [leaf, issuer], root, X509RevocationMode.NoCheck, dnsName);
+#endif
+
+    private static unsafe uint VerifyCore(
+        IReadOnlyList<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> root, X509RevocationMode revocationMode
+#if FDO_STANDARD_CHAIN_FIXTURES
+        , string? dnsName
+#endif
+        )
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (!FdoPlatform.IsWindows())
         {
-            throw new PlatformNotSupportedException("The private chain probe requires Windows.");
+            throw new PlatformNotSupportedException("The Crypt32 private certificate path requires Windows.");
         }
 
+        if (certificates.Count == 0)
+        {
+            throw new CryptographicException("A certificate path must contain a leaf.");
+        }
+
+        uint flags = CacheOnlyUrlRetrieval | DisableAia | DisableAutomaticRootUpdate;
+        flags |= revocationMode switch
+        {
+            X509RevocationMode.NoCheck => 0U,
+            X509RevocationMode.Offline => RevocationExcludeRoot | RevocationCacheOnly,
+            X509RevocationMode.Online => RevocationExcludeRoot,
+            _ => throw new ArgumentOutOfRangeException(nameof(revocationMode)),
+        };
         nint roots = 0;
         nint issuers = 0;
         nint engine = 0;
@@ -33,8 +75,14 @@ internal static class WindowsPrivateChainProbe
         nint chain = 0;
         try
         {
-            roots = OpenStore(rootDer);
-            issuers = OpenStore(issuerDer);
+            roots = OpenStore();
+            AddCertificate(roots, root.Span);
+            issuers = OpenStore();
+            for (int i = 1; i < certificates.Count; i++)
+            {
+                AddCertificate(issuers, certificates[i].Span);
+            }
+
             var configuration = new ChainEngineConfiguration
             {
                 Size = (uint)sizeof(ChainEngineConfiguration),
@@ -42,33 +90,44 @@ internal static class WindowsPrivateChainProbe
             };
             Require(CertCreateCertificateChainEngine(in configuration, out engine),
                 nameof(CertCreateCertificateChainEngine));
-            leaf = CertCreateCertificateContext(X509AsnEncoding, leafDer, leafDer.Length);
-            Require(leaf != 0, nameof(CertCreateCertificateContext));
+            ReadOnlyMemory<byte> leafDer = certificates[0];
+            fixed (byte* encoded = leafDer.Span)
+            {
+                leaf = CertCreateCertificateContext(X509AsnEncoding, encoded, leafDer.Length);
+                Require(leaf != 0, nameof(CertCreateCertificateContext));
+            }
 
+            var parameters = new ChainParameters { Size = (uint)sizeof(ChainParameters) };
+            var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters) };
+            var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
+            nint policyId = BaseChainPolicy;
+#if FDO_STANDARD_CHAIN_FIXTURES
             fixed (byte* serverUsage = "1.3.6.1.5.5.7.3.1\0"u8)
             fixed (char* serverName = dnsName)
             {
+                var ssl = new SslPolicy { Size = (uint)sizeof(SslPolicy), AuthType = ServerAuth, Name = serverName };
                 byte* oid = serverUsage;
-                var parameters = new ChainParameters
+                if (dnsName is not null)
                 {
-                    Size = (uint)sizeof(ChainParameters),
-                    RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } },
-                };
-                const uint flags = CacheOnlyUrlRetrieval | DisableAia | DisableAutomaticRootUpdate;
+                    parameters.RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } };
+                    policyId = SslChainPolicy;
+                    policy.Extra = (nint)(&ssl);
+                }
+#endif
                 Require(CertGetCertificateChain(engine, leaf, 0, issuers, in parameters, flags, 0, out chain),
                     nameof(CertGetCertificateChain));
-                var ssl = new SslPolicy { Size = (uint)sizeof(SslPolicy), AuthType = ServerAuth, Name = serverName };
-                var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters), Ssl = &ssl };
-                var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
-                Require(CertVerifyCertificateChainPolicy(SslChainPolicy, chain, in policy, ref status),
+                Require(CertVerifyCertificateChainPolicy(policyId, chain, in policy, ref status),
                     nameof(CertVerifyCertificateChainPolicy));
-                if (status.Error == 0)
-                {
-                    RequireExactPath((ChainPath*)chain, leafDer, issuerDer, rootDer);
-                }
-
-                return status.Error;
+#if FDO_STANDARD_CHAIN_FIXTURES
             }
+#endif
+
+            if (status.Error == 0)
+            {
+                RequireExactPath((ChainPath*)chain, certificates, root.Span);
+            }
+
+            return status.Error;
         }
         finally
         {
@@ -99,38 +158,54 @@ internal static class WindowsPrivateChainProbe
         }
     }
 
-    private static nint OpenStore(byte[]? certificate)
+    private static nint OpenStore()
     {
         nint store = CertOpenStore(MemoryStoreProvider, 0, 0, 0, 0);
         Require(store != 0, nameof(CertOpenStore));
-        if (certificate is not null &&
-            !CertAddEncodedCertificateToStore(store, X509AsnEncoding, certificate, certificate.Length, AddNew, 0))
-        {
-            int error = Marshal.GetLastWin32Error();
-            CertCloseStore(store, 0);
-            throw new Win32Exception(error, "Could not populate the private certificate store.");
-        }
-
         return store;
     }
 
-    private static unsafe void RequireExactPath(ChainPath* path, byte[] leaf, byte[]? issuer, byte[] root)
+    private static unsafe void AddCertificate(nint store, ReadOnlySpan<byte> certificate)
     {
-        int count = issuer is null ? 2 : 3;
-        if (path->Count != 1 || path->Items[0]->Count != count)
+        fixed (byte* encoded = certificate)
+        {
+            Require(CertAddEncodedCertificateToStore(
+                store, X509AsnEncoding, encoded, certificate.Length, UseExisting, 0),
+                nameof(CertAddEncodedCertificateToStore));
+        }
+    }
+
+    private static unsafe void RequireExactPath(
+        ChainPath* path, IReadOnlyList<ReadOnlyMemory<byte>> supplied, ReadOnlySpan<byte> root)
+    {
+        if (path == null || path->Count != 1)
+        {
+            throw new CryptographicException("Windows did not select a single certificate path.");
+        }
+
+        SimpleChain* selected = path->Items[0];
+        int count = checked((int)selected->Count);
+        if (count != supplied.Count && count != supplied.Count + 1)
         {
             throw new CryptographicException("Windows selected a certificate path with an unexpected length.");
         }
 
-        ChainElement** elements = path->Items[0]->Items;
-        if (!Matches(elements[0], leaf) || (issuer is not null && !Matches(elements[1], issuer)) ||
-            !Matches(elements[count - 1], root))
+        ChainElement** elements = selected->Items;
+        if (!Matches(elements[count - 1], root))
         {
-            throw new CryptographicException("Windows selected a different certificate path from the explicit input.");
+            throw new CryptographicException("Windows selected a different certificate trust anchor.");
+        }
+
+        for (int i = 0; i < supplied.Count; i++)
+        {
+            if (!Matches(elements[i], supplied[i].Span))
+            {
+                throw new CryptographicException("Windows did not preserve the supplied certificate leaf order.");
+            }
         }
     }
 
-    private static unsafe bool Matches(ChainElement* element, byte[] expected)
+    private static unsafe bool Matches(ChainElement* element, ReadOnlySpan<byte> expected)
     {
         CertificateContext* certificate = element->Certificate;
         return certificate->EncodedSize == expected.Length &&
@@ -184,6 +259,7 @@ internal static class WindowsPrivateChainProbe
         public UsageMatch RequestedUsage;
     }
 
+#if FDO_STANDARD_CHAIN_FIXTURES
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct SslPolicy
     {
@@ -192,13 +268,14 @@ internal static class WindowsPrivateChainProbe
         public uint Checks;
         public char* Name;
     }
+#endif
 
     [StructLayout(LayoutKind.Sequential)]
-    private unsafe struct PolicyParameters
+    private struct PolicyParameters
     {
         public uint Size;
         public uint Flags;
-        public SslPolicy* Ssl;
+        public nint Extra;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -256,12 +333,12 @@ internal static class WindowsPrivateChainProbe
 
     [DllImport(Library, ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool CertAddEncodedCertificateToStore(
-        nint store, uint encoding, byte[] der, int length, uint disposition, nint context);
+    private static unsafe extern bool CertAddEncodedCertificateToStore(
+        nint store, uint encoding, byte* der, int length, uint disposition, nint context);
 
     [DllImport(Library, ExactSpelling = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern nint CertCreateCertificateContext(uint encoding, byte[] der, int length);
+    private static unsafe extern nint CertCreateCertificateContext(uint encoding, byte* der, int length);
 
     [DllImport(Library, ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -291,3 +368,4 @@ internal static class WindowsPrivateChainProbe
     private static extern bool CertVerifyCertificateChainPolicy(
         nint policy, nint chain, in PolicyParameters parameters, ref PolicyStatus status);
 }
+#endif

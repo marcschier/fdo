@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants Condition="'$(FdoNativeTransportProbe)' != 'true'"
-      >$(DefineConstants);FDO_STANDARD_ECDH_FIXTURES</DefineConstants>
+      >$(DefineConstants);FDO_STANDARD_ECDH_FIXTURES;FDO_STANDARD_CHAIN_FIXTURES</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(FdoNativeTransportProbe)' == 'true'">
     <SignAssembly>true</SignAssembly>
@@ -24,6 +24,7 @@
              Condition="'$(FdoUseCheckedInDh)' == 'true'" />
     <Compile Include="..\..\src\Fdo\Cryptography\IFdoPairedKeyExchange.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoEcdhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoStandardEcdh.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoWindowsCertificatePath.cs" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Remove="LinuxPrivateTlsProbe.cs;LinuxPrivateChainProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
