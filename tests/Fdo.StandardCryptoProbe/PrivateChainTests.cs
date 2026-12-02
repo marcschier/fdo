@@ -739,6 +739,7 @@ public sealed class PrivateChainTests
 
     [Test]
     [Arguments("fixed")]
+    [Arguments("repeated-unrelated-headers")]
     [Arguments("chunked")]
     [Arguments("chunk-metadata")]
     [Arguments("ambiguous")]
@@ -823,10 +824,17 @@ public sealed class PrivateChainTests
             });
         }
 
-        wire.Append($"{version} {status}\r\n{fields}{boundary}");
+        wire.Append($"{version} {status}\r\n{fields}");
+        if (framing == "repeated-unrelated-headers")
+        {
+            wire.Append("Set-Cookie: fixture=one\r\nset-cookie: second=two\r\nVia: 1.1 fixture\r\nVia: 1.0 proxy\r\n");
+        }
+
+        wire.Append(boundary);
         await tls.WriteAsync(Encoding.ASCII.GetBytes(wire.ToString()), deadline.Token);
 
-        if (framing is "fixed" or "chunked" or "chunk-metadata" or "http10" or "close" or "interim" or "no-content")
+        if (framing is "fixed" or "repeated-unrelated-headers" or "chunked" or "chunk-metadata" or
+            "http10" or "close" or "interim" or "no-content")
         {
             if (framing == "chunked")
             {
@@ -864,6 +872,8 @@ public sealed class PrivateChainTests
             await Assert.That(response.Headers["message-type"]).IsEqualTo("255");
             await Assert.That(response.Headers["authorization"]).IsEqualTo("Bearer fixture");
             await Assert.That(response.Headers.ContainsKey("Server-Timing")).IsFalse();
+            await Assert.That(response.Headers.ContainsKey("Set-Cookie")).IsFalse();
+            await Assert.That(response.Headers.ContainsKey("Via")).IsFalse();
             byte[] expected = framing == "no-content" ? [] : [0x82, 0x01, 0x02];
             await Assert.That(response.Body.AsSpan().SequenceEqual(expected)).IsTrue();
         }

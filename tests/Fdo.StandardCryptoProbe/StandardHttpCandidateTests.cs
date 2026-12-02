@@ -86,9 +86,29 @@ public sealed class StandardHttpCandidateTests
         await RequireFailureAsync<EndOfStreamException>(ReadChunkedAsync("1\r\nx\r\n0\r\nExample: value\r\n"));
     }
 
-    private static async Task<FdoBoundedHttpResponse.Response> ReadChunkedAsync(string body)
+    [Test]
+    [Arguments("Message-Type", "255")]
+    [Arguments("Authorization", "Bearer fixture")]
+    [Arguments("Content-Type", "application/cbor")]
+    [Arguments("Content-Length", "1")]
+    [Arguments("Transfer-Encoding", "chunked")]
+    [Arguments("Content-Encoding", "gzip")]
+    [Arguments("Location", "/elsewhere")]
+    public async Task ResponseRejectsRepeatedFieldsUsedByFramingOrFdo(string field, string value)
     {
-        using var wire = new MemoryStream(Encoding.ASCII.GetBytes(ChunkedResponse + body));
+        string duplicate = $"{field}: {value}\r\n{field.ToLowerInvariant()}: {value}\r\n";
+        string response = $"HTTP/1.1 200 OK\r\n{duplicate}\r\nx";
+        InvalidDataException failure = await RequireFailureAsync<InvalidDataException>(ReadResponseAsync(response));
+        await Assert.That(failure.Message)
+            .IsEqualTo("An HTTP framing or FDO response header occurred more than once.");
+    }
+
+    private static Task<FdoBoundedHttpResponse.Response> ReadChunkedAsync(string body) =>
+        ReadResponseAsync(ChunkedResponse + body);
+
+    private static async Task<FdoBoundedHttpResponse.Response> ReadResponseAsync(string response)
+    {
+        using var wire = new MemoryStream(Encoding.ASCII.GetBytes(response));
         return await FdoBoundedHttpResponse.ReadAsync(
             (buffer, token) => wire.ReadAsync(buffer, 0, buffer.Length, token), 1, CancellationToken.None);
     }
@@ -501,16 +521,16 @@ public sealed class StandardHttpCandidateTests
         await Assert.That(body.AsSpan().SequenceEqual(s_postBody)).IsTrue();
     }
 
-    private static async Task RequireFailureAsync<T>(Task operation)
+    private static async Task<T> RequireFailureAsync<T>(Task operation)
         where T : Exception
     {
         try
         {
             await operation;
         }
-        catch (T)
+        catch (T exception)
         {
-            return;
+            return exception;
         }
 
         throw new InvalidOperationException($"Expected {typeof(T).Name}.");

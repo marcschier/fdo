@@ -18,6 +18,11 @@ internal static class FdoBoundedHttpResponse
     private const int InterimLimit = 16;
     private const string ContentLength = "Content-Length";
     private const string TransferEncoding = "Transfer-Encoding";
+    private const string ContentEncoding = "Content-Encoding";
+    private static readonly HashSet<string> s_retainedFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ContentLength, TransferEncoding, ContentEncoding, "Content-Type", "Message-Type", "Authorization", "Location",
+    };
 
     public static async Task<Response> ReadAsync(
         Func<byte[], CancellationToken, Task<int>> read, int bodyLimit, CancellationToken token,
@@ -61,7 +66,7 @@ internal static class FdoBoundedHttpResponse
             return new Response(status, version, headers, []);
         }
 
-        if (headers.ContainsKey("Content-Encoding"))
+        if (headers.ContainsKey(ContentEncoding))
         {
             throw new InvalidDataException("The response uses an unsupported content encoding.");
         }
@@ -97,9 +102,9 @@ internal static class FdoBoundedHttpResponse
         while ((line = await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
         {
             (string name, string value) = ReadField(line);
-            if (!headers.TryAdd(name, value))
+            if (s_retainedFields.Contains(name) && !headers.TryAdd(name, value))
             {
-                throw new InvalidDataException("A response header occurred more than once.");
+                throw new InvalidDataException("An HTTP framing or FDO response header occurred more than once.");
             }
         }
 
