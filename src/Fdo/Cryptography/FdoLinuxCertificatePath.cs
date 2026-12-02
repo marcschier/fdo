@@ -26,6 +26,7 @@ internal static partial class FdoLinuxCertificatePath
     private const int UnableToGetCrlIssuer = 33;
     private const int KeyUsageNoCrlSign = 35;
     private const int UnhandledCriticalCrlExtension = 36;
+    private const int CrlWithoutNextUpdateMaxAgeDays = 3;
     private static readonly VerifyCallback s_allowExpiredCrl = AllowExpiredCrl;
 
     internal enum RevocationVerdict
@@ -133,9 +134,10 @@ internal static partial class FdoLinuxCertificatePath
             {
                 foreach (ReadOnlyMemory<byte> crl in revocationLists)
                 {
-                    if (!TryAddRevocationList(store, crl.Span))
+                    int crlError = AddRevocationList(store, crl.Span, allowExpiredCrl);
+                    if (crlError != 0)
                     {
-                        return UnableToGetCrl;
+                        return crlError;
                     }
                 }
             }
@@ -224,7 +226,7 @@ internal static partial class FdoLinuxCertificatePath
         }
     }
 
-    private static unsafe bool TryAddRevocationList(nint store, ReadOnlySpan<byte> der)
+    private static unsafe int AddRevocationList(nint store, ReadOnlySpan<byte> der, bool allowExpiredCrl)
     {
         fixed (byte* start = der)
         {
@@ -232,9 +234,24 @@ internal static partial class FdoLinuxCertificatePath
             nint crl = d2i_X509_CRL(0, ref end, der.Length);
             try
             {
-                if (crl == 0 || end != start + der.Length || X509_CRL_get0_nextUpdate(crl) == 0)
+                if (crl == 0 || end != start + der.Length)
                 {
-                    return false;
+                    return UnableToGetCrl;
+                }
+
+                if (X509_CRL_get0_nextUpdate(crl) == 0)
+                {
+                    nint issued = X509_CRL_get0_lastUpdate(crl);
+                    if (issued == 0 || ASN1_TIME_diff(out int days, out _, issued, 0) != 1)
+                    {
+                        return InvalidCrlLastUpdate;
+                    }
+
+                    // Bound good status by the signed issue time even when the response is downloaded again.
+                    if (days >= CrlWithoutNextUpdateMaxAgeDays && !allowExpiredCrl)
+                    {
+                        return CrlHasExpired;
+                    }
                 }
 
                 if (X509_STORE_add_crl(store, crl) != 1)
@@ -242,7 +259,7 @@ internal static partial class FdoLinuxCertificatePath
                     throw new CryptographicException("OpenSSL could not add the supplied DER CRL.");
                 }
 
-                return true;
+                return 0;
             }
             finally
             {
@@ -419,6 +436,14 @@ internal static partial class FdoLinuxCertificatePath
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern nint X509_CRL_get0_nextUpdate(nint crl);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_CRL_get0_lastUpdate(nint crl);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int ASN1_TIME_diff(out int days, out int seconds, nint from, nint to);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

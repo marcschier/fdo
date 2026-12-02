@@ -280,6 +280,12 @@ public sealed class PrivateChainTests
     [Arguments("future-revoked", 0, 1, 1)]
     [Arguments("tampered", 0, 1, 1)]
     [Arguments("trailing-data", 0, 1, 1)]
+    [Arguments("no-next-current", 0, 4, 4)]
+    [Arguments("no-next-revoked", 1, 3, 3)]
+    [Arguments("no-next-stale", 0, 1, 1)]
+    [Arguments("no-next-stale-revoked", 0, 3, 3)]
+    [Arguments("no-next-stale-revoked-tampered", 0, 1, 1)]
+    [Arguments("no-next-future-revoked", 0, 1, 1)]
     [Arguments("pem-good", 0, 4, 4)]
     [Arguments("pem-crlf", 0, 4, 4)]
     [Arguments("pem-revoked", 1, 3, 3)]
@@ -300,25 +306,37 @@ public sealed class PrivateChainTests
         using RSA leafKey = RSA.Create(2048);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 root = Authority("CRL cache root", rootKey, 1)
-            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+            .CreateSelfSigned(now.AddDays(-7), now.AddDays(1));
         var issuerUri = new Uri($"http://{listener.LocalEndpoint}/issuer.crl");
         var leafUri = new Uri($"http://{listener.LocalEndpoint}/leaf.crl");
         CertificateRequest intermediate = Authority("CRL cache issuer", issuerKey, 0);
         intermediate.CertificateExtensions.Add(
             CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([issuerUri.AbsoluteUri]));
-        using X509Certificate2 publicIssuer = intermediate.Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 publicIssuer = intermediate.Create(root, now.AddDays(-6), now.AddHours(12), [1]);
         using X509Certificate2 issuer = publicIssuer.CopyWithPrivateKey(issuerKey);
         var issuance = new CertificateRequest("CN=CRL cache Device", leafKey, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
         issuance.CertificateExtensions.Add(
             CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([leafUri.AbsoluteUri]));
-        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddDays(-5), now.AddHours(1), [2]);
 
         X509Certificate2 signer = depth == 1 || scenario == "wrong-issuer" ? root : issuer;
         X509Certificate2 target = depth == 1 ? issuer : leaf;
-        byte[] response = BuildVoucherCrl(signer, target, now,
+        DateTimeOffset? issued = scenario switch
+        {
+            "no-next-future-revoked" => now.AddMinutes(10),
+            _ when scenario.StartsWith("no-next-stale", StringComparison.Ordinal) => now.AddDays(-3).AddMinutes(-2),
+            _ when scenario.StartsWith("no-next-", StringComparison.Ordinal) => now.AddDays(-3).AddMinutes(2),
+            _ => null,
+        };
+        byte[] response = BuildVoucherCrl(signer, target, issued ?? now,
             scenario.Contains("revoked", StringComparison.Ordinal),
             scenario.StartsWith("expired", StringComparison.Ordinal), notYetValid: scenario == "future-revoked");
+        if (issued is { } time)
+        {
+            response = WriteCrlWithoutNextUpdate(response, signer, time);
+        }
+
         if (scenario.EndsWith("tampered", StringComparison.Ordinal))
         {
             response[^1] ^= 1;
@@ -361,6 +379,40 @@ public sealed class PrivateChainTests
         await Assert.That(await status.CheckOcspAsync(path, anchor, depth, X509RevocationMode.Offline,
             TimeSpan.FromSeconds(8), deadline.Token)).IsEqualTo(RevocationVerdict.Invalid);
         await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    private static byte[] WriteCrlWithoutNextUpdate(byte[] original, X509Certificate2 issuer, DateTimeOffset issued)
+    {
+        var input = new AsnReader(original, AsnEncodingRules.DER);
+        AsnReader certificateList = input.ReadSequence();
+        AsnReader tbs = certificateList.ReadSequence();
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        {
+            writer.WriteInteger(tbs.ReadInteger());
+            writer.WriteEncodedValue(tbs.ReadEncodedValue().Span);
+            writer.WriteEncodedValue(tbs.ReadEncodedValue().Span);
+            _ = tbs.ReadUtcTime();
+            _ = tbs.ReadUtcTime();
+            writer.WriteUtcTime(issued);
+            while (tbs.HasData)
+            {
+                writer.WriteEncodedValue(tbs.ReadEncodedValue().Span);
+            }
+        }
+
+        byte[] signed = writer.Encode();
+        writer.Reset();
+        using RSA key = issuer.GetRSAPrivateKey()
+            ?? throw new InvalidOperationException("The CRL fixture issuer must have its signing key.");
+        using (writer.PushSequence())
+        {
+            writer.WriteEncodedValue(signed);
+            writer.WriteEncodedValue(certificateList.ReadEncodedValue().Span);
+            writer.WriteBitString(key.SignData(signed, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        return writer.Encode();
     }
 
     private static async Task ServeCrlAsync(
