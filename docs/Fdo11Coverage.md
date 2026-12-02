@@ -538,14 +538,24 @@ reader still saw the published entry. After the lock holder was killed,
 a new writer replaced that entry and removed the unpublished file. This
 does not test power-loss durability or cache behavior on network filesystems.
 
+The [Linux cache directory run][standard-linux-revocation-directory]
+qualified selection of `fdo-revocation-v1` under an absolute
+`XDG_CACHE_HOME`, or under `~/.cache` when the override is relative.
+On the hosted .NET 8 Linux runners, `Offline` left a missing directory
+untouched and `Online` created missing directories with mode `0700`.
+Both modes rejected symlinks, writable-by-other-users ancestors,
+non-private leaves and a regular file in place of the cache directory.
+The selector uses Linux `statx`; this evidence covers the hosted
+x64 and ARM64 distributions, not every Linux libc or filesystem.
+
 The Linux checker is not wired into the shared voucher policy.
 It requires a CRL with a next-update time and rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
 [OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
 single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
-persists to disk in the platform's cache directory. A production private
-directory policy and differences in accepted inputs still need qualification
-before the Standard voucher policy can claim parity.
+persists to disk in the platform's cache directory. Connecting the
+private directory selector to the shared policy and qualifying
+differences in accepted inputs are still required for parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -856,6 +866,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-fallback]: https://github.com/marcschier/fdo/actions/runs/46820976514
 [standard-linux-revocation-disk]: https://github.com/marcschier/fdo/actions/runs/46821597076
 [standard-linux-revocation-cross-process]: https://github.com/marcschier/fdo/actions/runs/46822096930
+[standard-linux-revocation-directory]: https://github.com/marcschier/fdo/actions/runs/46822622303
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
