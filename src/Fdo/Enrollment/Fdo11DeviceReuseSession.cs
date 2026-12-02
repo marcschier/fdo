@@ -63,7 +63,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="attestationKey">The Device's installed ECDSA key.</param>
     /// <param name="metadata">The host-provided devmod metadata.</param>
     /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
-    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner.</param>
     public Fdo11DeviceReuseSession(
         FdoDeviceInitializeCredential credential, FdoDeviceRendezvousResult redirect,
         ECDsa attestationKey, FdoDeviceMetadata metadata, Fdo11CipherSuite cipherSuite, bool useFiniteFieldDh = false)
@@ -85,7 +85,7 @@ public sealed class Fdo11DeviceReuseSession
     /// <param name="attestationKey">The Device's installed ECDSA key.</param>
     /// <param name="metadata">The host-provided devmod metadata.</param>
     /// <param name="cipherSuite">The single cipher offered in HelloDevice.</param>
-    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner (Linux only).</param>
+    /// <param name="useFiniteFieldDh">Selects DHKEX rather than RSA-OAEP for an RSA voucher Owner.</param>
     public static Fdo11DeviceReuseSession CreateWithRendezvousBypass(
         FdoDeviceInitializeCredential credential, int directiveIndex, ECDsa attestationKey, FdoDeviceMetadata metadata,
         Fdo11CipherSuite cipherSuite = Fdo11CipherSuite.A128Gcm, bool useFiniteFieldDh = false) =>
@@ -279,6 +279,12 @@ public sealed class Fdo11DeviceReuseSession
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+#if NETSTANDARD2_1
+        if (FdoPlatform.IsWindows() && FdoKeyExchangeSuites.IsDh(_exchangeSuite))
+        {
+            FdoWindowsSymCrypt.RequireConfigured();
+        }
+#endif
         ReadOnlyMemory<byte> guid = _credential.DeviceGuid;
         ReadOnlyMemory<byte>? redirect = _redirect?.Claim(guid.Span);
         byte[] nonce = FdoRandom.GetBytes(16);

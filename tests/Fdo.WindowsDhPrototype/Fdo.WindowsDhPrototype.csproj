@@ -10,13 +10,6 @@
     <PackageReference Include="Microsoft.Bcl.TimeProvider" />
     <PackageReference Include="System.Formats.Asn1" />
     <Compile Include="..\..\src\Fdo\**\*.cs"
-             Exclude="..\..\src\Fdo\bin\**;..\..\src\Fdo\obj\**;..\..\src\Fdo\Cryptography\FdoKeyExchangeSuites.cs" />
-    <Compile Include="$(FdoSymCryptWireProbeSource)" />
-    <Compile Include="..\Fdo.StandardCryptoProbe.Primitives\SymCryptDhNative.cs" />
-    <Compile Include="..\Fdo.StandardCryptoProbe.Primitives\WindowsNativeLoadProbe.cs" />
+             Exclude="..\..\src\Fdo\bin\**;..\..\src\Fdo\obj\**" />
   </ItemGroup>
-  <Target Name="RequireSymCryptWireProjection" BeforeTargets="CoreCompile">
-    <Error Condition="'$(FdoSymCryptWireProbeSource)' == '' Or !Exists('$(FdoSymCryptWireProbeSource)')"
-           Text="A generated FDO 1.1 wire-probe source file is required." />
-  </Target>
 </Project>

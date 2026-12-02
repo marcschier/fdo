@@ -152,9 +152,7 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           if ($IsWindows) {
-            $wireSource = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
-            ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $wireSource
-            dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release "-p:FdoSymCryptWireProbeSource=$wireSource"
+            dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Check the hosted OpenSSL DH provider
@@ -194,9 +192,7 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-arm64-probe') -Architecture arm64
           $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
           $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
-          $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
-          ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
-          dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release "-p:FdoSymCryptWireProbeSource=$source"
+          dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   epid-diagnostics:
@@ -333,10 +329,8 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe') -Architecture $arch
           $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
           $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
-          $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
-          ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
           $output = Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer'
-          dotnet publish tests/Fdo.WindowsDhPeerProbe -c Release -o $output "-p:FdoSymCryptWireProbeSource=$source"
+          dotnet publish tests/Fdo.WindowsDhPeerProbe -c Release -o $output
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $prototype = Join-Path $output 'Fdo.WindowsDhPrototype.dll'
           $env:FDO_PEER_STANDARD_SHA256 = (Get-FileHash -LiteralPath $prototype -Algorithm SHA256).Hash
@@ -458,6 +452,11 @@ jobs:
           ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
             -ExpectedCommit $env:GITHUB_SHA -RequireStandard `
             -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-packed') `
+            -Architecture $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
 
@@ -723,6 +722,11 @@ jobs:
 
           ./eng/Test-Package.ps1 -Directory bin/release-candidate -ExpectedCommit $env:GITHUB_SHA `
             -RequireStandard -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-packed') `
+            -Architecture $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
           "Verified $($package.Name) on Windows $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE .NET 8 ($actual)." |

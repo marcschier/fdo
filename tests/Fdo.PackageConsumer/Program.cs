@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
 
@@ -72,6 +73,10 @@ internal static class Program
         {
             await HttpReplacementProbe.RunFiniteFieldDhAsync().ConfigureAwait(false);
         }
+        else if (OperatingSystem.IsWindows())
+        {
+            await RunWindowsDhAsync().ConfigureAwait(false);
+        }
 
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         {
@@ -79,6 +84,57 @@ internal static class Program
         }
 
         return await RecoveryProbe.Program.Main([]).ConfigureAwait(false);
+    }
+
+    private static async Task RunWindowsDhAsync()
+    {
+        bool rejected = false;
+        try
+        {
+            await HttpReplacementProbe.RunFiniteFieldDhAsync().ConfigureAwait(false);
+        }
+        catch (PlatformNotSupportedException exception) when (
+            exception.Message == "The host has not configured Windows FDO 1.1 finite-field DH.")
+        {
+            rejected = true;
+        }
+
+        if (!rejected)
+        {
+            throw new InvalidOperationException("Windows DH ran without explicit provider configuration.");
+        }
+
+        string? path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER");
+        string? digest = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_SHA256");
+        if (path is null && digest is null)
+        {
+            return;
+        }
+
+        if (path is null || digest is null)
+        {
+            throw new InvalidOperationException("The Windows DH fixture requires a module path and digest together.");
+        }
+
+        RequireRejection<ArgumentException>(() => FdoWindowsFiniteFieldDh.Configure("symcrypt.dll", digest));
+        RequireRejection<CryptographicException>(() => FdoWindowsFiniteFieldDh.Configure(path, new string('0', 64)));
+        FdoWindowsFiniteFieldDh.Configure(path, digest);
+        RequireRejection<InvalidOperationException>(() => FdoWindowsFiniteFieldDh.Configure(path, digest));
+        await HttpReplacementProbe.RunFiniteFieldDhAsync().ConfigureAwait(false);
+
+        static void RequireRejection<T>(Action configure) where T : Exception
+        {
+            try
+            {
+                configure();
+            }
+            catch (T)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException($"Expected Windows DH configuration to reject with {typeof(T).Name}.");
+        }
     }
 
     private sealed class ConsumerClock : TimeProvider

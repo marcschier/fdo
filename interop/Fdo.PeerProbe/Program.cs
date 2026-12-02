@@ -13,6 +13,9 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+using Fdo.Cryptography;
+#endif
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Ownership;
@@ -52,6 +55,11 @@ internal static partial class Program
 
 #if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
         Console.WriteLine($"Loaded test-only Windows {architecture} DH prototype: {actual}");
+        string path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER")
+            ?? throw new InvalidOperationException("The Windows Go peer probe requires a provisioned SymCrypt DLL.");
+        string digest = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_SHA256")
+            ?? throw new InvalidOperationException("The Windows Go peer probe requires a SymCrypt digest.");
+        FdoWindowsFiniteFieldDh.Configure(path, digest);
 #else
         Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
 #endif

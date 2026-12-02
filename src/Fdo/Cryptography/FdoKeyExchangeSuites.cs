@@ -27,12 +27,21 @@ internal static class FdoKeyExchangeSuites
         _ => throw new ArgumentException("Finite-field DH requires an RSA voucher Owner.", nameof(suite)),
     };
 
-    public static FdoDhKeyExchange CreateFdo11Dh(FdoKeyExchangeSuite suite) => suite switch
+    public static IFdoPairedKeyExchange CreateFdo11Dh(FdoKeyExchangeSuite suite)
     {
-        FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14, fdo11: true),
-        FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15, fdo11: true),
-        _ => throw new ArgumentOutOfRangeException(nameof(suite)),
-    };
+#if NETSTANDARD2_1
+        if (FdoPlatform.IsWindows())
+        {
+            return FdoWindowsSymCrypt.Create(suite);
+        }
+#endif
+        return suite switch
+        {
+            FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14, fdo11: true),
+            FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15, fdo11: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(suite)),
+        };
+    }
 
     public static bool IsDh(FdoKeyExchangeSuite suite) =>
         suite is FdoKeyExchangeSuite.DhkexId14 or FdoKeyExchangeSuite.DhkexId15;
