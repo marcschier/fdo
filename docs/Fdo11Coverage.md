@@ -794,6 +794,13 @@ Each also dropped `Done2` after commit and verified one `Done` request
 and no completed credential. These were paired Fdo roles, not an
 independent peer matrix for every cipher.
 
+The [packed RSA-OAEP run][standard-packed-rsa-oaep] used the same
+Standard DLL for both Device and Owner on Windows and Linux .NET 8.
+The Device offered `ASYMKEX2048` for an RSA2048RESTR Owner and
+`ASYMKEX3072` for a 3072-bit RSAPKCS Owner. Both exchanges authenticated
+`Done2` with A128GCM and produced a credential matching the Owner
+commit. These cases do not use finite-field DH.
+
 The [packed Linux DH run][standard-packed-dh-to2] checked `DHKEXid14`
 and `DHKEXid15` in the actual `HelloDevice` requests from the Standard
 DLL. The 2048-bit RSA-PSS initial Owner used SPKI; the 3072-bit initial
@@ -1146,6 +1153,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-cipher-matrix]: https://github.com/marcschier/fdo/actions/runs/46855552355
+[standard-packed-rsa-oaep]: https://github.com/marcschier/fdo/actions/runs/46857616903
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369
 [standard-packed-full-peer-matrix]: https://github.com/marcschier/fdo/actions/runs/46838596827

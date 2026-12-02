@@ -91,8 +91,8 @@ restore the same archive and verify that the loaded Standard DLL matches
 the packaged bytes. They run FDO 2.0 DI, voucher transfer, TO0, TO1,
 and protected `fdo.csr` simple enrollment over loopback HTTP. They also
 run FDO 1.1 replacement recovery, every exposed FDO 1.1 cipher suite
-with delivered and lost `Done2`, and good and
-revoked voucher admission with signed CRLs. Both run DI over private CA
+with delivered and lost `Done2`, both RSA-OAEP exchange sizes, and
+good and revoked voucher admission with signed CRLs. Both run DI over private CA
 HTTPS with and without ALPN and check that a wrong CA or name sends no
 POST. Both run protected FDO 1.1 TO2 replacement at an approved IP and
 check that losing `Done2` does not release a completed credential or
