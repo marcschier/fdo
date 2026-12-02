@@ -549,7 +549,7 @@ matched through a partial block on Windows x64, Linux x64 and ARM64, and
 macOS ARM64. This bypasses Bouncy Castle's ARM64 table fallback in the
 probe. It does not resolve the mode's retained managed key copy or
 qualify a Standard-compiled adapter against the consumer-selected
-Bouncy Castle assembly. No provider has been adopted.
+Bouncy Castle assembly. Bouncy Castle remains test-only.
 
 The [native ECDH probe][standard-native-ecdh] built test-only P/Invoke
 declarations against Standard and ran them on .NET 8. On Windows x64
@@ -583,6 +583,14 @@ single-use tests on both Linux architectures. The run logged the
 actual `bcrypt.dll` and `libcrypto.so.3` paths and SHA-256 values.
 These observations do not qualify production library loading or
 behavior with missing or incompatible binaries.
+
+The [checked-in Standard bindings][standard-checked-in-ctr-dh] now use
+CNG AES-CTR on Windows and distro OpenSSL 3 for AES-CTR and DH14/15 on
+Linux. The linked-source .NET 8 cases passed on Windows x64, Linux x64 and
+Linux ARM64. The modern targets retain their existing imports and macOS
+CTR path. The full Standard compile no longer reports CTR or DH declaration
+errors, but still lacks production raw ECDH, certificate trust and HTTP
+transport. This does not enable a Standard package.
 
 Windows CNG documents custom DH parameters but does not document control
 of the generated private exponent width. The [Windows generation
@@ -687,6 +695,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-ecdh-vectors]: https://github.com/marcschier/fdo/actions/runs/46658503554
 [standard-native-ecdh-lifecycle]: https://github.com/marcschier/fdo/actions/runs/46662132624
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
+[standard-checked-in-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46813329534
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
