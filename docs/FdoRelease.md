@@ -88,9 +88,10 @@ After the Standard diagnostic compile succeeds, dispatch **CI** on the
 branch with `diagnose_standard_package`. This packs three signed assets
 under a commit-suffixed diagnostic version. Linux and Windows .NET 8
 restore the same archive and verify that the loaded Standard DLL matches
-the packaged bytes. They run default FDO 2.0 Device Initialize over
-loopback HTTP, FDO 1.1 replacement recovery, every exposed FDO 1.1 cipher
-suite with delivered and lost `Done2`, and good and
+the packaged bytes. They run FDO 2.0 DI, voucher transfer, TO0, TO1,
+and protected `fdo.csr` simple enrollment over loopback HTTP. They also
+run FDO 1.1 replacement recovery, every exposed FDO 1.1 cipher suite
+with delivered and lost `Done2`, and good and
 revoked voucher admission with signed CRLs. Both run DI over private CA
 HTTPS with and without ALPN and check that a wrong CA or name sends no
 POST. Both run protected FDO 1.1 TO2 replacement at an approved IP and
@@ -142,8 +143,8 @@ passes both consumers and the Go peer matrix.
    version and source commit against the tag. It requires the Standard,
    .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
    of the same tagged package on Linux and Windows. Each checks the loaded
-   Standard DLL hash and runs version-101 replacement recovery and default
-   version-200 DI over loopback HTTP followed by voucher transfer. The
+   Standard DLL hash and runs version-101 replacement recovery and paired
+   version-200 enrollment from DI through authenticated `DoneAck`. The
    same tagged package is used for the Go peer matrix. Tag CI uploads the
    package, symbols and SHA-256 checksums as run artifacts. It does not
    publish to any feed.

@@ -76,6 +76,15 @@ Clean `c78c88f` passed all 1,616 unfiltered managed tests per target on
 Linux x64 with .NET 10 and 11, with no failures or skips. This refreshes
 Linux managed evidence only.
 
+The [packed Standard enrollment run][standard-packed-csr] restored the
+same diagnostic `netstandard2.1/Fdo.dll` in standalone Windows and
+Linux .NET 8 apps. Both completed the paired FDO 2.0 flow from DI and
+voucher transfer through TO0, TO1, and protected TO2 `fdo.csr` simple
+enrollment with ECDH256/A128GCM. The Owner issued and committed the
+certificate once; the Device validated it and installed it only after
+authenticating `DoneAck`. This covers an ECDSA P-256 CSR in paired roles,
+not independent peer or FDO 2.0 conformance.
+
 ## NativeAOT test evidence
 
 For FDO 2.0, hosted [validation of `16c99ea`][infrastructure-ci] ran the NativeAOT
@@ -248,3 +257,4 @@ servicing and the production Windows OpenSSL bindings still need approval.
 [dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46632726854
 [dual-version-peer]: https://github.com/marcschier/fdo/actions/runs/46631604985
 [standard-release-diagnostic]: https://github.com/marcschier/fdo/actions/runs/46813935351/job/143230750629
+[standard-packed-csr]: https://github.com/marcschier/fdo/actions/runs/46856575934
