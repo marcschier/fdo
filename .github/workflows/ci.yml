@@ -410,10 +410,18 @@ jobs:
           retention-days: 7
 
   standard-diagnostic-consumer-windows:
-    name: Verify the same diagnostic Standard package on Windows .NET 8
+    name: Verify the same diagnostic Standard package on Windows ${{ matrix.architecture }} .NET 8
     needs: standard-diagnostic-package
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -435,6 +443,7 @@ jobs:
           EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
           DIAGNOSTIC_PACKAGE_VERSION: ${{ needs.standard-diagnostic-package.outputs.package-version }}
           FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST: '1'
+          FDO_PACKAGE_CONSUMER_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           $version = $env:DIAGNOSTIC_PACKAGE_VERSION
           if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40})$' -or
@@ -447,7 +456,8 @@ jobs:
             throw 'The downloaded diagnostic package differs from the Linux-tested package.'
           }
           ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
-            -ExpectedCommit $env:GITHUB_SHA -RequireStandard -VerifyStrongNames
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard `
+            -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
 
@@ -665,12 +675,20 @@ jobs:
           if-no-files-found: error
 
   release-consumer-windows:
-    name: Verify the packed Standard asset on Windows .NET 8
+    name: Verify the packed Standard asset on Windows ${{ matrix.architecture }} .NET 8
     needs: release-artifact
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -691,6 +709,7 @@ jobs:
         env:
           EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 }}
           FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST: '1'
+          FDO_PACKAGE_CONSUMER_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           $packages = @(Get-ChildItem -LiteralPath bin/release-candidate -File -Filter 'Fdo.*.nupkg')
           if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
@@ -703,8 +722,8 @@ jobs:
           }
 
           ./eng/Test-Package.ps1 -Directory bin/release-candidate -ExpectedCommit $env:GITHUB_SHA `
-            -RequireStandard -VerifyStrongNames
+            -RequireStandard -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
-          "Verified $($package.Name) on Windows .NET 8 ($actual)." |
+          "Verified $($package.Name) on Windows $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE .NET 8 ($actual)." |
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

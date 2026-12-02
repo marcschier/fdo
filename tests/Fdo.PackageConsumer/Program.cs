@@ -2,6 +2,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
@@ -25,6 +26,17 @@ internal static class Program
             return await RecoveryProbe.Program.Main(args).ConfigureAwait(false);
         }
 
+        string? expectedArchitecture = Environment.GetEnvironmentVariable("FDO_PACKAGE_CONSUMER_ARCHITECTURE");
+        Architecture architecture = RuntimeInformation.ProcessArchitecture;
+        if (expectedArchitecture is not null &&
+            !string.Equals(architecture.ToString(), expectedArchitecture, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"The package consumer is running as {architecture}, not the requested {expectedArchitecture}.");
+        }
+
+        string runtime = RuntimeInformation.FrameworkDescription;
+        Console.WriteLine($"Packed Standard consumer runtime: {runtime}, {architecture}.");
         string assemblyPath = typeof(FdoDeviceInitializeSession).Assembly.Location;
         using (FileStream assembly = File.OpenRead(assemblyPath))
         {
