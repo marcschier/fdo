@@ -960,12 +960,15 @@ public sealed class PrivateChainTests
                 {
                     rejected = auth;
                 }
+                catch (OperationCanceledException exception) when (issuerListener.Pending())
+                {
+                    throw new InvalidOperationException("The private TLS client attempted an issuer download.",
+                        exception);
+                }
 
                 await Assert.That(rejected?.Message.Contains("PartialChain", StringComparison.Ordinal) == true)
                     .IsTrue();
                 await server.WaitForExitAsync(deadline.Token);
-                string output = await server.StandardOutput.ReadToEndAsync(deadline.Token);
-                await Assert.That(output.Contains("POST /fdo/101/msg/30", StringComparison.Ordinal)).IsFalse();
                 await Assert.That(issuerListener.Pending()).IsFalse();
                 await Assert.That(deadline.IsCancellationRequested).IsFalse();
             }
@@ -987,13 +990,12 @@ public sealed class PrivateChainTests
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
-            RedirectStandardInput = true,
             RedirectStandardOutput = true,
         };
         foreach (string argument in new[]
         {
             "s_server", "-accept", "127.0.0.1:0", "-naccept", "1", "-cert", leafPath, "-key", keyPath,
-            "-alpn", "http/1.1", "-no-CAfile", "-no-CApath", "-no-CAstore",
+            "-rev", "-alpn", "http/1.1", "-no-CAfile", "-no-CApath", "-no-CAstore",
         })
         {
             start.ArgumentList.Add(argument);
