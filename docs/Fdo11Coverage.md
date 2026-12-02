@@ -530,14 +530,22 @@ and 8 MiB total, and replaces entries under a writer lock. This run
 does not qualify independent processes, writer contention, or
 interruption during a write.
 
+The [cross-process cache run][standard-linux-revocation-cross-process]
+repeated the offline checks in independent .NET 8 processes on Linux
+x64 and ARM64. It also held the actual writer lock while staging a
+test-only unpublished file. A competing writer was rejected and a
+reader still saw the published entry. After the lock holder was killed,
+a new writer replaced that entry and removed the unpublished file. This
+does not test power-loss durability or cache behavior on network filesystems.
+
 The Linux checker is not wired into the shared voucher policy.
 It requires a CRL with a next-update time and rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
 [OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
 single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
-persists to disk. Cross-process offline reuse and differences in
-accepted inputs still need qualification before the Standard voucher
-policy can claim parity.
+persists to disk in the platform's cache directory. A production private
+directory policy and differences in accepted inputs still need qualification
+before the Standard voucher policy can claim parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -847,6 +855,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-pem-crl]: https://github.com/marcschier/fdo/actions/runs/46820473307
 [standard-linux-revocation-fallback]: https://github.com/marcschier/fdo/actions/runs/46820976514
 [standard-linux-revocation-disk]: https://github.com/marcschier/fdo/actions/runs/46821597076
+[standard-linux-revocation-cross-process]: https://github.com/marcschier/fdo/actions/runs/46822096930
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
