@@ -16,7 +16,8 @@ internal static class SymCryptDhNative
     {
         string path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER")
             ?? throw new InvalidOperationException("The SymCrypt probe needs the pinned hosted module path.");
-        var module = WindowsNativeLoadProbe.OpenWithExport(path, "SymCryptModuleInitEx");
+        var module = WindowsNativeLoadProbe.OpenWithExport(
+            path, "SymCryptModuleInitEx", system32DependenciesOnly: true);
         try
         {
             Check(module.Resolve<Initialize>("SymCryptModuleInitEx")(103, 13), "initialize the pinned module");

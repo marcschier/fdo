@@ -4,6 +4,7 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
 namespace Fdo.StandardCryptoProbe;
@@ -13,7 +14,7 @@ internal static class WindowsNativeLoadProbe
     private const uint SearchDllLoadDirectory = 0x00000100;
     private const uint SearchSystem32 = 0x00000800;
 
-    public static ModuleHandle OpenWithExport(string path, string export)
+    public static ModuleHandle OpenWithExport(string path, string export, bool system32DependenciesOnly = false)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -25,7 +26,9 @@ internal static class WindowsNativeLoadProbe
             throw new ArgumentException("Expected an absolute native library path.", nameof(path));
         }
 
-        ModuleHandle module = LoadLibraryEx(path, IntPtr.Zero, SearchDllLoadDirectory | SearchSystem32);
+        path = Path.GetFullPath(path);
+        uint flags = system32DependenciesOnly ? SearchSystem32 : SearchDllLoadDirectory | SearchSystem32;
+        ModuleHandle module = LoadLibraryEx(path, IntPtr.Zero, flags);
         if (module.IsInvalid)
         {
             int error = Marshal.GetLastWin32Error();
@@ -33,14 +36,26 @@ internal static class WindowsNativeLoadProbe
             throw new Win32Exception(error, $"Could not load '{path}'.");
         }
 
-        if (GetProcAddress(module, export) == IntPtr.Zero)
+        try
         {
-            int error = Marshal.GetLastWin32Error();
-            module.Dispose();
-            throw new Win32Exception(error, $"'{path}' does not export '{export}'.");
-        }
+            if (system32DependenciesOnly && !string.Equals(
+                path, module.GetMappedPath(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CryptographicException("The native loader did not map the requested module path.");
+            }
 
-        return module;
+            if (GetProcAddress(module, export) == IntPtr.Zero)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"'{path}' does not export '{export}'.");
+            }
+
+            return module;
+        }
+        catch
+        {
+            module.Dispose();
+            throw;
+        }
     }
 
     [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", ExactSpelling = true,
@@ -52,6 +67,11 @@ internal static class WindowsNativeLoadProbe
         BestFitMapping = false, ThrowOnUnmappableChar = true, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern IntPtr GetProcAddress(ModuleHandle module, [MarshalAs(UnmanagedType.LPStr)] string export);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleFileNameW", ExactSpelling = true,
+        CharSet = CharSet.Unicode, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint GetModuleFileName(ModuleHandle module, [Out] char[] path, uint pathSize);
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -73,6 +93,18 @@ internal static class WindowsNativeLoadProbe
             }
 
             return Marshal.GetDelegateForFunctionPointer<T>(address);
+        }
+
+        internal string GetMappedPath()
+        {
+            var path = new char[32768];
+            uint size = GetModuleFileName(this, path, (uint)path.Length);
+            if (size == 0 || size >= path.Length)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the mapped module path.");
+            }
+
+            return Path.GetFullPath(new string(path, 0, (int)size));
         }
 
         protected override bool ReleaseHandle() => FreeLibrary(handle);
