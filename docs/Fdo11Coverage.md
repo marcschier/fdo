@@ -24,7 +24,7 @@ remove those rows.
 | [§§3.1–3.3][encoding] | CBOR primitives, COSE, EAT, public key formats, hash/HMAC, nonce, GUID, address and IV types | All | Audit each 1.1 encoding and array or map constraint. Preserve authenticated bytes; use authoritative byte vectors where available. |
 | [§§1.5.2, 3.5; Appendix B][attestation] | ECDSA P-256/P-384, X.509/X5CHAIN and certificate trust | Device, Manufacturer, Owner, Rendezvous | Qualify both curves and encodings. Test the credential chain and reject incorrect signer, nonce, or certificate binding. |
 | [§§1.5.2, 3.5.1; Appendix D][epid] | EPID10 and EPID11 attestation | Device, Owner, Rendezvous | Provider not selected. Exercise real signing and verification, the variant-specific eA/eB and signature encodings, and group or revocation policy. Use known-good and rejection vectors for each variant. |
-| [§§1.5.3, 3.3.4, 3.4.2–3.4.3][voucher] | Create, persist, transfer and extend 1.1 vouchers; SHA-256/384, HMAC-SHA-256/384, RSA2048RESTR and RSAPKCS, both ECDSA curves, and other standardized encodings/options where applicable | Manufacturer, supply-chain host, Owner | Version-101 transfer supports SPKI, including [signing-only RSA-PSS][pss-ci], leaf-first ECDSA and RSA X5CHAIN, and public COSE_Key for P-256/P-384 EC2 and RSA2048RESTR/RSAPKCS. The EC2 decoder accepts compressed or uncompressed points. Version 200 does not opt into COSE_Key, RSA-PSS, or RSA X5CHAIN. Device and Rendezvous hosts can validate the current voucher Owner's X5CHAIN against an independent private root; past-Owner certificate policy is separate. Independent RSA-PSS remains open. |
+| [§§1.5.3, 3.3.4, 3.4.2–3.4.3][voucher] | Create, persist, transfer and extend 1.1 vouchers; SHA-256/384, HMAC-SHA-256/384, RSA2048RESTR and RSAPKCS, both ECDSA curves, and other standardized encodings/options where applicable | Manufacturer, supply-chain host, Owner | Version-101 transfer supports SPKI, leaf-first ECDSA and RSA X5CHAIN, and public COSE_Key for P-256/P-384 EC2 and RSA. The EC2 decoder accepts compressed or uncompressed points. [Packed RSA-PSS fixtures][standard-packed-pss-go] used SPKI and COSE_Key with a test-only Go decoder. Version 200 does not opt into COSE_Key, RSA-PSS, or RSA X5CHAIN. Device and Rendezvous hosts can validate the current voucher Owner's X5CHAIN against an independent private root; past-Owner certificate policy is separate. |
 | [§§3.4.4–3.4.6][voucher] | Voucher recovery/reset and party-specific validation | Device, Manufacturer, Owner, Rendezvous | Device TO2 checks installed anchors and the voucher HMAC; Owner and Rendezvous check certificate trust and the ordered entries before accepting the voucher. Go fixtures exercise voucher validation on the Device and direct TO0. `RestoreFdo11ReturnedVoucher` checks a signed return and restores the first earlier prefix without changing the Device. [Local process-termination tests][recovery-ci] cover replacement recovery. Factory reset and credential custody belong to the host. |
 | [§§3.3.13–3.3.14, 3.7][rendezvous] | Role-scoped RendezvousInfo, addresses, transport choice, delays, bypass, TLS certificate hash directives and external information | Device, Owner | Role-scoped discovery supports HTTP(S), TCP and TLS, plus explicit delays. HTTPS lookup and direct TO2 bypass check the Device's SHA-256 leaf pin in addition to normal TLS trust. The stream bypass checks the actual peer leaf of the host-authenticated TLS stream. Built-in runners reject authority pins when they cannot identify the server-supplied certificates used in the validated chain. Hosts with that evidence can use `RunWithAuthenticatedBypassPeerAsync` on a transport bound to the same TLS connection. Bypass exposes `RVExtRV` for host-defined mechanisms and allows direct TO2 with a zero-entry voucher only for the authenticated initial Owner. |
 | [§5.1.1][messages] | Error 255 encoding, error codes, termination and handling before/after session protection | All | DI, TO0 and TO1 bindings validate received Errors against the preceding message. HTTP hosts can retain completed bindings briefly for one correlated Error. An opt-in TO2 HTTP binding accepts only a protected Error naming Done2. Stream hosts can set a bounded post-final read and never acknowledge an Error. The Manufacturer rejects malformed DI bodies before invoking the host callback for that turn. Rendezvous returns `RESOURCE_NOT_FOUND` for missing or expired TO1 registrations and rejects malformed Hello, invalid OwnerSign or invalid TO1 proof. The TO2 Owner can reject Hello or a voucher-entry request with a clear Error and an authenticated protected request with a sealed Error. The Device sends a protected Error when it rejects authenticated SetupDevice, OwnerServiceInfoReady, OwnerServiceInfo, or Done2. It sends nothing when authentication fails. A final Error does not undo a write. Other automatic Error turns remain open. |
@@ -200,14 +200,17 @@ The [unchanged Go peer][pss-peer] supports PSS signatures but leaves
 does not recognize that key OID. Its passing jobs are regression
 evidence, not independent RSA-PSS wire interoperability.
 
-The [packed RSA-PSS SPKI run][standard-packed-pss-go-spki] used the same
+The [packed RSA-PSS run][standard-packed-pss-go] used the same
 Standard DLL as the standalone Windows and Linux .NET 8 consumers.
 The Go Device completed FDO 1.1 initialization and protected replacement
-with PS256 over `DHKEXid14` and PS384 over `DHKEXid15`. A test-only
-decoder supplied the constrained SPKI public key; the original wire
-bytes stayed in the signed transcripts. Upstream Go verified the COSE
-signatures, derived the channel, and saved the replacement credential.
-This does not qualify unmodified Go SPKI parsing or RSA-PSS `COSE_Key`.
+on Linux with PS256 over `DHKEXid14` and PS384 over `DHKEXid15`. Each
+profile ran twice, with the Manufacturer and current Owner keys encoded
+as constrained SPKI or a signing-only `COSE_Key`. Only the Go key
+decoder was adapted. The original key bytes stayed in the signed
+transcripts, and upstream Go verified the COSE signatures, derived the
+channel, and saved the replacement credential. The new Owner key in
+`SetupDevice` was SPKI in all four cases. This does not qualify either
+RSA-PSS encoding with unmodified Go or qualify these exchanges on Windows.
 
 `Fdo11RsaPssVectorTests` uses public fixtures generated outside Fdo.
 OpenSSL 3.5.9 signed fixed [COSE Sign1 inputs][cose-sign1] with empty
@@ -1057,7 +1060,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [cose-operations-peer]: https://github.com/marcschier/fdo/actions/runs/46480006652
 [pss-ci]: https://github.com/marcschier/fdo/actions/runs/46483816406/job/142077913876
 [pss-peer]: https://github.com/marcschier/fdo/actions/runs/46483809215
-[standard-packed-pss-go-spki]: https://github.com/marcschier/fdo/actions/runs/46848189488/job/143346436252
+[standard-packed-pss-go]: https://github.com/marcschier/fdo/actions/runs/46849433308/job/143350693093
 [pss-cose]: https://www.rfc-editor.org/rfc/rfc8230.html#section-2
 [pss-cose-ci]: https://github.com/marcschier/fdo/actions/runs/46604927283
 [rsa-chain-ci]: https://github.com/marcschier/fdo/actions/runs/46487776692
