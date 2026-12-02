@@ -371,6 +371,7 @@ jobs:
           digest-mismatch: error
       - name: Restore and run against the exact Linux diagnostic package
         shell: pwsh
+        timeout-minutes: 5
         env:
           EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
           DIAGNOSTIC_PACKAGE_VERSION: ${{ needs.standard-diagnostic-package.outputs.package-version }}
@@ -620,6 +621,7 @@ jobs:
           digest-mismatch: error
       - name: Restore and run against the exact Linux-qualified package
         shell: pwsh
+        timeout-minutes: 5
         env:
           EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 }}
           FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST: '1'

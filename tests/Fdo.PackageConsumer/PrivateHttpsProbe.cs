@@ -117,16 +117,22 @@ internal static class PrivateHttpsProbe
         await HttpReplacementProbe.RunSystemHttpsAsync(server, rejectedHost: HttpReplacementProbe.OwnerHost)
             .ConfigureAwait(false);
         using var rootCertificate = new X509Certificate2(root.RawData);
-        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        // CurrentUser root installation asks for desktop confirmation on Windows.
+        using var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
         store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
         if (ContainsRoot())
         {
-            throw new InvalidOperationException("The fresh fixture root is already in the current user's store.");
+            throw new InvalidOperationException("The fresh fixture root is already in the hosted machine store.");
         }
 
         try
         {
             store.Add(rootCertificate);
+            if (!ContainsRoot())
+            {
+                throw new InvalidOperationException("The fixture root was not installed in the hosted machine store.");
+            }
+
             await HttpReplacementProbe.RunSystemHttpsAsync(server, rejectedHost: "wrong-packed-standard-owner.invalid")
                 .ConfigureAwait(false);
             await HttpReplacementProbe.RunSystemHttpsAsync(server).ConfigureAwait(false);
@@ -136,11 +142,12 @@ internal static class PrivateHttpsProbe
             store.Remove(rootCertificate);
             if (ContainsRoot())
             {
-                throw new InvalidOperationException("The temporary fixture root remains in the current user's store.");
+                throw new InvalidOperationException("The temporary fixture root remains in the hosted machine store.");
             }
         }
 
-        Console.WriteLine("Packed Standard approved-IP system HTTPS rejected untrusted CA and wrong name before POST.");
+        Console.WriteLine("Packed Standard approved-IP HTTPS rejected untrusted CA and wrong name before POST; " +
+            "temporary system root removed.");
 
         bool ContainsRoot()
         {
