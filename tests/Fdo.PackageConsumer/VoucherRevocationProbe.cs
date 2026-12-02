@@ -79,7 +79,9 @@ internal static class VoucherRevocationProbe
         issuance.CertificateExtensions.Add(
             CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([endpoint.AbsoluteUri]));
         byte[] serial = [1, 2, 3];
-        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-2), now.AddHours(2), serial);
+        using X509Certificate2 leaf = issuance.Create(issuer.SubjectName,
+            X509SignatureGenerator.CreateForRSA(issuerKey, RSASignaturePadding.Pkcs1),
+            now.AddHours(-2), now.AddHours(2), serial);
         var list = new CertificateRevocationListBuilder();
         if (revoked)
         {
