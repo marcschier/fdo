@@ -754,6 +754,14 @@ revision completed FDO 1.1 DI and protected replacement with the packed
 `DHKEXid15`. This qualifies those RSA2048RESTR and RSAPKCS exchanges on
 Linux x64; it does not qualify RSA-PSS with the independent peer.
 
+The [full packed upstream run][standard-packed-full-peer-matrix]
+repeated all 19 existing FDO 1.1 Go fixtures on Linux x64 .NET 8.
+Each fixture loaded the same Standard DLL by SHA-256. The cases
+covered DI, TO0 and TO1 in both directions, protected TO2 replacement
+and reuse, and both mixed-curve reuse pairings. The mixed-curve cases
+still use out-of-band provisioning, not independent mixed-curve DI.
+The run covers the existing fixture matrix, not every FDO 1.1 option.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -1013,6 +1021,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369
+[standard-packed-full-peer-matrix]: https://github.com/marcschier/fdo/actions/runs/46838596827
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
