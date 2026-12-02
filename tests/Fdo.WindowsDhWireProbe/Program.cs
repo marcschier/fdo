@@ -1,6 +1,7 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Fdo.Initialization;
 using Fdo.PackageConsumer;
@@ -17,6 +18,8 @@ internal static class Program
             throw new InvalidOperationException("The wire probe requires the separate Windows .NET 8 DH prototype.");
         }
 
-        await HttpReplacementProbe.RunFiniteFieldDhAsync("Test-only Windows SymCrypt").ConfigureAwait(false);
+        string architecture = RuntimeInformation.ProcessArchitecture.ToString();
+        await HttpReplacementProbe.RunFiniteFieldDhAsync($"Test-only Windows {architecture} SymCrypt")
+            .ConfigureAwait(false);
     }
 }

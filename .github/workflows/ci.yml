@@ -170,6 +170,30 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-openssl-dh')
           exit 0
 
+  standard-dh-arm64-diagnostic:
+    name: Verify the test-only Windows ARM64 DH prototype
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - name: Run both DH groups in the separate Standard prototype
+        shell: pwsh
+        run: |
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-arm64-probe') -Architecture arm64
+          $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
+          ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
+          dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release "-p:FdoSymCryptWireProbeSource=$source"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
   epid-diagnostics:
     name: Intel EPID 1.1 SDK vectors (not FDO)
     if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_epid
