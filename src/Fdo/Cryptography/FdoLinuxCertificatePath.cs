@@ -207,6 +207,9 @@ internal static partial class FdoLinuxCertificatePath
     }
 
     /// <summary>Lets OpenSSL check the signature and serial without overriding any other failure.</summary>
+    /// <param name="accepted">The verification result before the callback.</param>
+    /// <param name="context">The active OpenSSL certificate verification context.</param>
+    /// <returns>One if verification may continue; otherwise zero.</returns>
     private static int AllowExpiredCrl(int accepted, nint context) =>
         accepted != 0 || (X509_STORE_CTX_get_error(context) == CrlHasExpired &&
             X509_STORE_CTX_get_error_depth(context) == 0) ? 1 : 0;
