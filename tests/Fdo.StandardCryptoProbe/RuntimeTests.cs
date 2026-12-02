@@ -27,7 +27,7 @@ public sealed class RuntimeTests
         await Assert.That(ReferenceEquals(primitives, typeof(FdoCoseAead).Assembly)).IsTrue();
         await Assert.That(ReferenceEquals(primitives, typeof(FdoSocketConnect).Assembly)).IsTrue();
         await Assert.That(ReferenceEquals(primitives, typeof(StandardHttpCandidate).Assembly)).IsTrue();
-        await Assert.That(ReferenceEquals(primitives, typeof(NativeKeyAgreementProbe).Assembly)).IsTrue();
+        await Assert.That(ReferenceEquals(primitives, typeof(FdoEcdhKeyExchange).Assembly)).IsTrue();
         await Assert.That(Environment.Version.Major).IsEqualTo(8);
 
         bool ccm = FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.AesCcm16_128_128);

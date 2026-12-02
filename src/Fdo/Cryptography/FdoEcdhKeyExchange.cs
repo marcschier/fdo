@@ -4,6 +4,11 @@ using System;
 using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+#if NETSTANDARD2_1
+using EcdhKey = Fdo.Cryptography.FdoStandardEcdh.EcdhKey;
+#else
+using EcdhKey = System.Security.Cryptography.ECDiffieHellman;
+#endif
 
 namespace Fdo.Cryptography;
 
@@ -14,7 +19,7 @@ internal enum FdoEcdhParty
 }
 
 /// <summary>
-/// Creates one FDO 2.0 ECDH exchange using an ephemeral BCL key. Parameters
+/// Creates one FDO ECDH exchange using an ephemeral platform key. Parameters
 /// are untrusted until their enclosing signed messages and voucher chain are
 /// authenticated. This type does not verify a peer or establish a session.
 /// </summary>
@@ -27,7 +32,7 @@ internal sealed class FdoEcdhKeyExchange : IFdoPairedKeyExchange
     private readonly int _coordinateLength;
     private readonly int _randomLength;
     private readonly byte[] _parameter;
-    private ECDiffieHellman? _key;
+    private EcdhKey? _key;
     private bool _attempted;
     private bool _disposed;
 
@@ -36,7 +41,7 @@ internal sealed class FdoEcdhKeyExchange : IFdoPairedKeyExchange
         ECCurve curve,
         int coordinateLength,
         int randomLength,
-        ECDiffieHellman key,
+        EcdhKey key,
         byte[] parameter)
     {
         _party = party;
@@ -70,12 +75,20 @@ internal sealed class FdoEcdhKeyExchange : IFdoPairedKeyExchange
             _ => throw new ArgumentOutOfRangeException(nameof(suite)),
         };
 
-        ECDiffieHellman key = ECDiffieHellman.Create(curve);
+#if NETSTANDARD2_1
+        EcdhKey key = FdoStandardEcdh.OpenEcdh(coordinateLength);
+#else
+        EcdhKey key = ECDiffieHellman.Create(curve);
+#endif
         try
         {
-            ECParameters publicKey = key.ExportParameters(false);
-            if (publicKey.Q.X is not byte[] x || x.Length != coordinateLength ||
-                publicKey.Q.Y is not byte[] y || y.Length != coordinateLength)
+#if NETSTANDARD2_1
+            ECPoint point = key.ExportPoint();
+#else
+            ECPoint point = key.ExportParameters(false).Q;
+#endif
+            if (point.X is not byte[] x || x.Length != coordinateLength ||
+                point.Y is not byte[] y || y.Length != coordinateLength)
             {
                 throw new CryptographicException("The ECDH provider returned coordinates of an unexpected length.");
             }
@@ -150,8 +163,12 @@ internal sealed class FdoEcdhKeyExchange : IFdoPairedKeyExchange
                     Q = new ECPoint { X = x.ToArray(), Y = y.ToArray() },
                 };
                 using ECDiffieHellman peer = ImportPeer(peerKey);
+#if NETSTANDARD2_1
+                rawSecret = _key!.Derive([.. x, .. y], peer.ExportSubjectPublicKeyInfo());
+#else
                 using ECDiffieHellmanPublicKey publicKey = peer.PublicKey;
                 rawSecret = _key!.DeriveRawSecretAgreement(publicKey);
+#endif
                 if (rawSecret.Length == 0 || rawSecret.Length > _coordinateLength)
                 {
                     throw new CryptographicException("The ECDH provider returned a shared secret of an unexpected length.");

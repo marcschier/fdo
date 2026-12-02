@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Fdo.Tests.Cryptography;
-using PortablePrimitives::Fdo.StandardCryptoProbe;
+using PortablePrimitives::Fdo.Cryptography;
 
 namespace Fdo.StandardCryptoProbe;
 
@@ -23,7 +23,7 @@ public sealed class CngDhCandidateTests
         int[] widths = new int[8];
         for (int i = 0; i < widths.Length; i++)
         {
-            widths[i] = NativeKeyAgreementProbe.MeasureCngDhExponentBits(modulus);
+            widths[i] = FdoStandardEcdh.MeasureCngDhExponentBits(modulus);
             await Assert.That(widths[i] > 0 && widths[i] <= 8 * modulus.Length).IsTrue();
         }
 

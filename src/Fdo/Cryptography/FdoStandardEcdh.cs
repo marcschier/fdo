@@ -1,5 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if NETSTANDARD2_1
 using System;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
@@ -7,11 +8,12 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
-namespace Fdo.StandardCryptoProbe;
+namespace Fdo.Cryptography;
 
 [UnsupportedOSPlatform("browser")]
-internal static class NativeKeyAgreementProbe
+internal static class FdoStandardEcdh
 {
+#if FDO_STANDARD_ECDH_FIXTURES
     public static (byte[] LocalPoint, byte[] Secret) Derive(
         int width, byte[] peerPoint, byte[] peerSpki,
         (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null)
@@ -19,32 +21,47 @@ internal static class NativeKeyAgreementProbe
         using EcdhKey local = OpenEcdh(width, testVector);
         return (local.ExportCoordinates(), local.Derive(peerPoint, peerSpki));
     }
+#endif
 
     public static EcdhKey OpenEcdh(
-        int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null)
+        int width
+#if FDO_STANDARD_ECDH_FIXTURES
+        , (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector = null
+#endif
+        )
     {
         if (width is not (32 or 48))
         {
             throw new ArgumentOutOfRangeException(nameof(width));
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (FdoPlatform.IsWindows())
         {
+#if FDO_STANDARD_ECDH_FIXTURES
             return Cng.OpenEcdh(width, testVector);
+#else
+            return Cng.OpenEcdh(width);
+#endif
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        if (FdoPlatform.IsLinux())
         {
+#if FDO_STANDARD_ECDH_FIXTURES
             return OpenSsl.OpenEcdh(width, testVector?.Pkcs8);
+#else
+            return OpenSsl.OpenEcdh(width);
+#endif
         }
 
-        throw new PlatformNotSupportedException("The native ECDH probe covers Windows and Linux only.");
+        throw new PlatformNotSupportedException("Standard raw ECDH requires Windows CNG or Linux OpenSSL 3.");
     }
 
     public sealed class EcdhKey(
         byte[] coordinates, Func<byte[], byte[], byte[]> agree, Action release) : IDisposable
     {
+#if FDO_STANDARD_ECDH_FIXTURES
         public byte[] ExportCoordinates() => (byte[])coordinates.Clone();
+#endif
 
         public ECPoint ExportPoint()
         {
@@ -65,6 +82,7 @@ internal static class NativeKeyAgreementProbe
         public void Dispose() => release();
     }
 
+#if FDO_STANDARD_ECDH_FIXTURES
     public static int MeasureCngDhExponentBits(byte[] modulus)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -74,11 +92,13 @@ internal static class NativeKeyAgreementProbe
 
         return Cng.MeasureDhExponentBits(modulus);
     }
+#endif
 
     private static class Cng
     {
         private const string Library = "bcrypt.dll";
 
+#if FDO_STANDARD_ECDH_FIXTURES
         public static int MeasureDhExponentBits(byte[] modulus)
         {
             int width = modulus.Length;
@@ -149,13 +169,24 @@ internal static class NativeKeyAgreementProbe
             }
         }
 
-        public static EcdhKey OpenEcdh(int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
+#endif
+
+        public static EcdhKey OpenEcdh(
+            int width
+#if FDO_STANDARD_ECDH_FIXTURES
+            , (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector
+#endif
+            )
         {
             Check(BCryptOpenAlgorithmProvider(out Algorithm provider, width == 32 ? "ECDH_P256" : "ECDH_P384",
                 null, 0), "open the ECDH provider");
             try
             {
+#if FDO_STANDARD_ECDH_FIXTURES
                 Key local = CreateLocalKey(provider, width, testVector);
+#else
+                Key local = CreateLocalKey(provider, width);
+#endif
                 try
                 {
                     var localBlob = new byte[8 + (2 * width)];
@@ -224,8 +255,13 @@ internal static class NativeKeyAgreementProbe
         }
 
         private static Key CreateLocalKey(
-            Algorithm provider, int width, (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector)
+            Algorithm provider, int width
+#if FDO_STANDARD_ECDH_FIXTURES
+            , (byte[] Point, byte[] Scalar, byte[] Pkcs8)? testVector
+#endif
+            )
         {
+#if FDO_STANDARD_ECDH_FIXTURES
             if (testVector is { } vector)
             {
                 var blob = new byte[8 + (3 * width)];
@@ -245,6 +281,7 @@ internal static class NativeKeyAgreementProbe
                     CryptographicOperations.ZeroMemory(blob);
                 }
             }
+#endif
 
             Check(BCryptGenerateKeyPair(provider, out Key local, width * 8, 0), "generate the ephemeral key");
             try
@@ -299,9 +336,11 @@ internal static class NativeKeyAgreementProbe
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int BCryptFinalizeKeyPair(Key key, uint flags);
 
+#if FDO_STANDARD_ECDH_FIXTURES
         [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int BCryptSetProperty(Key key, string property, byte[] input, int length, uint flags);
+#endif
 
         [DllImport(Library, CharSet = CharSet.Unicode, ExactSpelling = true)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -336,9 +375,18 @@ internal static class NativeKeyAgreementProbe
     {
         private const string Library = "libcrypto.so.3";
 
-        public static EcdhKey OpenEcdh(int width, byte[]? testPkcs8)
+        public static EcdhKey OpenEcdh(
+            int width
+#if FDO_STANDARD_ECDH_FIXTURES
+            , byte[]? testPkcs8
+#endif
+            )
         {
+#if FDO_STANDARD_ECDH_FIXTURES
             Key local = CreateLocalKey(width, testPkcs8);
+#else
+            Key local = CreateLocalKey(width);
+#endif
             try
             {
                 byte[] point = new byte[1 + (2 * width)];
@@ -394,23 +442,19 @@ internal static class NativeKeyAgreementProbe
             }
         }
 
-        private static unsafe Key CreateLocalKey(int width, byte[]? testPkcs8)
+        private static Key CreateLocalKey(
+            int width
+#if FDO_STANDARD_ECDH_FIXTURES
+            , byte[]? testPkcs8
+#endif
+            )
         {
+#if FDO_STANDARD_ECDH_FIXTURES
             if (testPkcs8 is not null)
             {
-                fixed (byte* encoded = testPkcs8)
-                {
-                    byte* cursor = encoded;
-                    Key key = d2i_AutoPrivateKey(IntPtr.Zero, ref cursor, testPkcs8.Length);
-                    if (key.IsInvalid || cursor - encoded != testPkcs8.Length)
-                    {
-                        key.Dispose();
-                        throw new CryptographicException("OpenSSL could not import the test key in full.");
-                    }
-
-                    return key;
-                }
+                return ImportFixtureKey(testPkcs8);
             }
+#endif
 
             using Context generator = EVP_PKEY_CTX_new_from_name(IntPtr.Zero, "EC", IntPtr.Zero);
             Check(generator.IsInvalid ? 0 : 1, "open the EC provider");
@@ -420,6 +464,24 @@ internal static class NativeKeyAgreementProbe
             Check(EVP_PKEY_generate(generator, out Key local), "generate the ephemeral key");
             return local;
         }
+
+#if FDO_STANDARD_ECDH_FIXTURES
+        private static unsafe Key ImportFixtureKey(byte[] pkcs8)
+        {
+            fixed (byte* encoded = pkcs8)
+            {
+                byte* cursor = encoded;
+                Key key = d2i_AutoPrivateKey(IntPtr.Zero, ref cursor, pkcs8.Length);
+                if (key.IsInvalid || cursor - encoded != pkcs8.Length)
+                {
+                    key.Dispose();
+                    throw new CryptographicException("OpenSSL could not import the test key in full.");
+                }
+
+                return key;
+            }
+        }
+#endif
 
         private static void Check(int status, string operation)
         {
@@ -478,9 +540,11 @@ internal static class NativeKeyAgreementProbe
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static extern unsafe Key d2i_PUBKEY(IntPtr key, ref byte* input, nint length);
 
+#if FDO_STANDARD_ECDH_FIXTURES
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         private static extern unsafe Key d2i_AutoPrivateKey(IntPtr key, ref byte* input, nint length);
+#endif
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -503,3 +567,4 @@ internal static class NativeKeyAgreementProbe
         private static extern void EVP_PKEY_free(IntPtr key);
     }
 }
+#endif

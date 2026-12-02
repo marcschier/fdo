@@ -89,9 +89,7 @@ jobs:
           $env:FDO_STANDARD_CRYPTO_REPORT = $report
           $properties = @()
           if (!$IsMacOS) {
-            $ecdhSource = Join-Path $env:RUNNER_TEMP 'FdoEcdhKeyExchange.Probe.cs'
-            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ecdh -OutputPath $ecdhSource
-            $properties += "-p:FdoPortableEcdhProbeSource=$ecdhSource"
+            $properties += '-p:FdoRunStandardEcdhTests=true'
           }
           if ($IsLinux) {
             $properties += '-p:FdoUseCheckedInDh=true'
