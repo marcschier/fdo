@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Fdo.Tests.Cryptography;
+using PortablePrimitives::Fdo.Cryptography;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
 
 namespace Fdo.StandardCryptoProbe;
@@ -26,10 +27,7 @@ public sealed class SymCryptDhCandidateTests
     public async Task SymCryptDerivesPublicValuesAndAgreementFromExactWidthPrivateInputs(
         int group, int exponentBits, string primeHex)
     {
-        string path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER")
-            ?? throw new InvalidOperationException("The SymCrypt probe needs the pinned hosted module path.");
-        using var module = WindowsNativeLoadProbe.OpenWithExport(path, "SymCryptModuleInitEx");
-        Check(module.Resolve<Initialize>("SymCryptModuleInitEx")(103, 13), "initialize the pinned module");
+        using var module = LoadModule();
         int width = primeHex.Length / 2;
         var prime = new BigInteger(Convert.FromHexString(primeHex), isUnsigned: true, isBigEndian: true);
         // Only fixed non-secret fixture inputs are used with managed modular exponentiation.
@@ -56,9 +54,7 @@ public sealed class SymCryptDhCandidateTests
             EnsureAllocated(keyA);
             EnsureAllocated(keyB);
             EnsureAllocated(peer);
-            var setLength = module.Resolve<SetLength>("SymCryptDlkeySetPrivateKeyLength");
             var import = module.Resolve<Import>("SymCryptDlkeySetValue");
-            var export = module.Resolve<Export>("SymCryptDlkeyGetValue");
             byte[] publicA = DerivePublic(keyA, a);
             byte[] publicB = DerivePublic(keyB, b);
             await Assert.That(publicA.AsSpan().SequenceEqual(Pad(ya))).IsTrue();
@@ -81,21 +77,8 @@ public sealed class SymCryptDhCandidateTests
 
             byte[] DerivePublic(nint key, BigInteger exponent)
             {
-                Check(setLength(key, (uint)exponentBits, 0), "set the exact-width input bound");
                 byte[] privateBytes = exponent.ToByteArray(isUnsigned: true, isBigEndian: true);
-                try
-                {
-                    Check(import(privateBytes, (nuint)privateBytes.Length, null, 0, MsbFirst, DhKey, key),
-                        "derive the public value from only the private exponent");
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(privateBytes);
-                }
-
-                var result = new byte[width];
-                Check(export(key, null, 0, result, (nuint)width, MsbFirst, 0), "export only the public key");
-                return result;
+                return ImportPrivateAndDerivePublic(module, key, width, privateBytes);
             }
         }
         finally
@@ -113,6 +96,110 @@ public sealed class SymCryptDhCandidateTests
             bytes.CopyTo(output.AsSpan(width - bytes.Length));
             return output;
         }
+    }
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
+    [Arguments(14, 256, 256)]
+    [Arguments(15, 768, 384)]
+    public async Task FreshExactWidthSymCryptKeysAgreeWithIndependentOpenSslPeer(
+        int group, int exponentBits, int width)
+    {
+        FdoDhGroup peerGroup = group == 14 ? FdoDhGroup.DhkexId14 : FdoDhGroup.DhkexId15;
+        using var module = LoadModule();
+        var freeGroup = module.Resolve<Free>("SymCryptDlgroupFree");
+        var freeKey = module.Resolve<Free>("SymCryptDlkeyFree");
+        nint nativeGroup = module.Resolve<AllocateGroup>("SymCryptDlgroupAllocate")((uint)(8 * width), 0);
+        try
+        {
+            EnsureAllocated(nativeGroup);
+            Check(module.Resolve<SelectGroup>("SymCryptDlgroupSetValueSafePrime")(IkeSafePrimeGroup, nativeGroup),
+                "select the RFC 3526 group");
+            var allocate = module.Resolve<AllocateKey>("SymCryptDlkeyAllocate");
+            var import = module.Resolve<Import>("SymCryptDlkeySetValue");
+            var agree = module.Resolve<Agree>("SymCryptDhSecretAgreement");
+            byte[]? previous = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                nint local = 0;
+                nint peer = 0;
+                byte[]? independentSecret = null;
+                var nativeSecret = new byte[width];
+                try
+                {
+                    local = allocate(nativeGroup);
+                    peer = allocate(nativeGroup);
+                    EnsureAllocated(local);
+                    EnsureAllocated(peer);
+                    byte[] exponent = RandomNumberGenerator.GetBytes(exponentBits / 8);
+                    exponent[0] |= 0x80;
+                    byte[] localPublic = ImportPrivateAndDerivePublic(module, local, width, exponent);
+                    await Assert.That(previous is null || !localPublic.AsSpan().SequenceEqual(previous)).IsTrue();
+                    previous = localPublic;
+
+                    using var independent = FdoDhKeyExchange.Create(peerGroup);
+                    byte[] peerPublic = independent.ExportParameter();
+                    Check(import(null, 0, peerPublic, (nuint)peerPublic.Length, MsbFirst, DhKey, peer),
+                        "import the independently generated OpenSSL public value");
+                    independentSecret = independent.DeriveSharedSecret(localPublic);
+                    Check(agree(local, peer, MsbFirst, 0, nativeSecret, (nuint)width), "derive the live DH agreement");
+                    bool agrees = CryptographicOperations.FixedTimeEquals(nativeSecret, independentSecret);
+                    await Assert.That(agrees).IsTrue();
+                }
+                finally
+                {
+                    FreeIfAllocated(freeKey, peer);
+                    FreeIfAllocated(freeKey, local);
+                    CryptographicOperations.ZeroMemory(nativeSecret);
+                    if (independentSecret is not null)
+                    {
+                        CryptographicOperations.ZeroMemory(independentSecret);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            FreeIfAllocated(freeGroup, nativeGroup);
+        }
+    }
+
+    private static WindowsNativeLoadProbe.ModuleHandle LoadModule()
+    {
+        string path = Environment.GetEnvironmentVariable("FDO_STANDARD_SYMCRYPT_PROVIDER")
+            ?? throw new InvalidOperationException("The SymCrypt probe needs the pinned hosted module path.");
+        var module = WindowsNativeLoadProbe.OpenWithExport(path, "SymCryptModuleInitEx");
+        try
+        {
+            Check(module.Resolve<Initialize>("SymCryptModuleInitEx")(103, 13), "initialize the pinned module");
+            return module;
+        }
+        catch
+        {
+            module.Dispose();
+            throw;
+        }
+    }
+
+    private static byte[] ImportPrivateAndDerivePublic(
+        WindowsNativeLoadProbe.ModuleHandle module, nint key, int width, byte[] privateBytes)
+    {
+        try
+        {
+            Check(module.Resolve<SetLength>("SymCryptDlkeySetPrivateKeyLength")(key,
+                (uint)(privateBytes.Length * 8), 0), "set the exact-width input bound");
+            Check(module.Resolve<Import>("SymCryptDlkeySetValue")(privateBytes, (nuint)privateBytes.Length,
+                null, 0, MsbFirst, DhKey, key), "derive the public value from only the private exponent");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(privateBytes);
+        }
+
+        var result = new byte[width];
+        Check(module.Resolve<Export>("SymCryptDlkeyGetValue")(key, null, 0, result, (nuint)width, MsbFirst, 0),
+            "export only the public key");
+        return result;
     }
 
     private static void Check(int result, string operation)
