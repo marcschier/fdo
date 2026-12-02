@@ -577,6 +577,15 @@ each stopped the native TLS handshake before the POST or any connection
 to the issuer URL. Canceling a stalled handshake after ClientHello stopped
 the probe without writing or reconnecting.
 
+The [Standard OpenSSL transport run][standard-openssl-tls-core] linked
+`FdoOpenSslTlsTransport` from the production source tree. On Linux x64
+and ARM64 .NET 8, its leaf-pin check received the exact peer leaf DER
+after private-root and name validation and before any POST. A matching
+pin allowed the request. A mismatched pin stopped it, and an untrusted
+chain stopped the exchange before the pin check ran. The same cases
+passed in the Windows test-only OpenSSL projection. The shipping HTTP
+client does not yet invoke this transport.
+
 The [native Linux response probe][standard-linux-tls-response] waited
 for the approved peer to read the entire POST and for the client's
 native read to block. It then read the first response byte, distinguished
@@ -867,6 +876,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-private-chain]: https://github.com/marcschier/fdo/actions/runs/46739934157
 [standard-linux-private-tls]: https://github.com/marcschier/fdo/actions/runs/46742003553
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
+[standard-openssl-tls-core]: https://github.com/marcschier/fdo/actions/runs/46825103156
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
