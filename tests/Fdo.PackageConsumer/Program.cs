@@ -51,6 +51,8 @@ internal static class Program
 
         await HttpLoopback.Program.RunAsync().ConfigureAwait(false);
         Console.WriteLine("FDO 2.0 default DI over HTTP and voucher transfer passed.");
+        string enrollment = await Fdo.Tests.Transport.Program.RunStandardPackageScenarioAsync().ConfigureAwait(false);
+        Console.WriteLine($"Packed Standard FDO 2.0 CSR enrollment: {enrollment}.");
         await HttpReplacementProbe.RunClearHttpAsync().ConfigureAwait(false);
         await VoucherRevocationProbe.RunAsync().ConfigureAwait(false);
         if (OperatingSystem.IsLinux())
