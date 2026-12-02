@@ -137,11 +137,11 @@ public sealed class SymCryptDhCandidateTests
                     await Assert.That(previous is null || !localPublic.AsSpan().SequenceEqual(previous)).IsTrue();
                     previous = localPublic;
 
-                    using var independent = FdoDhKeyExchange.Create(peerGroup);
+                    using var independent = FdoDhKeyExchange.Create(peerGroup, fdo11: true);
                     byte[] peerPublic = independent.ExportParameter();
                     Check(import(null, 0, peerPublic, (nuint)peerPublic.Length, MsbFirst, DhKey, peer),
                         "import the independently generated OpenSSL public value");
-                    independentSecret = independent.DeriveSharedSecret(localPublic);
+                    independentSecret = independent.DeriveSharedSecret(AsFdo11Share(localPublic));
                     Check(agree(local, peer, MsbFirst, 0, nativeSecret, (nuint)width), "derive the live DH agreement");
                     bool agrees = CryptographicOperations.FixedTimeEquals(nativeSecret, independentSecret);
                     await Assert.That(agrees).IsTrue();
@@ -162,6 +162,86 @@ public sealed class SymCryptDhCandidateTests
         {
             FreeIfAllocated(freeGroup, nativeGroup);
         }
+    }
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
+    [Arguments(256, FdoDhTestGroups.Prime14)]
+    [Arguments(768, FdoDhTestGroups.Prime15)]
+    public async Task SymCryptRejectsOutOfGroupPeerSharesAndAcceptsShortFdo11Share(int exponentBits, string primeHex)
+    {
+        byte[] modulus = Convert.FromHexString(primeHex);
+        var prime = new BigInteger(modulus, isUnsigned: true, isBigEndian: true);
+        int width = modulus.Length;
+        using var module = LoadModule();
+        var freeGroup = module.Resolve<Free>("SymCryptDlgroupFree");
+        var freeKey = module.Resolve<Free>("SymCryptDlkeyFree");
+        nint group = module.Resolve<AllocateGroup>("SymCryptDlgroupAllocate")((uint)(8 * width), 0);
+        nint local = 0;
+        nint peer = 0;
+        try
+        {
+            EnsureAllocated(group);
+            Check(module.Resolve<SelectGroup>("SymCryptDlgroupSetValueSafePrime")(IkeSafePrimeGroup, group),
+                "select the RFC 3526 group");
+            var allocate = module.Resolve<AllocateKey>("SymCryptDlkeyAllocate");
+            var import = module.Resolve<Import>("SymCryptDlkeySetValue");
+            foreach (BigInteger rejected in new[] { BigInteger.Zero, BigInteger.One, prime - 1, prime - 2, prime })
+            {
+                nint rejectedKey = allocate(group);
+                try
+                {
+                    EnsureAllocated(rejectedKey);
+                    byte[] encoded = rejected.ToByteArray(isUnsigned: true, isBigEndian: true);
+                    int result = import(null, 0, encoded, (nuint)encoded.Length, MsbFirst, DhKey, rejectedKey);
+                    await Assert.That(result).IsNotEqualTo(0);
+                }
+                finally
+                {
+                    FreeIfAllocated(freeKey, rejectedKey);
+                }
+            }
+
+            local = allocate(group);
+            peer = allocate(group);
+            EnsureAllocated(local);
+            EnsureAllocated(peer);
+            byte[] privateBytes = RandomNumberGenerator.GetBytes(exponentBits / 8);
+            privateBytes[0] |= 0x80;
+            byte[] localPublic = ImportPrivateAndDerivePublic(module, local, width, privateBytes);
+            // The unsigned minimal encoding of the group generator is one byte.
+            byte[] generator = [2];
+            Check(import(null, 0, generator, (nuint)generator.Length, MsbFirst, DhKey, peer),
+                "import the short FDO 1.1 peer share");
+            var secret = new byte[width];
+            try
+            {
+                Check(module.Resolve<Agree>("SymCryptDhSecretAgreement")(local, peer, MsbFirst, 0, secret,
+                    (nuint)secret.Length), "derive the agreement with the short share");
+                await Assert.That(secret.AsSpan().SequenceEqual(localPublic)).IsTrue();
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(secret);
+            }
+        }
+        finally
+        {
+            FreeIfAllocated(freeKey, peer);
+            FreeIfAllocated(freeKey, local);
+            FreeIfAllocated(freeGroup, group);
+        }
+    }
+
+    private static ReadOnlySpan<byte> AsFdo11Share(ReadOnlySpan<byte> value)
+    {
+        int first = 0;
+        while (first < value.Length - 1 && value[first] == 0)
+        {
+            first++;
+        }
+
+        return value[first..];
     }
 
     private static WindowsNativeLoadProbe.ModuleHandle LoadModule()
