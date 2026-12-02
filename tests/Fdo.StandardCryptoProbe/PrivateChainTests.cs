@@ -195,7 +195,7 @@ public sealed class PrivateChainTests
             await stream.WriteAsync(crl, deadline.Token);
         }
 
-        const uint revokedError = 0x800B010C;
+        const uint revokedError = 0x80092010; // CRYPT_E_REVOKED
         uint expected = revoked ? revokedError : 0U;
         await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo(expected);
         uint offline = FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Offline);
@@ -207,6 +207,9 @@ public sealed class PrivateChainTests
         chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
         chain.ChainPolicy.DisableCertificateDownloads = true;
         await Assert.That(chain.Build(leaf)).IsEqualTo(!revoked);
+        bool platformReportsRevoked = Array.Exists(chain.ChainStatus,
+            status => (status.Status & X509ChainStatusFlags.Revoked) != 0);
+        await Assert.That(platformReportsRevoked).IsEqualTo(revoked);
         await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.NoCheck)).IsEqualTo(0U);
         await Assert.That(listener.Pending()).IsFalse();
     }
