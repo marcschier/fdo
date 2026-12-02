@@ -129,19 +129,8 @@ jobs:
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource `
               -WindowsOpenSslLibrary $openssl.FullName
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"
-            $symCryptName = 'symcrypt-windows-amd64-release-103.13.0-286762b7.zip'
-            $symCryptArchive = Join-Path $env:RUNNER_TEMP $symCryptName
-            $symCryptDir = Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-dh-probe'
-            Invoke-WebRequest `
-              -Uri "https://github.com/microsoft/SymCrypt/releases/download/v103.13.0/$symCryptName" `
-              -OutFile $symCryptArchive -TimeoutSec 60
-            $digest = (Get-FileHash -LiteralPath $symCryptArchive -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($digest -cne '90ea7631331d23a43e0abc7f7af89b44bda67cfa183a70a8b76d988d9d3036b8') {
-              throw 'The test-only SymCrypt release archive did not match its pinned SHA-256.'
-            }
-            Expand-Archive -LiteralPath $symCryptArchive -DestinationPath $symCryptDir
-            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = (Get-Item -LiteralPath `
-              (Join-Path $symCryptDir 'dll/symcrypt.dll')).FullName
+            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+              -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-dh-probe')
             $properties += '-p:FdoWindowsSymCryptProbe=true'
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
@@ -218,6 +207,96 @@ jobs:
           $ran = @($report.SelectNodes('//testcase[@classname="Epid11VerifierTest"][@status="run"]'))
           if ($ran.Count -ne $tests.Count -or (Compare-Object $tests @($ran.name))) {
             throw 'Not all named EPID 1.1 SDK cases ran.'
+          }
+
+  standard-windows-dh-go-build:
+    name: Build the unchanged upstream Go Device for the Windows DH probe
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Cross-build the pinned, unmodified peer
+        id: build
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          bash interop/build-go-peer-v11.sh "$RUNNER_TEMP/fdo-go-peer.exe"
+          digest=$(sha256sum "$RUNNER_TEMP/fdo-go-peer.exe")
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: fdo-test-windows-go-peer
+          path: ${{ runner.temp }}/fdo-go-peer.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  standard-windows-dh-go-peer:
+    name: Verify the test-only Windows DH Owner with the upstream Go Device
+    needs: standard-windows-dh-go-build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.standard-windows-dh-go-build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/fdo-windows-go-input
+          digest-mismatch: error
+      - name: Run both loopback FDO 1.1 DH exchanges without packing a library
+        shell: pwsh
+        env:
+          EXPECTED_GO_SHA256: ${{ needs.standard-windows-dh-go-build.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $peer = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fdo-windows-go-input/fdo-go-peer.exe')
+          $digest = (Get-FileHash -LiteralPath $peer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($env:EXPECTED_GO_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or $digest -cne $env:EXPECTED_GO_SHA256) {
+            throw 'The downloaded Go probe differs from the pinned-source build.'
+          }
+          $env:FDO_WINDOWS_GO_PEER = $peer.FullName
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe')
+          $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
+          ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
+          $output = Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer'
+          dotnet publish tests/Fdo.WindowsDhPeerProbe -c Release -o $output "-p:FdoSymCryptWireProbeSource=$source"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $prototype = Join-Path $output 'Fdo.WindowsDhPrototype.dll'
+          $env:FDO_PEER_STANDARD_SHA256 = (Get-FileHash -LiteralPath $prototype -Algorithm SHA256).Hash
+          foreach ($group in '14', '15') {
+            $work = Join-Path $env:RUNNER_TEMP "fdo-windows-go-dh$group"
+            New-Item -Path $work -ItemType Directory | Out-Null
+            $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            try {
+              $socket.Start()
+              $port = $socket.LocalEndpoint.Port
+            } finally { $socket.Stop() }
+            Push-Location -LiteralPath $work
+            try {
+              dotnet (Join-Path $output 'Fdo.WindowsDhPeerProbe.dll') "http://127.0.0.1:$port/" `
+                "--fdo11-replace-dh$group-reverse"
+              if ($LASTEXITCODE) { throw "Windows prototype DH$group peer case failed: $LASTEXITCODE" }
+            } finally { Pop-Location }
           }
 
   standard-diagnostic-package:

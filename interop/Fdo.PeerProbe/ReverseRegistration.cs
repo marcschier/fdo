@@ -229,12 +229,28 @@ internal static partial class Program
         bool requireNoTo2Error, string[] arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var startInfo = new ProcessStartInfo("/inputs/fdo-go-peer")
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+        string peerPath = Environment.GetEnvironmentVariable("FDO_WINDOWS_GO_PEER")
+            ?? throw new InvalidOperationException("The Windows peer path was not supplied by the test harness.");
+        if (!Path.IsPathFullyQualified(peerPath) || !File.Exists(peerPath))
+        {
+            throw new InvalidOperationException("The Windows Go peer must be an existing absolute path.");
+        }
+#else
+        const string peerPath = "/inputs/fdo-go-peer";
+#endif
+        var startInfo = new ProcessStartInfo(peerPath)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = requireNoTo2Error,
         };
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+        startInfo.Environment.Clear();
+        startInfo.Environment["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        startInfo.Environment["TMP"] = Environment.CurrentDirectory;
+        startInfo.Environment["TEMP"] = Environment.CurrentDirectory;
+#endif
         foreach (string argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);

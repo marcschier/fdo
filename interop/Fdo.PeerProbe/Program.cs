@@ -26,24 +26,42 @@ internal static partial class Program
     private const string FixtureHost = "rvserver.local";
 
 #if NET8_0
-    private static void VerifyPackedStandardAssembly()
+    private static void VerifyStandardAssembly()
     {
         string? expected = Environment.GetEnvironmentVariable("FDO_PEER_STANDARD_SHA256");
-        using FileStream asset = File.OpenRead(typeof(FdoDeviceInitializeSession).Assembly.Location);
+        var assembly = typeof(FdoDeviceInitializeSession).Assembly;
+        using FileStream asset = File.OpenRead(assembly.Location);
         string actual = Convert.ToHexString(SHA256.HashData(asset));
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+        if (!OperatingSystem.IsWindows() || assembly.GetName().Name != "Fdo.WindowsDhPrototype")
+        {
+            throw new InvalidOperationException("The Windows peer requires the separate Standard DH prototype.");
+        }
+#endif
         if (Environment.Version.Major != 8 || !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("The .NET 8 peer probe did not load the expected packed Standard DLL.");
+            throw new InvalidOperationException("The .NET 8 peer probe did not load the expected Standard DLL.");
         }
 
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+        Console.WriteLine($"Loaded test-only Windows DH prototype: {actual}");
+#else
         Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
+#endif
     }
 #endif
 
     private static async Task<int> Main(string[] args)
     {
 #if NET8_0
-        VerifyPackedStandardAssembly();
+        VerifyStandardAssembly();
+#endif
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+        if (args is not [_, "--fdo11-replace-dh14-reverse" or "--fdo11-replace-dh15-reverse"])
+        {
+            throw new ArgumentException("The Windows peer probe accepts only the two FDO 1.1 DH fixtures.",
+                nameof(args));
+        }
 #endif
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11DiCoseReverse = args.Length == 2 && args[1] == "--fdo11-di-cose-reverse";
