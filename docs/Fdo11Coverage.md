@@ -626,8 +626,14 @@ it skipped bounded informational responses without using their FDO
 headers, read HTTP/1.0 and bodyless responses, and read a close-delimited
 body through TLS `close_notify`. It rejected an oversized close-delimited
 body, informational responses that advertise a body, a protocol upgrade,
-and too many informational responses. Content encodings, chunk extensions
-and trailers remain unsupported.
+and too many informational responses.
+
+The [chunk metadata run][standard-http-chunk-metadata] accepted valid
+extensions and trailers in chunked responses. Both count toward the same
+16 KiB HTTP metadata limit. The reader validates and discards trailers,
+so they cannot supply or replace FDO response headers. A response at
+the limit passed; one byte over, malformed metadata, and a missing
+trailer terminator were rejected. Content encodings remain unsupported.
 
 The [Standard HTTP session run][standard-http-session-api] qualified
 cancellation while a response content factory is still opening a stream.
@@ -926,6 +932,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
 [standard-openssl-tls-core]: https://github.com/marcschier/fdo/actions/runs/46825103156
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
+[standard-http-chunk-metadata]: https://github.com/marcschier/fdo/actions/runs/46832327168
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
 [standard-bound-system-tls]: https://github.com/marcschier/fdo/actions/runs/46831229906
