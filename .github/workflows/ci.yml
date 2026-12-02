@@ -196,11 +196,22 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   epid-diagnostics:
-    name: Intel EPID 1.1 SDK vectors (not FDO)
+    name: Historical EPID framing and Intel SDK vectors
     if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_epid
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check historical FDO negotiation layouts without running the verifier
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/epid-verification-service-v1.1.9.tar.gz"
+          curl --fail --silent --show-error --location --proto-redir '=https' --max-time 60 \
+            'https://github.com/fido-device-onboard/release-fidoiot/releases/download/v1.1.9/epid-verification-service-v1.1.9.tar.gz' \
+            --output "$archive"
+          python3 eng/Test-EpidNegotiationArchive.py "$archive"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Intel-EPID-SDK/epid-sdk

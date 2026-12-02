@@ -118,10 +118,11 @@ used for staging or publication.
 Separate Windows x64 and ARM64 Go jobs restore the same archive and
 exercise both finite-field DH groups with host-provisioned SymCrypt.
 
-Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
-EPID 1.1 verifier against its own signature and revocation vectors.
-This job does not build `Fdo`. It does not test FDO framing, Device
-signing, production group material, or EPID 1.0.
+Dispatch **CI** with `diagnose_epid` to check three historical `eB`
+layouts and the pinned Intel SDK's EPID 1.1 signature and revocation
+vectors. This job does not build `Fdo` or execute the archived FDO
+verifier. The layout check is not an EPID10 or EPID11 proof exchange,
+and does not establish Device signing or current group trust.
 
 Local packing, pull requests, and ordinary branch CI do not publish packages.
 Before releasing, configure GitHub Packages access and the `release`
