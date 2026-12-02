@@ -111,7 +111,7 @@ internal static class FdoOpenSslTlsTransport
             await RunAsync(network, networkBio, transportBuffer, tls, () => SSL_connect(tls), token)
                 .ConfigureAwait(false);
             Require(SSL_get_verify_result(tls) == 0, "validate the exclusive-root chain");
-            Require(NegotiatedHttp11(tls), "negotiate explicit HTTP/1.1 before writing");
+            Require(UsesHttp11(tls), "establish HTTP/1.1 before writing");
             if (matchesLeafPin is not null &&
                 !matchesLeafPin(FdoLinuxCertificatePath.ExportPeerCertificate(SSL_get0_peer_certificate(tls))))
             {
@@ -247,10 +247,10 @@ internal static class FdoOpenSslTlsTransport
 
     private static int ClampSize(nuint size, int limit) => size < (nuint)limit ? (int)size : limit;
 
-    private static unsafe bool NegotiatedHttp11(nint tls)
+    private static unsafe bool UsesHttp11(nint tls)
     {
         SSL_get0_alpn_selected(tls, out byte* name, out uint size);
-        return size == 8 && name != null && new ReadOnlySpan<byte>(name, 8).SequenceEqual("http/1.1"u8);
+        return size == 0 || (size == 8 && name != null && new ReadOnlySpan<byte>(name, 8).SequenceEqual("http/1.1"u8));
     }
 
     private static void Require(bool succeeded, string step)

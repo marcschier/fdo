@@ -16,6 +16,7 @@ using Fdo.Transport.Http;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.Extensions.Logging;
 
 namespace Fdo.PackageConsumer;
@@ -23,6 +24,12 @@ namespace Fdo.PackageConsumer;
 internal static class PrivateHttpsProbe
 {
     public static async Task RunAsync()
+    {
+        await RunAsync(advertiseAlpn: true).ConfigureAwait(false);
+        await RunAsync(advertiseAlpn: false).ConfigureAwait(false);
+    }
+
+    private static async Task RunAsync(bool advertiseAlpn)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -50,12 +57,27 @@ internal static class PrivateHttpsProbe
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, endpoint =>
         {
-            endpoint.Protocols = HttpProtocols.Http1AndHttp2;
-            endpoint.UseHttps(server);
+            endpoint.Protocols = HttpProtocols.Http1;
+            endpoint.UseHttps(options =>
+            {
+                options.ServerCertificate = server;
+                if (!advertiseAlpn)
+                {
+                    options.OnAuthenticate = (_, tls) => tls.ApplicationProtocols = null;
+                }
+            });
         }));
         await using WebApplication app = builder.Build();
         app.Run(context =>
         {
+            ITlsApplicationProtocolFeature negotiated = context.Features.Get<ITlsApplicationProtocolFeature>()
+                ?? throw new InvalidOperationException("The private HTTPS fixture did not report ALPN.");
+            ReadOnlySpan<byte> expected = advertiseAlpn ? "http/1.1"u8 : ReadOnlySpan<byte>.Empty;
+            if (!negotiated.ApplicationProtocol.Span.SequenceEqual(expected))
+            {
+                throw new InvalidOperationException("The private HTTPS fixture negotiated the wrong ALPN mode.");
+            }
+
             Interlocked.Increment(ref requests);
             return HttpLoopback.Program.ProcessAsync(context, binding, gate);
         });
@@ -83,7 +105,8 @@ internal static class PrivateHttpsProbe
 
         fixture.Transfer(credential);
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
-        Console.WriteLine("Packed Standard private HTTPS DI passed; wrong CA and wrong name sent no POST.");
+        string alpn = advertiseAlpn ? "with ALPN" : "without ALPN";
+        Console.WriteLine($"Packed Standard private HTTPS DI passed {alpn}; wrong CA and name sent no POST.");
     }
 
     private static async Task RequireTlsRejectionAsync(Uri address, FdoHttpPrivateTrust trust, CancellationToken token)

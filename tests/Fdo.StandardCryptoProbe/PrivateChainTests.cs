@@ -420,6 +420,8 @@ public sealed class PrivateChainTests
     [Test]
     [Arguments("valid", 0)]
     [Arguments("wrong-root", IssuerNotFound)]
+    [Arguments("no-alpn", 0)]
+    [Arguments("no-alpn-wrong-root", IssuerNotFound)]
     [Arguments("pin-match", 0)]
     [Arguments("pin-mismatch", LeafPinMismatch)]
     [Arguments("pin-wrong-root", IssuerNotFound)]
@@ -479,8 +481,10 @@ public sealed class PrivateChainTests
         Func<ReadOnlyMemory<byte>, bool>? pin = scenario.StartsWith("pin-", StringComparison.Ordinal)
             ? CheckPin : null;
         string target = scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName;
+        bool noAlpn = scenario.StartsWith("no-alpn", StringComparison.Ordinal);
+        bool wrongRoot = scenario.EndsWith("wrong-root", StringComparison.Ordinal);
         Task sending = FdoOpenSslTlsTransport.SendAsync(endpoint, target,
-            scenario is "wrong-root" or "pin-wrong-root" ? unrelated.RawData : root.RawData,
+            wrongRoot ? unrelated.RawData : root.RawData,
             post, () => sendingStarted = true, received.Task.WaitAsync(timeout.Token), timeout.Token, pin);
 
         using Socket peer = await listener.AcceptSocketAsync(timeout.Token);
@@ -490,11 +494,13 @@ public sealed class PrivateChainTests
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
                 ServerCertificateContext = certificateContext,
-                ApplicationProtocols = [SslApplicationProtocol.Http11],
+                ApplicationProtocols = noAlpn ? null : [SslApplicationProtocol.Http11],
             }, timeout.Token);
 
             if (expected == 0)
             {
+                var negotiated = noAlpn ? default : SslApplicationProtocol.Http11;
+                await Assert.That(tls.NegotiatedApplicationProtocol).IsEqualTo(negotiated);
                 var bytes = new byte[post.Length];
                 await tls.ReadExactlyAsync(bytes, timeout.Token);
                 await Assert.That(bytes.AsSpan().SequenceEqual(post)).IsTrue();
