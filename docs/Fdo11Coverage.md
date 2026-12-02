@@ -43,7 +43,7 @@ remove those rows.
 | [§§5.5.1–5.5.2][messages] | TO2 bounds and HelloDevice (60) | Device, Owner | The roles send and check one selected KEX/cipher pair without 2.0 capabilities. The Owner returns `RESOURCE_NOT_FOUND` if the request names a different Device. Zero selects the default. Stream roles reserve nine bytes for the tokenless TO2 envelope at the frame ceiling; the HTTP Owner advertises the binding's configured receive limit. `ProveOVHdr` uses the default send limit; subsequent Owner bodies, including protected responses, must fit the Device's advertised receive limit. |
 | [§5.5.3][messages] | TO2.ProveOVHdr (61) | Owner, Device | The Owner signs the exact HelloDevice transcript. The Device binds the proof to the installed credential, ordered entries, and any TO1 redirect before using the exchange key. The Device can send a terminal clear Error for a malformed proof or entry before sending ProveDevice. Paired bypass also exercises a zero-entry voucher with the initial Owner key. |
 | [§§5.5.4–5.5.5][messages] | TO2.GetOVNextEntry (62), OVNextEntry (63) | Device, Owner | The Device requests entries in order and verifies the exact signed entries before accepting the Owner. If voucher or Owner validation fails before key exchange, it can send a clear Error naming the last voucher response without sending its own proof. The zero-entry bypass test checks that no entry request is sent. |
-| [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | The Owner checks the Device GUID, challenge, and exchange contribution with the voucher-bound ECDSA key before deriving the protected channel. Failure to verify the proof terminates the exchange without the response Error specified for this turn. EPID and other attestation forms remain open. |
+| [§5.5.6][messages] | TO2.ProveDevice (64) | Device, Owner | The Owner checks the Device GUID, challenge, and signature before deriving the protected channel. A well-formed proof for this session with an invalid signature gets one terminal Error 255 (code 101). Malformed or mismatched proofs still terminate without an FDO response. EPID and other attestation forms remain open. |
 | [§5.5.7][messages] | TO2.SetupDevice (65) | Owner, Device | The Device authenticates the protected body, verifies the Owner2 signature and Device challenge, and stages replacement or accepts explicitly authorized reuse. The Go replacement fixture exercises this path. |
 | [§§3.8, 5.5.8–5.5.11][serviceinfo] | Device/Owner ServiceInfo Ready (66/67), Device/Owner ServiceInfo (68/69), `devmod`, module selection/activation, wire sizes and continuation | Device, Owner | [Paired tests][paired-batching] exercise exact limits and multi-message `devmod`. The Device can advertise the optional standard `devmod` fields. [Host module tests][module-ci] exercise selection from authenticated inventory, dispatch after assembly, continuation in both directions, and rejection before completion when a required module is missing. Owner callbacks can read the validated `devmod` fields, including the exact binary serial number. The library sends `active=false` for an unavailable module and does not dispatch values after deactivation. Host handlers are opt-in and do not implement application-specific modules. |
 | [§§5.5.12–5.6][messages] | Done (70), Done2 (71), post-success transition | Device, Owner | The Device checks the nonce in protected Done2 before exposing the completed replacement credential. The [unmodified Go Device][peer-reverse-to2] completed replacement with the .NET Owner and saved a credential that reproduces the committed voucher HMAC. The Go fixture does not verify secret rotation or durable Owner storage. The [.NET recovery probe][recovery-ci] kills the writer at five points and verifies that a fresh process can recover a reusable credential only after authenticated Done2 was persisted. |
@@ -76,25 +76,21 @@ For a tokenless HTTP Error 1, an absent diagnostic ID does not change
 whether the client recognizes an Error naming the request or rejects one
 naming another turn. Version-200 decoding is unchanged.
 
-On a structurally invalid `TO2.ProveDevice`, or one whose signature
-does not verify against the voucher-bound Device key, the Owner stops
-before deriving the channel, creating `SetupDevice`, or committing a
-replacement. The HTTP binding propagates the rejection to its host
-and ends without returning an FDO response. The stream binding likewise
-propagates the rejection without writing an FDO frame; the host owns
-the connection. FDO 1.1 §5.5.6 specifies an Error on this failure.
-That response remains unimplemented: the Device expects a protected
-response after sending `ProveDevice`, and the Owner does not derive
-keys from the rejected proof. The Device does not accept a clear Error
-on that turn or stage credentials after receiving one.
-The [managed rejection fixtures][proof-rejection-ci] check malformed
-and wrong-key proofs at both Owner bindings.
-The [packed HTTP rejection run][standard-packed-proof-rejection]
-confirmed that behavior on Windows and Linux .NET 8 for a malformed
-proof and an invalid signature. The binding returned no FDO response,
-the fixture host closed the connection, and neither role advanced the
-credential. This verifies rejection behavior, not the §5.5.6 Error
-response.
+If a well-formed `TO2.ProveDevice` names the expected Device and Owner
+challenge but its signature fails verification, the Owner sends one
+clear Error 255 (code 101) and ends the session without deriving keys.
+HTTP returns 500 with the active token; the stream binding sends a
+tokenless frame. The description is fixed and does not identify a key
+or verifier failure. A structurally invalid proof or mismatched claim
+still ends the admitted exchange without an FDO body. Invalid HTTP
+authorization does not enter the role or receive this Error.
+
+The Device accepts this clear Error only as an untrusted abort naming
+`ProveDevice`, not evidence of peer identity. It sends nothing further
+and does not stage or activate a credential. Clear Errors are not
+accepted in place of protected Errors on subsequent turns.
+The [packed HTTP run][standard-packed-proof-rejection] verified both
+outcomes on Linux x64 and Windows x64 and ARM64 .NET 8.
 
 For version-101 HTTP discovery, a well-formed `RESOURCE_NOT_FOUND` Error
 that names `HelloRV` ends that attempt and lets the plan offer the next
@@ -1226,7 +1222,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-cipher-matrix]: https://github.com/marcschier/fdo/actions/runs/46855552355
 [standard-packed-windows-arm64]: https://github.com/marcschier/fdo/actions/runs/46870853931/job/143424883115
 [standard-packed-rsa-oaep]: https://github.com/marcschier/fdo/actions/runs/46857616903
-[standard-packed-proof-rejection]: https://github.com/marcschier/fdo/actions/runs/46860733229
+[standard-packed-proof-rejection]: https://github.com/marcschier/fdo/actions/runs/46879349228
 [standard-packed-stream]: https://github.com/marcschier/fdo/actions/runs/46863348153
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369

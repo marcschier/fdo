@@ -896,13 +896,14 @@ legitimate binding under its existing deadline). The host still owns
 request routing. TO2 authorization rejection does not send a clear Error.
 
 Before `ProveDevice`, the TO2 Owner can send clear Errors for supported
-Hello or voucher-entry rejections. If `ProveDevice` is malformed or its
-signature fails, the HTTP binding ends and reports the rejection to the
-host without an FDO body. The stream binding reports it without writing
-an FDO frame. The Owner does not derive keys from the rejected proof, and
-the Device does not accept a clear Error on that turn. This leaves the
-Error specified by §5.5.6 unimplemented. After authenticated key exchange,
-supported semantic rejections use a protected, correlated Error instead.
+Hello or voucher-entry rejections. A well-formed `ProveDevice` with
+matching Device identity and challenge but a bad signature gets one
+terminal clear Error 255, code 101. Do not confirm handoff or retain
+the binding. The Device treats this as an untrusted abort, not peer
+authentication. Malformed or mismatched proofs still end the exchange
+without an FDO body or frame. The Owner never derives keys from a
+rejected proof. After `SetupDevice`, Errors must use the protected
+channel; the Device does not fall back to cleartext.
 
 After confirming handoff of the final FDO 1.1 DI, TO0, or TO1 response,
 the HTTP host can keep the binding and token for a bounded interval to

@@ -202,18 +202,15 @@ binding, not the native DLL. See [host setup](FdoHosting.md) for
 installation, admission, and update responsibilities. The tagged
 package must repeat both Windows checks.
 
-`0.2.0-preview` remains blocked on two items:
-- **EPID10/11.** The archived Intel SDK verifies its own EPID 1.1
-  vectors. It does not qualify FDO-framed signing or verification for
-  either variant, or supply deployment group trust and revocation material.
-  Adopt a provider only after those inputs and evidence are available
-  for Device, Owner and Rendezvous.
-- **TO2 Error on rejected Device proof.** FDO 1.1 §5.5.6 requires an
-  Error when the signature fails verification. The Owner cannot send a
-  negotiated-channel Error without deriving keys from the rejected
-  proof, and the current policy forbids both that and a clear fallback.
-  Completing this item requires authoritative clarification or an agreed
-  wire change that preserves the authentication requirement.
+The FDO 1.1 `ProveDevice` signature rejection now sends one terminal
+Error before the Owner establishes the TO2 channel. A malformed proof
+still receives no FDO response. See [FDO 1.1 Error handling](FdoHosting.md#fdo-11-error-handling).
+
+**EPID10/11 still blocks `0.2.0-preview`.** The archived Intel SDK verifies
+its own EPID 1.1 vectors. It does not qualify FDO-framed signing or
+verification for either variant, or supply deployment group trust and
+revocation material. Adopt a provider only after those inputs and
+evidence are available for Device, Owner and Rendezvous.
 
 Linux Standard revocation uses a separate cache and narrower redirect
 rules than modern .NET. See the [FDO 1.1 coverage matrix](Fdo11Coverage.md)
