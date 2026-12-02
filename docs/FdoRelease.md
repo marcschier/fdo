@@ -191,14 +191,33 @@ match the loaded Standard DLL to the archive entry by SHA-256. A probe
 assembly, a successful compile, or a .NET 8 app referencing the source
 project cannot substitute for this check.
 
-`0.2.0-preview` remains blocked by EPID10/11, production Windows Standard
-finite-field DH, and the required protected Error on a
-rejected TO2 Device proof. Linux Standard revocation uses a separate cache
-and narrower redirect rules than modern .NET. See the [FDO 1.1 coverage
-matrix](Fdo11Coverage.md) for wire and compatibility gaps. The diagnostic
-package checks have passed; the exact release package still needs both
-standalone consumers. Do not merge for release, tag, stage, or publish a
-partial preview. Each action requires explicit approval.
+`0.2.0-preview` remains blocked on three items:
+
+- **Windows Standard DH14/15.** The signed SymCrypt prototype passes
+  paired and Go peer exchanges on x64 and ARM64. The recommended production
+  path is a host-provisioned DLL installed at an administrator-controlled
+  absolute path, not a bundled DLL or an automatic download. Approval must
+  identify who installs it, who tracks and deploys updates, and how the
+  host admits an approved version. Then qualify the shipping package on
+  both architectures. Prototype evidence is not a substitute.
+- **EPID10/11.** The archived Intel SDK verifies its own EPID 1.1
+  vectors. It does not qualify FDO-framed signing or verification for
+  either variant, or supply deployment group trust and revocation material.
+  Adopt a provider only after those inputs and evidence are available
+  for Device, Owner and Rendezvous.
+- **TO2 Error on rejected Device proof.** FDO 1.1 §5.5.6 requires an
+  Error when the signature fails verification. The Owner cannot send a
+  negotiated-channel Error without deriving keys from the rejected
+  proof, and the current policy forbids both that and a clear fallback.
+  Completing this item requires authoritative clarification or an agreed
+  wire change that preserves the authentication requirement.
+
+Linux Standard revocation uses a separate cache and narrower redirect
+rules than modern .NET. See the [FDO 1.1 coverage matrix](Fdo11Coverage.md)
+for wire and compatibility gaps. The diagnostic package checks have
+passed; the exact release package still needs both standalone consumers
+and the Go peer matrix. Do not merge for release, tag, stage, or publish
+a partial preview. Each action requires explicit approval.
 
 Review the [qualification limits](FdoQualification.md) and
 [changelog](../CHANGELOG.md) before approving any release.
