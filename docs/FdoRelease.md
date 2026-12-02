@@ -79,10 +79,12 @@ OpenSSL CLI's padded DH agreement and wrong-group rejection. This does
 not qualify a production native binding. The same isolated tests also
 exercise the checked-in Standard raw ECDH and CTR bindings on Windows
 and Linux, and the checked-in Linux DH bindings.
-The Windows DH probe uses the runner's installed OpenSSL DLL by absolute
-path and is not part of the production library. The loader probe checks a missing path, wrong architecture, and
-missing export. These runs do not establish production provisioning or
-servicing. No native libraries are packaged by these probes.
+The Windows OpenSSL DH probe uses the runner's DLL by absolute path
+and checks a missing path, wrong architecture, and missing export.
+Separate Windows x64 and ARM64 prototypes use the pinned, signed
+Microsoft SymCrypt DLL to exercise both DH groups in paired TO2.
+Neither probe establishes production provisioning or servicing,
+and neither native library is packaged.
 
 After the Standard diagnostic compile succeeds, dispatch **CI** on the
 branch with `diagnose_standard_package`. This packs three signed assets

@@ -1036,6 +1036,12 @@ had mapped the exact requested DLL path. It still assumes the test
 directory is trusted: the path check runs after Windows maps the DLL,
 and does not establish the identity of dependencies already loaded by
 the process.
+The [ARM64 prototype run][standard-windows-symcrypt-arm64] repeated
+paired DH14 and DH15 replacement in a native Windows ARM64 .NET 8
+process. The ARM64 DLL had its own archive and module SHA-256 pins and
+a valid Microsoft Authenticode signature. Both exchanges authenticated
+`Done2` and matched the Owner commit. This does not qualify an
+independent ARM64 peer or a shipping asset.
 [Microsoft's servicing guidance][symcrypt-servicing] recommends that
 application developers update their deployed copy. Production still
 needs an approved installation location, update owner, and
@@ -1150,6 +1156,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [symcrypt-servicing]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/README.md#versioning-and-servicing
 [standard-windows-symcrypt-signed]: https://github.com/marcschier/fdo/actions/runs/46858590526/job/143381964505
 [standard-windows-symcrypt-path]: https://github.com/marcschier/fdo/actions/runs/46859371517
+[standard-windows-symcrypt-arm64]: https://github.com/marcschier/fdo/actions/runs/46865891934/job/143407062680
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
