@@ -20,7 +20,7 @@ if ($Primitive -in 'Tls', 'TlsChain') {
     }
 
     $file = if ($Primitive -eq 'Tls') {
-        '../tests/Fdo.StandardCryptoProbe.Primitives/LinuxPrivateTlsProbe.cs'
+        '../src/Fdo/Transport/Http/FdoOpenSslTlsTransport.cs'
     } else {
         '../src/Fdo/Cryptography/FdoLinuxCertificatePath.cs'
     }

@@ -275,6 +275,23 @@ internal static partial class FdoLinuxCertificatePath
         }
     }
 
+    internal static unsafe byte[] ExportPeerCertificate(nint certificate)
+    {
+        int length = certificate == 0 ? 0 : i2d_X509(certificate, null);
+        if (length is < 1 or > ushort.MaxValue)
+        {
+            throw new CryptographicException("OpenSSL returned an invalid peer certificate length.");
+        }
+
+        var encoded = new byte[length];
+        if (!EncodeCertificate(certificate, encoded))
+        {
+            throw new CryptographicException("OpenSSL did not encode the complete peer certificate.");
+        }
+
+        return encoded;
+    }
+
     private static unsafe bool Matches(nint certificate, ReadOnlySpan<byte> expected)
     {
         if (certificate == 0 || i2d_X509(certificate, null) != expected.Length)
@@ -283,11 +300,15 @@ internal static partial class FdoLinuxCertificatePath
         }
 
         var encoded = new byte[expected.Length];
+        return EncodeCertificate(certificate, encoded) && encoded.AsSpan().SequenceEqual(expected);
+    }
+
+    private static unsafe bool EncodeCertificate(nint certificate, Span<byte> encoded)
+    {
         fixed (byte* start = encoded)
         {
             byte* end = start;
-            return i2d_X509(certificate, &end) == encoded.Length && end == start + encoded.Length &&
-                encoded.AsSpan().SequenceEqual(expected);
+            return i2d_X509(certificate, &end) == encoded.Length && end == start + encoded.Length;
         }
     }
 

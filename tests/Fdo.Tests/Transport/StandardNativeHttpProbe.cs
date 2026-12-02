@@ -16,7 +16,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using PortablePrimitives::Fdo.StandardCryptoProbe;
 using PortablePrimitives::Fdo.Transport.Http;
 
 namespace Fdo.Tests.Transport;
@@ -95,7 +94,7 @@ internal static class StandardNativeHttpProbe
             byte[] headers = Encoding.ASCII.GetBytes(
                 $"POST {target.PathAndQuery} HTTP/1.1\r\nHost: {target.Authority}\r\n" +
                 $"Content-Type: application/cbor\r\n{token}Content-Length: {length}\r\nConnection: close\r\n\r\n");
-            FdoBoundedHttpResponse.Response reply = await LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
+            FdoBoundedHttpResponse.Response reply = await FdoOpenSslTlsTransport.ExchangeHttpResponseAsync(
                 new IPEndPoint(IPAddress.Loopback, origin.Port), origin.IdnHost, root, [.. headers, .. body],
                 limit, cancellationToken);
             var response = new HttpResponseMessage((HttpStatusCode)reply.StatusCode)

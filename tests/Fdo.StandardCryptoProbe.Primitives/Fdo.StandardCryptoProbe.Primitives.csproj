@@ -21,6 +21,8 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoKeyDerivation.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoBoundedHttpResponse.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoOpenSslTlsTransport.cs"
+             Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCtr.cs;..\..\src\Fdo\Cryptography\FdoAesCtr.NetStandard.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoDhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoDhKeyExchange.NetStandard.cs"
              Condition="'$(FdoUseCheckedInDh)' == 'true'" />
@@ -38,7 +40,6 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCache.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCacheDirectory.cs" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
-    <Compile Remove="LinuxPrivateTlsProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
              Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />

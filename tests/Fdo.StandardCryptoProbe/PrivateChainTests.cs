@@ -23,7 +23,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.Cryptography;
-using PortablePrimitives::Fdo.StandardCryptoProbe;
 using PortablePrimitives::Fdo.Transport.Http;
 using TestOs = TUnit.Core.Enums.OS;
 using RevocationVerdict = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath.RevocationVerdict;
@@ -37,6 +36,7 @@ public sealed class PrivateChainTests
     private const int IssuerNotFound = 20;
     private const int InvalidPurpose = 26;
     private const int HostnameMismatch = 62;
+    private const int LeafPinMismatch = -1;
     private const uint UntrustedRoot = 0x800B0109;
     private const uint IncompleteChain = 0x800B010A;
     private const uint NameMismatch = 0x800B010F;
@@ -420,6 +420,9 @@ public sealed class PrivateChainTests
     [Test]
     [Arguments("valid", 0)]
     [Arguments("wrong-root", IssuerNotFound)]
+    [Arguments("pin-match", 0)]
+    [Arguments("pin-mismatch", LeafPinMismatch)]
+    [Arguments("pin-wrong-root", IssuerNotFound)]
     [Arguments("missing-issuer", IssuerNotFound)]
     [Arguments("wrong-name", HostnameMismatch)]
     [Arguments("client-only", InvalidPurpose)]
@@ -470,10 +473,15 @@ public sealed class PrivateChainTests
         post = [.. post, 0x80];
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool sendingStarted = false;
+        bool pinEvaluated = false;
+        bool pinSawLeaf = false;
+        byte[] expectedPin = SHA256.HashData(scenario == "pin-mismatch" ? issuer.RawData : leaf.RawData);
+        Func<ReadOnlyMemory<byte>, bool>? pin = scenario.StartsWith("pin-", StringComparison.Ordinal)
+            ? CheckPin : null;
         string target = scenario == "wrong-name" ? "other-private-chain.invalid" : DnsName;
-        Task sending = LinuxPrivateTlsProbe.SendAsync(endpoint, target,
-            scenario == "wrong-root" ? unrelated.RawData : root.RawData,
-            post, () => sendingStarted = true, received.Task.WaitAsync(timeout.Token), timeout.Token);
+        Task sending = FdoOpenSslTlsTransport.SendAsync(endpoint, target,
+            scenario is "wrong-root" or "pin-wrong-root" ? unrelated.RawData : root.RawData,
+            post, () => sendingStarted = true, received.Task.WaitAsync(timeout.Token), timeout.Token, pin);
 
         using Socket peer = await listener.AcceptSocketAsync(timeout.Token);
         await using var tls = new SslStream(new NetworkStream(peer));
@@ -522,14 +530,30 @@ public sealed class PrivateChainTests
             }
             catch (AuthenticationException ex)
             {
-                await Assert.That(ex.Message.EndsWith($"verification result {signature}.", StringComparison.Ordinal))
-                    .IsTrue();
+                if (expected == LeafPinMismatch)
+                {
+                    await Assert.That(ex.Message.Contains("configured leaf pin", StringComparison.Ordinal)).IsTrue();
+                }
+                else
+                {
+                    string suffix = $"verification result {signature}.";
+                    await Assert.That(ex.Message.EndsWith(suffix, StringComparison.Ordinal)).IsTrue();
+                }
             }
         }
 
         await Assert.That(sendingStarted).IsEqualTo(expected == 0);
+        await Assert.That(pinEvaluated).IsEqualTo(scenario is "pin-match" or "pin-mismatch");
+        await Assert.That(pinSawLeaf).IsEqualTo(pinEvaluated);
         await Assert.That(listener.Pending()).IsFalse();
         await Assert.That(issuerListener.Pending()).IsFalse();
+
+        bool CheckPin(ReadOnlyMemory<byte> encoded)
+        {
+            pinEvaluated = true;
+            pinSawLeaf = encoded.Span.SequenceEqual(leaf.RawData);
+            return CryptographicOperations.FixedTimeEquals(SHA256.HashData(encoded.Span), expectedPin);
+        }
     }
 
     [Test]
@@ -546,7 +570,7 @@ public sealed class PrivateChainTests
             .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
         bool sendingStarted = false;
-        Task sending = LinuxPrivateTlsProbe.SendAsync(endpoint, DnsName, root.RawData, [0x80],
+        Task sending = FdoOpenSslTlsTransport.SendAsync(endpoint, DnsName, root.RawData, [0x80],
             () => sendingStarted = true, received: null, cancellation.Token);
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
         await using var connection = new NetworkStream(peer);
@@ -594,7 +618,7 @@ public sealed class PrivateChainTests
             $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
         post = [.. post, 0x80];
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<int> exchange = LinuxPrivateTlsProbe.ExchangeFirstByteAsync(
+        Task<int> exchange = FdoOpenSslTlsTransport.ExchangeFirstByteAsync(
             endpoint, DnsName, root.RawData, post, blocked.SetResult, cancellation.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
@@ -688,7 +712,7 @@ public sealed class PrivateChainTests
         byte[] post = Encoding.ASCII.GetBytes(FormattableString.Invariant(
             $"POST /fdo/101/msg/30 HTTP/1.1\r\nHost: {DnsName}:{endpoint.Port}\r\nContent-Length: 1\r\n\r\n"));
         post = [.. post, 0x80];
-        Task<FdoBoundedHttpResponse.Response> exchange = LinuxPrivateTlsProbe.ExchangeHttpResponseAsync(
+        Task<FdoBoundedHttpResponse.Response> exchange = FdoOpenSslTlsTransport.ExchangeHttpResponseAsync(
             endpoint, DnsName, root.RawData, post, bodyLimit: 3, deadline.Token);
 
         using Socket peer = await listener.AcceptSocketAsync(deadline.Token);

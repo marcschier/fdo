@@ -1,5 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if NETSTANDARD2_1
 using System;
 using System.IO;
 using System.Net;
@@ -10,12 +11,11 @@ using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
-using Fdo.Transport.Http;
 
-namespace Fdo.StandardCryptoProbe;
+namespace Fdo.Transport.Http;
 
 [UnsupportedOSPlatform("browser")]
-internal static class LinuxPrivateTlsProbe
+internal static class FdoOpenSslTlsTransport
 {
     private const string Library = "libssl.so.3";
     private const string Crypto = "libcrypto.so.3";
@@ -28,19 +28,24 @@ internal static class LinuxPrivateTlsProbe
     private const int Tls12 = 0x0303;
     private const int ShutdownBioWriter = 142;
 
-    public static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
-        Action beforeWrite, Task? received, CancellationToken token) =>
-        ExchangeAsync(endpoint, targetHost, root, request, beforeWrite, received, null,
+    public static Task<FdoBoundedHttpResponse.Response> ExchangeHttpResponseAsync(
+        IPEndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request, int bodyLimit,
+        CancellationToken token, Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin = null) =>
+        ExchangeAsync(endpoint, targetHost, root, request, matchesLeafPin, null, null, null,
+            (read, cancellation) => FdoBoundedHttpResponse.ReadAsync(read, bodyLimit, cancellation), token);
+
+#if FDO_STANDARD_CHAIN_FIXTURES
+    internal static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+        Action beforeWrite, Task? received, CancellationToken token,
+        Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin = null) =>
+        ExchangeAsync(endpoint, targetHost, root, request, matchesLeafPin, beforeWrite, received, null,
             static (_, _) => Task.FromResult(true), token);
 
-    public static Task<int> ExchangeFirstByteAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+    internal static Task<int> ExchangeFirstByteAsync(
+        IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
         Action responseBlocked, CancellationToken token) =>
-        ExchangeAsync(endpoint, targetHost, root, request, null, null, responseBlocked, ReadFirstByteAsync, token);
-
-    public static Task<FdoBoundedHttpResponse.Response> ExchangeHttpResponseAsync(
-        IPEndPoint endpoint, string targetHost, byte[] root, byte[] request, int bodyLimit, CancellationToken token) =>
         ExchangeAsync(endpoint, targetHost, root, request, null, null, null,
-            (read, cancellation) => FdoBoundedHttpResponse.ReadAsync(read, bodyLimit, cancellation), token);
+            responseBlocked, ReadFirstByteAsync, token);
 
     private static async Task<int> ReadFirstByteAsync(
         Func<byte[], CancellationToken, Task<int>> read, CancellationToken token)
@@ -48,17 +53,25 @@ internal static class LinuxPrivateTlsProbe
         var buffer = new byte[1];
         return await read(buffer, token).ConfigureAwait(false) == 0 ? -1 : buffer[0];
     }
+#endif
 
-    private static async Task<T> ExchangeAsync<T>(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
+    private static async Task<T> ExchangeAsync<T>(
+        IPEndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request,
+        Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin,
         Action? beforeWrite, Task? received, Action? responseBlocked, ReadResponse<T> readResponse,
         CancellationToken token)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            throw new PlatformNotSupportedException("The private TLS probe requires Linux OpenSSL 3.");
+            throw new PlatformNotSupportedException("The private TLS transport requires Linux OpenSSL 3.");
         }
 
-        using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        if (string.IsNullOrWhiteSpace(targetHost) || targetHost.IndexOf('\0') >= 0)
+        {
+            throw new ArgumentException("A TLS verification name is required.", nameof(targetHost));
+        }
+
+        using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         await FdoSocketConnect.ConnectPortableAsync(socket, endpoint, token).ConfigureAwait(false);
         using var network = new NetworkStream(socket);
         nint context = SSL_CTX_new(TLS_client_method());
@@ -70,7 +83,7 @@ internal static class LinuxPrivateTlsProbe
         {
             nint store = SSL_CTX_get_cert_store(context);
             Require(store != 0, "open the private certificate store");
-            FdoLinuxCertificatePath.AddTrustedRoot(store, root);
+            FdoLinuxCertificatePath.AddTrustedRoot(store, root.Span);
             SSL_CTX_set_verify(context, VerifyPeer, 0);
             Require(SSL_CTX_ctrl(context, SetMinimumProtocol, Tls12, 0) == 1, "set the minimum TLS version");
 
@@ -89,6 +102,12 @@ internal static class LinuxPrivateTlsProbe
                 .ConfigureAwait(false);
             Require(SSL_get_verify_result(tls) == 0, "validate the exclusive-root chain");
             Require(NegotiatedHttp11(tls), "negotiate explicit HTTP/1.1 before writing");
+            if (matchesLeafPin is not null &&
+                !matchesLeafPin(FdoLinuxCertificatePath.ExportPeerCertificate(SSL_get0_peer_certificate(tls))))
+            {
+                throw new AuthenticationException("The TLS peer certificate did not match the configured leaf pin.");
+            }
+
             token.ThrowIfCancellationRequested();
             beforeWrite?.Invoke();
             GCHandle buffer = GCHandle.Alloc(request, GCHandleType.Pinned);
@@ -291,6 +310,10 @@ internal static class LinuxPrivateTlsProbe
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint SSL_get0_peer_certificate(nint tls);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int SSL_connect(nint tls);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -338,3 +361,4 @@ internal static class LinuxPrivateTlsProbe
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int BIO_write(nint bio, byte[] buffer, int length);
 }
+#endif
