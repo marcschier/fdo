@@ -76,6 +76,12 @@ internal sealed class FdoHttpClient : IDisposable
             return new FdoHttpClient(new FdoStandardHttpExchange(resolvedEndpoint, anchor.RawData, matchesLeafPin));
         }
 
+        var direct = new FdoStandardHttpExchange(resolvedEndpoint, default, matchesLeafPin);
+        if (resolvedEndpoint is not null)
+        {
+            return new FdoHttpClient(direct);
+        }
+
         var standard = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false };
         if (tlsPins is not null)
         {
@@ -84,8 +90,7 @@ internal sealed class FdoHttpClient : IDisposable
                 tlsPins.MatchesServerLeaf(certificate.RawData);
         }
 
-        return new FdoHttpClient(new FdoStandardHttpExchange(resolvedEndpoint, default, matchesLeafPin),
-            standard, resolvedEndpoint);
+        return new FdoHttpClient(direct, standard);
 #else
         var handler = new SocketsHttpHandler
         {
@@ -139,16 +144,10 @@ internal sealed class FdoHttpClient : IDisposable
     }
 
 #if NETSTANDARD2_1
-    private readonly bool _allowPlatformHttps;
-
     private FdoHttpClient(FdoStandardHttpExchange direct) => _direct = direct;
 
-    private FdoHttpClient(FdoStandardHttpExchange direct, HttpClientHandler handler, IPEndPoint? resolvedEndpoint)
-        : this(handler)
-    {
-        _direct = direct;
-        _allowPlatformHttps = resolvedEndpoint is null;
-    }
+    private FdoHttpClient(FdoStandardHttpExchange direct, HttpClientHandler handler)
+        : this(handler) => _direct = direct;
 #else
     private static async ValueTask<Stream> ConnectResolvedAsync(
         IPEndPoint endpoint, CancellationToken cancellationToken)
@@ -194,9 +193,6 @@ internal sealed class FdoHttpClient : IDisposable
     /// <param name="bodyLimit">The maximum response body size for the direct transport.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <exception cref="ArgumentOutOfRangeException">The body limit is outside the FDO message size range.</exception>
-    /// <exception cref="PlatformNotSupportedException">
-    /// The Standard transport cannot honor the HTTPS address policy.
-    /// </exception>
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, int bodyLimit, CancellationToken cancellationToken)
     {
@@ -210,12 +206,6 @@ internal sealed class FdoHttpClient : IDisposable
             (_client is null || request.RequestUri?.Scheme == Uri.UriSchemeHttp))
         {
             return _direct.SendAsync(request, bodyLimit, cancellationToken);
-        }
-
-        if (_direct is not null && !_allowPlatformHttps)
-        {
-            throw new PlatformNotSupportedException(
-                "Standard HTTPS at an approved IP requires a private CA on Linux.");
         }
 #endif
         ValidateHandler(_handler!);

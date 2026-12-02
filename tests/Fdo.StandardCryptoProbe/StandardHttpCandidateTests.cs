@@ -3,6 +3,7 @@
 extern alias PortablePrimitives;
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -86,6 +87,83 @@ public sealed class StandardHttpCandidateTests
 
         await Assert.That(listener.Pending()).IsFalse();
         await Assert.That(redirectTarget.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments("verified")]
+    [Arguments("no-alpn")]
+    [Arguments("wrong-root")]
+    [Arguments("wrong-name")]
+    [Arguments("wrong-pin")]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task BoundStandardSystemTlsAuthenticatesDnsNameAndPinBeforePosting(string scenario)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using X509Certificate2 root = CreateAuthority("FDO Standard isolated system trust");
+        using X509Certificate2 wrongRoot = CreateAuthority("Unrelated FDO system trust");
+        using X509Certificate2 certificate = CreateTlsCertificate(root);
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-tls-trust-");
+        try
+        {
+            string trust = Path.Combine(directory.FullName, "roots.pem");
+            string bundle = (scenario == "wrong-root" ? wrongRoot : root).ExportCertificatePem();
+            await File.WriteAllTextAsync(trust, bundle, deadline.Token);
+            string name = scenario == "wrong-name" ? "wrong-fdo-probe.invalid" : TlsHost;
+            var endpoint = (IPEndPoint)listener.LocalEndpoint;
+            string authority = FormattableString.Invariant($"{name}:{endpoint.Port}");
+            byte[] pinSource = scenario == "wrong-pin" ? root.RawData : certificate.RawData;
+            string pin = scenario == "no-alpn" ? "" : Convert.ToHexString(SHA256.HashData(pinSource));
+            using Process client = StandardRuntimeProbeProcess.Start(
+                ["system-https", $"https://{authority}/fdo/101/msg/30", pin], info =>
+                {
+                    info.Environment["SSL_CERT_FILE"] = trust;
+                    info.Environment["SSL_CERT_DIR"] = directory.FullName;
+                });
+            try
+            {
+                using Socket peer = await listener.AcceptSocketAsync(deadline.Token);
+                await using var secure = new SslStream(new NetworkStream(peer));
+                bool succeeds = scenario is "verified" or "no-alpn";
+                try
+                {
+                    await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = certificate,
+                        ApplicationProtocols = scenario == "no-alpn" ? null : [SslApplicationProtocol.Http11],
+                    }, deadline.Token);
+                    if (succeeds)
+                    {
+                        await Assert.That(secure.TargetHostName).IsEqualTo(TlsHost);
+                        await VerifyRequestAsync(secure, authority, deadline.Token);
+                        byte[] reply = [.. "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n"u8, 0x80];
+                        await secure.WriteAsync(reply, deadline.Token);
+                    }
+                    else
+                    {
+                        int read = await secure.ReadAsync(new byte[1], deadline.Token);
+                        await Assert.That(read).IsEqualTo(0);
+                    }
+                }
+                catch (Exception exception) when (!succeeds && exception is (AuthenticationException or IOException))
+                {
+                    // The server may observe the client's rejection as a TLS alert or closed connection.
+                }
+
+                await client.WaitForExitAsync(deadline.Token);
+                await Assert.That(client.ExitCode).IsEqualTo(succeeds ? 0 : 3);
+                await Assert.That(listener.Pending()).IsFalse();
+            }
+            finally
+            {
+                await StandardRuntimeProbeProcess.StopAsync(client);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Test]

@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
@@ -37,10 +38,14 @@ internal sealed class FdoStandardHttpExchange(
         }
 
         bool tls = target.Scheme == Uri.UriSchemeHttps;
-        if (tls != !root.IsEmpty || (!tls && matchesLeafPin is not null))
+        if (!tls && (!root.IsEmpty || matchesLeafPin is not null))
         {
-            throw new InvalidOperationException(
-                "The direct HTTPS transport requires a configured private trust anchor.");
+            throw new InvalidOperationException("The configured trust anchor or pin requires HTTPS.");
+        }
+
+        if (tls && root.IsEmpty && resolvedEndpoint is null)
+        {
+            throw new InvalidOperationException("Direct HTTPS with system trust requires an approved address.");
         }
 
         if (resolvedEndpoint is not null && resolvedEndpoint.Port != target.Port)
@@ -92,7 +97,7 @@ internal sealed class FdoStandardHttpExchange(
         FdoBoundedHttpResponse.Response reply;
         try
         {
-            if (tls)
+            if (tls && !root.IsEmpty)
             {
                 reply = await FdoOpenSslTlsTransport.ExchangeHttpResponseAsync(
                     endpoint, host, root, wire, bodyLimit, deadline.Token, matchesLeafPin, ReadBody)
@@ -102,10 +107,16 @@ internal sealed class FdoStandardHttpExchange(
             {
                 using NetworkStream stream = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, deadline.Token)
                     .ConfigureAwait(false);
-                await stream.WriteAsync(wire, 0, wire.Length, deadline.Token).ConfigureAwait(false);
-                reply = await FdoBoundedHttpResponse.ReadAsync(
-                    (buffer, token) => stream.ReadAsync(buffer, 0, buffer.Length, token),
-                    bodyLimit, deadline.Token, ReadBody).ConfigureAwait(false);
+                if (tls)
+                {
+                    using var secure = new SslStream(stream, leaveInnerStreamOpen: true);
+                    await AuthenticateSystemTlsAsync(secure, host, deadline.Token).ConfigureAwait(false);
+                    reply = await SendOnceAsync(secure, wire, bodyLimit, deadline.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    reply = await SendOnceAsync(stream, wire, bodyLimit, deadline.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception exception) when (exception is AuthenticationException or SocketException or
@@ -136,6 +147,37 @@ internal sealed class FdoStandardHttpExchange(
         }
 
         return response;
+    }
+
+    private async Task AuthenticateSystemTlsAsync(SslStream stream, string host, CancellationToken token)
+    {
+        var options = new SslClientAuthenticationOptions
+        {
+            TargetHost = host,
+            ApplicationProtocols = [SslApplicationProtocol.Http11],
+        };
+        if (matchesLeafPin is not null)
+        {
+            options.RemoteCertificateValidationCallback = (_, certificate, _, errors) =>
+                errors == SslPolicyErrors.None && certificate is not null &&
+                matchesLeafPin(certificate.GetRawCertData());
+        }
+
+        await stream.AuthenticateAsClientAsync(options, token).ConfigureAwait(false);
+        SslApplicationProtocol protocol = stream.NegotiatedApplicationProtocol;
+        if (protocol != default && protocol != SslApplicationProtocol.Http11)
+        {
+            throw new AuthenticationException("The peer did not negotiate HTTP/1.1.");
+        }
+    }
+
+    private static async Task<FdoBoundedHttpResponse.Response> SendOnceAsync(
+        Stream stream, byte[] request, int bodyLimit, CancellationToken cancellationToken)
+    {
+        await stream.WriteAsync(request, 0, request.Length, cancellationToken).ConfigureAwait(false);
+        return await FdoBoundedHttpResponse.ReadAsync(
+            (buffer, token) => stream.ReadAsync(buffer, 0, buffer.Length, token),
+            bodyLimit, cancellationToken, ReadBody).ConfigureAwait(false);
     }
 
     private static bool ReadBody(int status) => status is 200 or 500;

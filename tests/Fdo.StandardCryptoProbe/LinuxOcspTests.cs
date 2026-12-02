@@ -427,7 +427,7 @@ public sealed class LinuxOcspTests
 
             async Task<LinuxChain.RevocationVerdict> CheckOfflineAsync(byte[] certificate)
             {
-                using Process reader = StartCacheProbe("offline", directory.FullName,
+                using Process reader = StandardRuntimeProbeProcess.Start("offline", directory.FullName,
                     Convert.ToBase64String(certificate), Convert.ToBase64String(anchor));
                 try
                 {
@@ -438,7 +438,7 @@ public sealed class LinuxOcspTests
                 }
                 finally
                 {
-                    await StopCacheProbeAsync(reader);
+                    await StandardRuntimeProbeProcess.StopAsync(reader);
                 }
             }
         }
@@ -459,7 +459,7 @@ public sealed class LinuxOcspTests
             const int limit = RevocationCache.MaximumBytes;
             var cache = new RevocationCache(directory.FullName);
             _ = cache.KeepOrWrite("fixture", [7], limit, _ => false);
-            using Process writer = StartCacheProbe("hold-writer", directory.FullName);
+            using Process writer = StandardRuntimeProbeProcess.Start("hold-writer", directory.FullName);
             try
             {
                 await Assert.That(await writer.StandardOutput.ReadLineAsync(deadline.Token)).IsEqualTo("locked");
@@ -478,7 +478,7 @@ public sealed class LinuxOcspTests
             }
             finally
             {
-                await StopCacheProbeAsync(writer);
+                await StandardRuntimeProbeProcess.StopAsync(writer);
             }
 
             var reopened = new RevocationCache(directory.FullName);
@@ -580,7 +580,7 @@ public sealed class LinuxOcspTests
 
             async Task<int> CheckAsync(string mode, X509Certificate2 anchor)
             {
-                using Process probe = StartCacheProbe(
+                using Process probe = StandardRuntimeProbeProcess.Start(
                     ["voucher-policy", mode,
                         Convert.ToBase64String(leaf.RawData), Convert.ToBase64String(anchor.RawData)],
                     info => info.Environment["XDG_CACHE_HOME"] = xdg);
@@ -591,7 +591,7 @@ public sealed class LinuxOcspTests
                 }
                 finally
                 {
-                    await StopCacheProbeAsync(probe);
+                    await StandardRuntimeProbeProcess.StopAsync(probe);
                 }
             }
         }
@@ -673,7 +673,7 @@ public sealed class LinuxOcspTests
     private static async Task<(int ExitCode, string? Output)> RunUserCacheProbeAsync(
         string home, string xdg, string mode, CancellationToken cancellationToken)
     {
-        using Process probe = StartCacheProbe(["user-directory", mode], info =>
+        using Process probe = StandardRuntimeProbeProcess.Start(["user-directory", mode], info =>
         {
             info.Environment["HOME"] = home;
             info.Environment["XDG_CACHE_HOME"] = xdg;
@@ -686,40 +686,8 @@ public sealed class LinuxOcspTests
         }
         finally
         {
-            await StopCacheProbeAsync(probe);
+            await StandardRuntimeProbeProcess.StopAsync(probe);
         }
-    }
-
-    private static Process StartCacheProbe(params string[] args) => StartCacheProbe(args, configure: null);
-
-    private static Process StartCacheProbe(string[] args, Action<ProcessStartInfo>? configure)
-    {
-        string host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-        var startInfo = new ProcessStartInfo(host) { UseShellExecute = false, RedirectStandardOutput = true };
-        string testAssembly = typeof(LinuxOcspTests).Assembly.Location;
-        startInfo.ArgumentList.Add("exec");
-        startInfo.ArgumentList.Add("--runtimeconfig");
-        startInfo.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".runtimeconfig.json"));
-        startInfo.ArgumentList.Add("--depsfile");
-        startInfo.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".deps.json"));
-        startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Fdo.StandardRevocationProbe.dll"));
-        foreach (string arg in args)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
-
-        configure?.Invoke(startInfo);
-        return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the revocation probe.");
-    }
-
-    private static async Task StopCacheProbeAsync(Process process)
-    {
-        if (!process.HasExited)
-        {
-            process.Kill();
-        }
-
-        await process.WaitForExitAsync();
     }
 
     [Test]

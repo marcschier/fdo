@@ -3,13 +3,17 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Transport.Http;
 
-namespace Fdo.StandardRevocationProbe;
+namespace Fdo.StandardRuntimeProbe;
 
 internal static class Program
 {
@@ -70,6 +74,36 @@ internal static class Program
             catch (CryptographicException exception)
             {
                 Console.Error.WriteLine(exception.Message);
+                return 3;
+            }
+        }
+
+        if (args is ["system-https", string target, string expectedPin])
+        {
+            var uri = new Uri(target);
+            byte[] pin = Convert.FromHexString(expectedPin);
+            Func<ReadOnlyMemory<byte>, bool>? checkPin = pin.Length == 0 ? null :
+                der => CryptographicOperations.FixedTimeEquals(SHA256.HashData(der.Span), pin);
+            var exchange = new FdoStandardHttpExchange(new IPEndPoint(IPAddress.Loopback, uri.Port), default, checkPin);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri)
+            {
+                Version = HttpVersion.Version11,
+                Content = new ByteArrayContent([0x82, 0x01, 0x02])
+                {
+                    Headers = { ContentType = new("application/cbor") },
+                },
+            };
+            try
+            {
+                using HttpResponseMessage response = await exchange.SendAsync(request, 3, timeout.Token)
+                    .ConfigureAwait(false);
+                byte[] body = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+                return response.StatusCode == HttpStatusCode.OK && body.AsSpan().SequenceEqual(new byte[] { 0x80 })
+                    ? 0 : 4;
+            }
+            catch (HttpRequestException exception) when (exception.InnerException is AuthenticationException)
+            {
                 return 3;
             }
         }
