@@ -291,6 +291,16 @@ mismatched message, and one rejection for each revocation-list type.
 The runner used the unmodified archived source at `ceb0a9e`. This does
 not verify either exact FDO wire format or recommend production adoption.
 
+The historical SDO Client SDK has an [EPID signer][sdo-epid-signer]
+before its [removal][sdo-epid-removal], but it is not a signer for either
+required variant. Its build [pins an Intel SDK revision][sdo-epid-sdk-pin],
+and its wrapper calls `EpidSign` with the SDK's
+[EPID 2.0 types][sdo-epid2-types]. The same revision documents its
+[EPID 1.1 types][sdo-epid11-types] as verifier-only. The historical
+signer and demo material therefore do not qualify FDO EPID10 or EPID11.
+The release still requires evidence for both exact formats, including
+trusted group certificates and current revocation material.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -1192,6 +1202,11 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
 [epid-sdk-probe]: https://github.com/marcschier/fdo/actions/runs/46622452298/job/142555446317
+[sdo-epid-signer]: https://github.com/secure-device-onboard/client-sdk/blob/f7c5cd7c4b3834b8233f65cb28dd3e78cba1b3b6/crypto/epid/epid_sdk_interface.c
+[sdo-epid-removal]: https://github.com/secure-device-onboard/client-sdk/commit/c14a5c596b3bd8437b2ae2fb29cf470c8bd36a9d
+[sdo-epid-sdk-pin]: https://github.com/secure-device-onboard/client-sdk/blob/f7c5cd7c4b3834b8233f65cb28dd3e78cba1b3b6/utils/build_epid-sdk.sh
+[sdo-epid2-types]: https://github.com/Intel-EPID-SDK/epid-sdk/blob/29965f89eab7b8591564d4dde05b0b3c00ade4cd/epid/common/types.h
+[sdo-epid11-types]: https://github.com/Intel-EPID-SDK/epid-sdk/blob/29965f89eab7b8591564d4dde05b0b3c00ade4cd/epid/common/1.1/types.h
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
