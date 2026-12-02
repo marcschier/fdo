@@ -315,6 +315,19 @@ test inputs, not current revocation evidence, a Device signer, or a
 known-good FDO proof. The public [Intel CSE client build][fdo-cse-client]
 uses ECDSA P-384 and does not fill the signing gap.
 
+All 11 production EPID 1.1 `sigrl.signed` entries in that snapshot
+match the Appendix D header, group ID, and expected length. Seven
+groups also have both certificate encodings and the raw list.
+For group `000004DB`, the Appendix D EPID11 `eB` is 1,443 bytes:
+392-byte and 837-byte certificates and a 208-byte signed list, each
+preceded by a two-byte network-order length. The [pinned Java PRI][epid-pri-negotiation]
+fetches the raw list instead. For this group its `eB` is 1,375 bytes:
+the raw list has the same entries but omits the four-byte file header
+and 64-byte signature. PRI also emits three fields for EPID10, where
+Appendix D specifies just the legacy certificate. The archive can
+exercise negotiation framing, but matching a layout does not verify
+individual list signatures or prove that a Device accepts it.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -1223,6 +1236,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [sdo-epid11-types]: https://github.com/Intel-EPID-SDK/epid-sdk/blob/29965f89eab7b8591564d4dde05b0b3c00ade4cd/epid/common/1.1/types.h
 [epid-verifier-release]: https://github.com/fido-device-onboard/release-fidoiot/releases/tag/v1.1.9
 [fdo-cse-client]: https://github.com/fido-device-onboard/client-sdk-fidoiot/blob/27b066efd913309bbf345e32fa1c48ebe4df346f/docs/cse.md
+[epid-pri-negotiation]: https://github.com/fido-device-onboard/pri-fidoiot/blob/ff5235be0220ef4dd30b57dc300c8d40de5167d4/protocol/src/main/java/org/fidoalliance/fdo/protocol/EpidService.java#L109-L209
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
