@@ -693,6 +693,18 @@ it does not retry failed handshakes or accept a different selected
 protocol. Windows loaded the same diagnostic DLL but did not exercise
 private HTTPS.
 
+The [packed protected replacement run][standard-packed-private-to2]
+used both public FDO 1.1 roles from the Standard DLL on Linux .NET 8.
+TO2 connected only to the fixture's approved loopback IP while retaining
+the Owner DNS name in HTTPS. The Device used the same authorization token
+after `HelloDevice` and sent one `Done`. After authenticating `Done2`,
+the Device exposed a replacement credential whose GUID and voucher
+header matched the Owner's commit. When the fixture closed the connection
+after commit but before sending `Done2`, the Device reported a network
+failure, did not resend `Done`, and exposed no completed credential.
+This fixture uses provisioned Rendezvous bypass; it does not qualify
+independent TO0 or TO1 exchanges.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -948,6 +960,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
+[standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
