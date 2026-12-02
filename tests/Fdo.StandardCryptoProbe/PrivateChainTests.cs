@@ -220,6 +220,7 @@ public sealed class PrivateChainTests
     [Arguments("revoked-leaf", 23)]
     [Arguments("revoked-issuer", 23)]
     [Arguments("expired-crl", 12)]
+    [Arguments("tampered-crl", 8)]
     [TUnit.Core.RunOn(TestOs.Linux)]
     public async Task LinuxVoucherPathChecksSignedCrlForEachNonRootCertificate(string scenario, int expected)
     {
@@ -238,7 +239,13 @@ public sealed class PrivateChainTests
         var lists = new List<ReadOnlyMemory<byte>>();
         if (scenario != "missing-leaf-crl")
         {
-            lists.Add(BuildVoucherCrl(issuer, leaf, now, scenario == "revoked-leaf", scenario == "expired-crl"));
+            byte[] leafCrl = BuildVoucherCrl(issuer, leaf, now, scenario == "revoked-leaf", scenario == "expired-crl");
+            if (scenario == "tampered-crl")
+            {
+                leafCrl[^1] ^= 1;
+            }
+
+            lists.Add(leafCrl);
         }
 
         if (scenario != "missing-issuer-crl")
