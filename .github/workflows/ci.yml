@@ -536,8 +536,13 @@ jobs:
       - name: Run managed tests and samples on both frameworks
         shell: pwsh
         run: |
+          $testOptions = @()
+          if ($IsMacOS) {
+            # Keep loopback fixtures' deadlines independent of the full suite's concurrency.
+            $testOptions += '--maximum-parallel-tests', '4'
+          }
           foreach ($tfm in 'net10.0', 'net11.0') {
-            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f $tfm --no-build
+            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f $tfm --no-build @testOptions
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             dotnet run --project tests/Fdo.RecoveryProbe -c Release -f $tfm --no-build
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
