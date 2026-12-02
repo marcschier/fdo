@@ -678,13 +678,21 @@ public sealed class Fdo11DeviceReuseSession
     private static FdoTransportException ReadOwnerError(
         ReadOnlyMemory<byte> body, FdoTo2MessageType requestType, IFdoTo2PairedChannel? channel)
     {
-        byte[]? opened = channel?.Open(body);
+        // A canonical, untagged five-field Error at ProveDevice is only an untrusted abort.
+        // Do not retry decryption or inspect clear bodies on later turns.
+        bool preChannelAbort = requestType == FdoTo2MessageType.ProveDevice11 && body.Span[0] == 0x85;
+        byte[]? opened = preChannelAbort ? null : channel?.Open(body);
         try
         {
             FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(opened ?? body);
             if (error.PreviousMessageId != (ushort)requestType)
             {
                 throw new CborContentException("The FDO 1.1 Owner Error does not name the preceding request.");
+            }
+
+            if (preChannelAbort && error.ErrorCode != FdoErrorCodes.InvalidMessageError)
+            {
+                throw new CborContentException("The clear FDO 1.1 ProveDevice Error has an unexpected code.");
             }
 
             return new FdoTransportException(error.ErrorCode, error.PreviousMessageId);

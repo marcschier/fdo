@@ -69,7 +69,8 @@ internal static class Fdo11To2DeviceProofCodec
 
     /// <summary>
     /// Checks the signature, GUID, and Owner challenge using the voucher-bound Device key.
-    /// The caller checks the returned key-exchange contribution against the selected suite.
+    /// Returns null only when the well-formed proof's signature fails verification.
+    /// The caller checks a verified key-exchange contribution against the selected suite.
     /// </summary>
     /// <param name="encoded">The complete tagged Device proof.</param>
     /// <param name="guid">The Device GUID in the verified voucher.</param>
@@ -77,8 +78,8 @@ internal static class Fdo11To2DeviceProofCodec
     /// <param name="deviceKey">The independently verified Device attestation key.</param>
     /// <param name="algorithm">The ECDSA algorithm selected for this proof.</param>
     /// <exception cref="CborContentException">The Device proof has an invalid envelope.</exception>
-    /// <exception cref="CryptographicException">The signature or claims do not match the session.</exception>
-    public static VerifiedProof Verify(
+    /// <exception cref="CryptographicException">The proof claims do not match the session.</exception>
+    public static VerifiedProof? Verify(
         ReadOnlyMemory<byte> encoded, ReadOnlySpan<byte> guid, ReadOnlySpan<byte> ownerNonce,
         ECDsa deviceKey, FdoCoseSignatureAlgorithm algorithm)
     {
@@ -108,13 +109,15 @@ internal static class Fdo11To2DeviceProofCodec
         ReadOnlyMemory<byte> payload = Cbor.ValidateEmbeddedValueAndCopy(ReadBytes(reader));
         ReadOnlyMemory<byte> signature = ReadBytes(reader);
         reader.ReadEndArray();
-        if (!Signatures.TryVerify(FdoSignatureOperation.TO2ProveDevice, algorithm, deviceKey,
-                protectedHeader, payload, signature, out ReadOnlyMemory<byte> verified, FdoProtocolVersion.V11))
+        if (signature.Length != (algorithm == FdoCoseSignatureAlgorithm.ES256 ? 64 : 96))
         {
-            throw new CryptographicException("The FDO 1.1 Device proof signature did not verify.");
+            throw new CborContentException("The FDO 1.1 Device proof signature has the wrong length.");
         }
 
-        return new VerifiedProof(ReadClaims(verified, guid, ownerNonce), setupNonce);
+        bool valid = Signatures.TryVerify(FdoSignatureOperation.TO2ProveDevice, algorithm, deviceKey,
+            protectedHeader, payload, signature, out ReadOnlyMemory<byte> verified, FdoProtocolVersion.V11);
+        ReadOnlyMemory<byte> exchange = ReadClaims(valid ? verified : payload, guid, ownerNonce);
+        return valid ? new VerifiedProof(exchange, setupNonce) : null;
     }
 
     private static ReadOnlyMemory<byte> ReadClaims(

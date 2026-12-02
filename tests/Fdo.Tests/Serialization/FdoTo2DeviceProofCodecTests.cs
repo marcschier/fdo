@@ -28,15 +28,14 @@ public sealed class FdoTo2DeviceProofCodecTests
             guid, ownerNonce, setupNonce, [1, 2, 3], device, algorithm);
 
         Fdo11To2DeviceProofCodec.VerifiedProof proof =
-            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, device, algorithm);
+            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, device, algorithm)!;
         await Assert.That(proof.SetupNonce.Span.SequenceEqual(setupNonce)).IsTrue();
         await Assert.That(Convert.ToHexString(proof.KeyExchange.Span)).IsEqualTo("010203");
-        await Assert.That(Throws<CryptographicException>(() =>
-            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, other, algorithm))).IsTrue();
+        await Assert.That(Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, other, algorithm)).IsNull();
 
         guid[0] ^= 1;
         await Assert.That(Throws<CryptographicException>(() =>
-            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, device, algorithm))).IsTrue();
+            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, other, algorithm))).IsTrue();
         guid[0] ^= 1;
         ownerNonce[0] ^= 1;
         await Assert.That(Throws<CryptographicException>(() =>

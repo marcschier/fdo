@@ -646,6 +646,28 @@ public sealed class Fdo11To0CodecTests
         await Assert.That(acknowledgment.EncodedBody.IsEmpty).IsTrue();
         await Assert.That(Rejects<InvalidOperationException>(() =>
             owner.Process(101, FdoTo2MessageType.Error, deviceError))).IsTrue();
+
+        using var lateOwner = Fdo11OwnerReuseSession.CreateForInitialOwner(original, keys.Voucher.Manufacturer,
+            header.ManufacturerKey, keys.RootCertificate.RawData, X509RevocationMode.NoCheck, 1);
+        var lateDevice = Fdo11DeviceReuseSession.CreateWithRendezvousBypass(
+            credential, 1, keys.DeviceSigningKey, metadata);
+        var lateTransport = new ReuseTransport((version, type, body, _) => ValueTask.FromResult(
+            type == FdoTo2MessageType.DeviceServiceInfoReady11
+                ? new FdoOwnerResponse(version, FdoTo2MessageType.Error,
+                    new FdoErrorMessageCodec().Encode(101, (byte)type, correlationId: 7))
+                : lateOwner.Process(version, type, body)), false);
+        rejected = false;
+        try
+        {
+            await lateDevice.RunAsync(lateTransport);
+        }
+        catch (CborContentException)
+        {
+            rejected = true;
+        }
+
+        await Assert.That(rejected).IsTrue();
+        await Assert.That(lateTransport.DeviceServiceInfoRequests).IsEqualTo(0);
     }
 
     private static async Task CheckProtectedReuseRejectionAsync(

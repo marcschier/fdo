@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Authentication;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -133,9 +132,24 @@ internal static class HttpReplacementProbe
                     await gate.WaitAsync(context.RequestAborted).ConfigureAwait(false);
                     try
                     {
-                        await RequireRejectedProofAsync(context.Request, binding, rejectProof).ConfigureAwait(false);
+                        FdoHttpServerResponse? rejection = await RejectProofAsync(context.Request, binding, rejectProof)
+                            .ConfigureAwait(false);
+                        if (rejection is null)
+                        {
+                            context.Abort();
+                        }
+                        else
+                        {
+                            context.Response.StatusCode = rejection.StatusCode;
+                            context.Response.ContentType = "application/cbor";
+                            context.Response.ContentLength = rejection.EncodedBody.Length;
+                            context.Response.Headers.Authorization = rejection.Authorization;
+                            context.Response.Headers["Message-Type"] = "255";
+                            await context.Response.Body.WriteAsync(rejection.EncodedBody, context.RequestAborted)
+                                .ConfigureAwait(false);
+                        }
+
                         proofRejected = true;
-                        context.Abort();
                     }
                     finally
                     {
@@ -175,16 +189,23 @@ internal static class HttpReplacementProbe
             await app.StartAsync(token).ConfigureAwait(false);
             Uri address = new UriBuilder(app.Urls.Single()) { Host = rejectedHost ?? OwnerHost }.Uri;
             bool networkFailure = false;
+            bool abortReceived = false;
             bool tlsRejected = false;
             try
             {
                 await FdoHttp.RunFdo11DeviceReplacementAsync(device, address, IPAddress.Loopback, trust, token)
                     .ConfigureAwait(false);
             }
-            catch (FdoTransportException exception) when ((dropDone2 || rejectProof != ProofRejection.None) &&
+            catch (FdoTransportException exception) when ((dropDone2 || rejectProof == ProofRejection.Malformed) &&
                 exception.Failure == FdoTransportFailure.Network)
             {
                 networkFailure = true;
+            }
+            catch (FdoTransportException exception) when (rejectProof == ProofRejection.InvalidSignature &&
+                exception.Failure == FdoTransportFailure.PeerError && exception.PeerErrorCode == 101 &&
+                exception.PreviousMessageId == (byte)FdoTo2MessageType.ProveDevice11)
+            {
+                abortReceived = true;
             }
             catch (FdoTransportException exception) when (rejectedHost is not null &&
                 exception.Failure == FdoTransportFailure.Network &&
@@ -216,7 +237,9 @@ internal static class HttpReplacementProbe
 
             if (rejectProof != ProofRejection.None)
             {
-                if (!proofRejected || !networkFailure || binding.IsComplete || owner.CommitStarted ||
+                if (!proofRejected || networkFailure != (rejectProof == ProofRejection.Malformed) ||
+                    abortReceived != (rejectProof == ProofRejection.InvalidSignature) ||
+                    binding.IsComplete || owner.CommitStarted ||
                     device.StagedReplacement is not null || device.ActivationStarted || device.Done2Authenticated ||
                     device.TryGetCompletedCredential(out _) ||
                     !requests.Select(request => request.Path).SequenceEqual([HelloPath, ProofPath]))
@@ -224,7 +247,9 @@ internal static class HttpReplacementProbe
                     throw new InvalidOperationException("The rejected Device proof advanced the TO2 exchange.");
                 }
 
-                Console.WriteLine($"Packed Standard rejected {rejectProof} Device proof without a response or commit.");
+                Console.WriteLine(abortReceived
+                    ? "Packed Standard rejected an invalid Device signature with terminal Error 101, without commit."
+                    : "Packed Standard rejected a malformed Device proof without a response or commit.");
                 return;
             }
 
@@ -261,7 +286,7 @@ internal static class HttpReplacementProbe
         }
     }
 
-    private static async Task RequireRejectedProofAsync(
+    private static async Task<FdoHttpServerResponse?> RejectProofAsync(
         HttpRequest request, FdoHttpServerSession binding, ProofRejection rejection)
     {
         if (request.ContentLength is not (>= 1 and <= 256))
@@ -280,9 +305,10 @@ internal static class HttpReplacementProbe
 
         FdoHttpServerRequest original = HttpLoopback.Program.CreateRequest(request);
         using var stream = new MemoryStream(body, writable: false);
+        FdoHttpServerResponse response;
         try
         {
-            _ = await binding.ProcessAsync(new FdoHttpServerRequest
+            response = await binding.ProcessAsync(new FdoHttpServerRequest
             {
                 Method = original.Method,
                 Target = original.Target,
@@ -294,14 +320,17 @@ internal static class HttpReplacementProbe
         }
         catch (CborContentException) when (rejection == ProofRejection.Malformed)
         {
-            return;
-        }
-        catch (CryptographicException) when (rejection == ProofRejection.InvalidSignature)
-        {
-            return;
+            return null;
         }
 
-        throw new InvalidOperationException("The packed Owner returned a response to a rejected Device proof.");
+        if (rejection != ProofRejection.InvalidSignature || response.MessageType != (ushort)FdoTo2MessageType.Error ||
+            response.StatusCode != 500 || !response.EndsBinding ||
+            response.Authorization is null || response.Authorization != request.Headers.Authorization.ToString())
+        {
+            throw new InvalidOperationException("The packed Owner did not return the expected terminal proof Error.");
+        }
+
+        return response;
     }
 
     private static async Task<(string Exchange, int Cipher)> ReadOfferAsync(HttpRequest request)

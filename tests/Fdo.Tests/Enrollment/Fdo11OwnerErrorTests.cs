@@ -118,7 +118,7 @@ public sealed class Fdo11OwnerErrorTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task HttpRejectedDeviceProofEndsTheBindingWithoutAnFdoResponseOrCommit(bool malformed)
+    public async Task HttpSignatureRejectionSendsOneTerminalErrorButMalformedProofDoesNot(bool malformed)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -138,18 +138,41 @@ public sealed class Fdo11OwnerErrorTests
             ?? throw new InvalidOperationException("The first response must issue a token.");
         ReadOnlyMemory<byte> invalidProof = CreateRejectedProof(malformed, guid, hello, reply.EncodedBody);
 
-        Exception? failure = null;
+        FdoTransportFailure? admissionFailure = null;
         try
         {
-            _ = await SendAsync("/fdo/101/msg/64", invalidProof, [token]);
+            _ = await SendAsync("/fdo/101/msg/64", invalidProof, ["Bearer wrong"]);
         }
-        catch (Exception exception) when (exception is CborContentException or CryptographicException)
+        catch (FdoTransportException exception)
+        {
+            admissionFailure = exception.Failure;
+        }
+
+        await Assert.That(admissionFailure).IsEqualTo((FdoTransportFailure?)FdoTransportFailure.Authorization);
+        Exception? failure = null;
+        FdoHttpServerResponse? rejection = null;
+        try
+        {
+            rejection = await SendAsync("/fdo/101/msg/64", invalidProof, [token]);
+        }
+        catch (CborContentException exception)
         {
             failure = exception;
         }
 
-        await Assert.That(failure?.GetType()).IsEqualTo(
-            malformed ? typeof(CborContentException) : typeof(CryptographicException));
+        if (malformed)
+        {
+            await Assert.That(failure?.GetType()).IsEqualTo(typeof(CborContentException));
+            await Assert.That(rejection).IsNull();
+        }
+        else
+        {
+            await Assert.That(failure).IsNull();
+            await Assert.That(rejection!.StatusCode).IsEqualTo(500);
+            await Assert.That(rejection.Authorization).IsEqualTo(token);
+            await Assert.That(rejection.EndsBinding).IsTrue();
+            await CheckProofErrorAsync(rejection.MessageType, rejection.EncodedBody);
+        }
         await Assert.That(binding.IsComplete).IsFalse();
         await Assert.That(owner.CommitStarted).IsFalse();
         await Assert.That(owner.CommittedReplacement).IsNull();
@@ -185,7 +208,7 @@ public sealed class Fdo11OwnerErrorTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task StreamRejectedDeviceProofEndsTheExchangeWithoutAFrameOrCommit(bool malformed)
+    public async Task StreamSignatureRejectionSendsOneTerminalErrorButMalformedProofDoesNot(bool malformed)
     {
         if (!FdoCoseAead.IsSupported(FdoCoseAeadAlgorithm.A128Gcm))
         {
@@ -210,10 +233,21 @@ public sealed class Fdo11OwnerErrorTests
         await Fdo11StreamFraming.WriteAsync(stream, (ushort)FdoTo2MessageType.ProveDevice11,
             null, CreateRejectedProof(malformed, guid, hello, proof.EncodedBody), timeout.Token);
 
-        await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
+        FdoCborCodec.StreamMessage? response = await Fdo11StreamFraming.ReadAsync(stream, timeout.Token);
         Exception? failure = await serving;
-        await Assert.That(failure?.GetType()).IsEqualTo(
-            malformed ? typeof(CborContentException) : typeof(CryptographicException));
+        if (malformed)
+        {
+            await Assert.That(response).IsNull();
+            await Assert.That(failure?.GetType()).IsEqualTo(typeof(CborContentException));
+        }
+        else
+        {
+            await Assert.That(response!.EncodedToken).IsNull();
+            await CheckProofErrorAsync(response.MessageType, response.Body);
+            await Assert.That((failure as FdoTransportException)?.Failure)
+                .IsEqualTo((FdoTransportFailure?)FdoTransportFailure.InvalidRequest);
+            await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
+        }
         await Assert.That(owner.CommitStarted).IsFalse();
         await Assert.That(owner.CommittedReplacement).IsNull();
 
@@ -225,11 +259,21 @@ public sealed class Fdo11OwnerErrorTests
                 await Fdo11Stream.ServeOwnerReplacementAsync(owner, peer, timeout.Token);
                 return null;
             }
-            catch (Exception exception) when (exception is CborContentException or CryptographicException)
+            catch (Exception exception) when (exception is CborContentException or FdoTransportException)
             {
                 return exception;
             }
         }
+    }
+
+    private static async Task CheckProofErrorAsync(ushort type, ReadOnlyMemory<byte> body)
+    {
+        await Assert.That(type).IsEqualTo((ushort)FdoTo2MessageType.Error);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(body);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidMessageError);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoTo2MessageType.ProveDevice11);
+        await Assert.That(error.UntrustedDescription).IsEqualTo("FDO message 64 failed.");
+        await Assert.That(error.CorrelationId.HasValue).IsTrue();
     }
 
     private static ReadOnlyMemory<byte> CreateHello(ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> nonce) =>

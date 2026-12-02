@@ -430,8 +430,14 @@ public sealed class Fdo11OwnerReuseSession : IDisposable
 
     private FdoOwnerResponse ProcessProof(ReadOnlyMemory<byte> body)
     {
-        Fdo11To2DeviceProofCodec.VerifiedProof proof = Fdo11To2DeviceProofCodec.Verify(
+        Fdo11To2DeviceProofCodec.VerifiedProof? proof = Fdo11To2DeviceProofCodec.Verify(
             body, _voucher.Header.DeviceGuid.Span, _ownerNonce, _deviceKey, _deviceAlgorithm);
+        if (proof is null)
+        {
+            return Respond(FdoTo2MessageType.Error,
+                EncodeError(FdoTo2MessageType.ProveDevice11, FdoErrorCodes.InvalidMessageError));
+        }
+
         _setupNonce = proof.SetupNonce;
         using IFdoPairedKeyExchange exchange = _exchange!;
         _exchange = null;
