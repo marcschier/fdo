@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,7 +28,15 @@ internal static class HttpReplacementProbe
 {
     internal const string OwnerHost = "packed-standard-owner.invalid";
     private const string HelloPath = "/fdo/101/msg/60";
+    private const string ProofPath = "/fdo/101/msg/64";
     private const string DonePath = "/fdo/101/msg/70";
+
+    private enum ProofRejection
+    {
+        None = 0,
+        Malformed = 1,
+        InvalidSignature = 2,
+    }
 
     public static async Task RunClearHttpAsync()
     {
@@ -40,6 +49,12 @@ internal static class HttpReplacementProbe
             OwnerKeyProfile.Rsa2048Restricted).ConfigureAwait(false);
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
             OwnerKeyProfile.RsaPkcs3072).ConfigureAwait(false);
+
+        foreach (ProofRejection rejection in new[] { ProofRejection.Malformed, ProofRejection.InvalidSignature })
+        {
+            await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
+                rejectProof: rejection).ConfigureAwait(false);
+        }
     }
 
     public static Task RunPrivateHttpsAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust) =>
@@ -70,7 +85,7 @@ internal static class HttpReplacementProbe
     private static async Task RunAsync(
         Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2,
         OwnerKeyProfile keyProfile = OwnerKeyProfile.Ecdsa, string evidence = "Packed Standard",
-        string? rejectedHost = null)
+        string? rejectedHost = null, ProofRejection rejectProof = ProofRejection.None)
     {
         (string expectedExchange, string? ownerKey) = keyProfile switch
         {
@@ -102,6 +117,7 @@ internal static class HttpReplacementProbe
             var requests = new ConcurrentQueue<(string? Path, string Authority, string Authorization)>();
             (string Exchange, int Cipher)? observedOffer = null;
             bool dropped = false;
+            bool proofRejected = false;
             await using WebApplication app = createServer();
             app.Run(async context =>
             {
@@ -110,6 +126,23 @@ internal static class HttpReplacementProbe
                 if (context.Request.Path == HelloPath)
                 {
                     observedOffer = await ReadOfferAsync(context.Request).ConfigureAwait(false);
+                }
+
+                if (rejectProof != ProofRejection.None && context.Request.Path == ProofPath)
+                {
+                    await gate.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+                    try
+                    {
+                        await RequireRejectedProofAsync(context.Request, binding, rejectProof).ConfigureAwait(false);
+                        proofRejected = true;
+                        context.Abort();
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+
+                    return;
                 }
 
                 if (dropDone2 && context.Request.Path == DonePath)
@@ -148,7 +181,8 @@ internal static class HttpReplacementProbe
                 await FdoHttp.RunFdo11DeviceReplacementAsync(device, address, IPAddress.Loopback, trust, token)
                     .ConfigureAwait(false);
             }
-            catch (FdoTransportException exception) when (dropDone2 && exception.Failure == FdoTransportFailure.Network)
+            catch (FdoTransportException exception) when ((dropDone2 || rejectProof != ProofRejection.None) &&
+                exception.Failure == FdoTransportFailure.Network)
             {
                 networkFailure = true;
             }
@@ -180,11 +214,68 @@ internal static class HttpReplacementProbe
                     $"HelloDevice did not offer the requested key exchange and {suite}.");
             }
 
+            if (rejectProof != ProofRejection.None)
+            {
+                if (!proofRejected || !networkFailure || binding.IsComplete || owner.CommitStarted ||
+                    device.StagedReplacement is not null || device.ActivationStarted || device.Done2Authenticated ||
+                    device.TryGetCompletedCredential(out _) ||
+                    !requests.Select(request => request.Path).SequenceEqual([HelloPath, ProofPath]))
+                {
+                    throw new InvalidOperationException("The rejected Device proof advanced the TO2 exchange.");
+                }
+
+                Console.WriteLine($"Packed Standard rejected {rejectProof} Device proof without a response or commit.");
+                return;
+            }
+
             if (owner.CommittedReplacement is not { } commit || device.ActivatedReplacement is null ||
                 dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
                 device.Done2Authenticated == dropDone2)
             {
                 throw new InvalidOperationException("The packed HTTP replacement did not reach the expected state.");
+            }
+
+            private static async Task RequireRejectedProofAsync(
+                HttpRequest request, FdoHttpServerSession binding, ProofRejection rejection)
+            {
+                if (request.ContentLength is not (>= 1 and <= 256))
+                {
+                    throw new InvalidOperationException("The fixture expected a bounded FDO Device proof.");
+                }
+
+                byte[] proof = new byte[(int)request.ContentLength.Value];
+                await request.Body.ReadExactlyAsync(proof, request.HttpContext.RequestAborted).ConfigureAwait(false);
+                // The fixture's tagged proof ends in the definite-length ECDSA signature byte string.
+                byte[] body = rejection == ProofRejection.Malformed ? [0xf6] : proof;
+                if (rejection == ProofRejection.InvalidSignature)
+                {
+                    proof[^1] ^= 1;
+                }
+
+                FdoHttpServerRequest original = HttpLoopback.Program.CreateRequest(request);
+                using var stream = new MemoryStream(body, writable: false);
+                try
+                {
+                    _ = await binding.ProcessAsync(new FdoHttpServerRequest
+                    {
+                        Method = original.Method,
+                        Target = original.Target,
+                        AuthorizationValues = original.AuthorizationValues,
+                        ContentTypeValues = original.ContentTypeValues,
+                        ContentLength = body.Length,
+                        Body = stream,
+                    }, request.HttpContext.RequestAborted).ConfigureAwait(false);
+                }
+                catch (CborContentException) when (rejection == ProofRejection.Malformed)
+                {
+                    return;
+                }
+                catch (CryptographicException) when (rejection == ProofRejection.InvalidSignature)
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException("The packed Owner returned a response to a rejected Device proof.");
             }
 
             bool completed = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? credential);
