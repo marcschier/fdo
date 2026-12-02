@@ -573,6 +573,15 @@ parameters, and consumption of the key on success and failure.
 This tests the proposed backend with the existing exchange logic,
 not the complete TO2 flow or a production binding.
 
+The [checked-in Standard ECDH integration][standard-checked-in-ecdh]
+replaces that source projection with the actual exchange and native
+provider source. On Windows x64, Linux x64 and Linux ARM64, .NET 8
+passed the RFC 5903, fixed-width, invalid-point and exchange-lifecycle
+checks. CNG and OpenSSL generate the ephemeral private keys; the
+library exports only their public coordinates. Fixture private-key
+imports are excluded from the shipping project. Modern targets still
+use the BCL. The full Standard build no longer reports raw ECDH errors.
+
 The [native Standard projection][standard-native-ctr-dh] also ran the
 existing AES-CTR tests on Windows x64, Linux x64 and Linux ARM64. It
 compiled the production source into the isolated probe with `DllImport`
@@ -588,9 +597,9 @@ The [checked-in Standard bindings][standard-checked-in-ctr-dh] now use
 CNG AES-CTR on Windows and distro OpenSSL 3 for AES-CTR and DH14/15 on
 Linux. The linked-source .NET 8 cases passed on Windows x64, Linux x64 and
 Linux ARM64. The modern targets retain their existing imports and macOS
-CTR path. The full Standard compile no longer reports CTR or DH declaration
-errors, but still lacks production raw ECDH, certificate trust and HTTP
-transport. This does not enable a Standard package.
+CTR path. The full Standard compile no longer reports CTR or DH
+declaration errors. Certificate trust and HTTP transport still prevent
+the Standard build. This does not enable a Standard package.
 
 Windows CNG documents custom DH parameters but does not document control
 of the generated private exponent width. The [Windows generation
@@ -696,6 +705,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-ecdh-lifecycle]: https://github.com/marcschier/fdo/actions/runs/46662132624
 [standard-native-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46656839176
 [standard-checked-in-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46813329534
+[standard-checked-in-ecdh]: https://github.com/marcschier/fdo/actions/runs/46813935351
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989

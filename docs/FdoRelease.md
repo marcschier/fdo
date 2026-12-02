@@ -78,8 +78,8 @@ asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
 OpenSSL CLI's padded DH agreement and wrong-group rejection. This does
 not qualify a production native binding. The same isolated tests also
-exercise candidate CNG/OpenSSL raw ECDH, the checked-in Standard CTR
-bindings on Windows and Linux, and the checked-in Linux DH bindings.
+exercise the checked-in Standard raw ECDH and CTR bindings on Windows
+and Linux, and the checked-in Linux DH bindings.
 The Windows DH probe uses the runner's installed OpenSSL DLL by absolute
 path and is not part of the production library. The loader probe checks a missing path, wrong architecture, and
 missing export. These runs do not establish production provisioning or
