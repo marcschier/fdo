@@ -452,6 +452,16 @@ the trust anchor. The fixture supplies the CRLs directly; it does not
 qualify Linux offline caching, online CRL or OCSP retrieval, or integration
 with the shared voucher trust policy.
 
+The [Linux OCSP run][standard-linux-voucher-ocsp] checks supplied responses
+against the exact certificate identifier in the validated voucher path.
+On .NET 8 x64 and ARM64, it accepted a response signed by the issuer or an
+authorized delegated responder, distinguished good, revoked, unknown and
+stale status, and rejected the wrong serial, an unauthorized signer,
+duplicate identifiers, a damaged signature and trailing data. A good
+response without a next-update time or older than the four-day cache window
+was not eligible for caching. This checks verification and cache admission
+criteria only; it does not fetch or cache responses.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -751,6 +761,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [standard-windows-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46815729420/job/143236757371
 [standard-linux-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46816562336
+[standard-linux-voucher-ocsp]: https://github.com/marcschier/fdo/actions/runs/46817499502
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
