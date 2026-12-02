@@ -3,6 +3,7 @@
 extern alias PortablePrimitives;
 
 using System;
+using System.Collections.Generic;
 #if FDO_WINDOWS_OPENSSL_TLS_PROBE
 using System.Diagnostics;
 using System.Linq;

@@ -98,42 +98,55 @@ internal static class FdoWindowsCertificatePath
             }
 
             var parameters = new ChainParameters { Size = (uint)sizeof(ChainParameters) };
-            var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters) };
-            var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
-            nint policyId = BaseChainPolicy;
+            uint result;
 #if FDO_STANDARD_CHAIN_FIXTURES
-            fixed (byte* serverUsage = "1.3.6.1.5.5.7.3.1\0"u8)
-            fixed (char* serverName = dnsName)
+            if (dnsName is null)
             {
-                var ssl = new SslPolicy { Size = (uint)sizeof(SslPolicy), AuthType = ServerAuth, Name = serverName };
-                byte* oid = serverUsage;
-                if (dnsName is not null)
-                {
-                    parameters.RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } };
-                    policyId = SslChainPolicy;
-                    policy.Extra = (nint)(&ssl);
-                }
-#endif
-                Require(CertGetCertificateChain(engine, leaf, 0, issuers, in parameters, flags, 0, out chain),
-                    nameof(CertGetCertificateChain));
-                Require(CertVerifyCertificateChainPolicy(policyId, chain, in policy, ref status),
-                    nameof(CertVerifyCertificateChainPolicy));
-#if FDO_STANDARD_CHAIN_FIXTURES
+                result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, BaseChainPolicy, 0, out chain);
             }
+            else
+            {
+                fixed (byte* serverUsage = "1.3.6.1.5.5.7.3.1\0"u8)
+                fixed (char* serverName = dnsName)
+                {
+                    var ssl = new SslPolicy
+                    {
+                        Size = (uint)sizeof(SslPolicy), AuthType = ServerAuth, Name = serverName,
+                    };
+                    byte* oid = serverUsage;
+                    parameters.RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } };
+                    result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, SslChainPolicy,
+                        (nint)(&ssl), out chain);
+                }
+            }
+#else
+            result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, BaseChainPolicy, 0, out chain);
 #endif
 
-            if (status.Error == 0)
+            if (result == 0)
             {
                 RequireExactPath((ChainPath*)chain, certificates, root.Span);
             }
 
-            return status.Error;
+            return result;
         }
         finally
         {
             if (chain != 0)
             {
                 CertFreeCertificateChain(chain);
+            }
+
+            private static unsafe uint BuildAndVerify(nint engine, nint leaf, nint issuers, uint flags,
+                in ChainParameters parameters, nint policyId, nint extra, out nint chain)
+            {
+                var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters), Extra = extra };
+                var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };
+                Require(CertGetCertificateChain(engine, leaf, 0, issuers, in parameters, flags, 0, out chain),
+                    nameof(CertGetCertificateChain));
+                Require(CertVerifyCertificateChainPolicy(policyId, chain, in policy, ref status),
+                    nameof(CertVerifyCertificateChainPolicy));
+                return status.Error;
             }
 
             if (leaf != 0)
