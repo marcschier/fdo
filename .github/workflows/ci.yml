@@ -346,7 +346,9 @@ jobs:
         id: upload
         with:
           name: fdo-standard-diagnostic-package
-          path: bin/diagnostic-packages/Fdo.*.nupkg
+          path: |
+            bin/diagnostic-packages/Fdo.*.nupkg
+            bin/diagnostic-packages/Fdo.*.snupkg
           if-no-files-found: error
           retention-days: 7
 
@@ -387,6 +389,8 @@ jobs:
           if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
             throw 'The downloaded diagnostic package differs from the Linux-tested package.'
           }
+          ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard -VerifyStrongNames
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
 
@@ -636,6 +640,8 @@ jobs:
             throw 'The downloaded Fdo package differs from the Linux-qualified package.'
           }
 
+          ./eng/Test-Package.ps1 -Directory bin/release-candidate -ExpectedCommit $env:GITHUB_SHA `
+            -RequireStandard -VerifyStrongNames
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
           "Verified $($package.Name) on Windows .NET 8 ($actual)." |

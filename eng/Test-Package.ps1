@@ -4,10 +4,30 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [string]$ExpectedVersion,
     [string]$ExpectedCommit,
-    [switch]$RequireStandard
+    [switch]$RequireStandard,
+    [switch]$VerifyStrongNames
 )
 
 $ErrorActionPreference = 'Stop'
+$strongNameTool = $null
+if ($VerifyStrongNames) {
+    if (!$IsWindows) {
+        throw 'Forced strong-name verification requires the Windows .NET Framework SDK.'
+    }
+
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Microsoft SDKs/Windows/v10.0A/bin'
+    foreach ($toolSet in 'NETFX 4.8.1 Tools', 'NETFX 4.8 Tools') {
+        $candidate = Join-Path $sdk "$toolSet/x64/sn.exe"
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $strongNameTool = $candidate
+            break
+        }
+    }
+
+    if (!$strongNameTool) {
+        throw 'The Windows .NET Framework SDK strong-name verifier (sn.exe) was not found.'
+    }
+}
 
 function Assert-ArchiveEntries([IO.Compression.ZipArchive]$archive, [string[]]$expected, [string]$name) {
     $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -184,6 +204,24 @@ try {
                 }
 
                 Assert-MatchingPortablePdb $pe ($symbols.GetEntry("lib/$tfm/Fdo.pdb"))
+                if ($VerifyStrongNames) {
+                    $scratch = [IO.Directory]::CreateTempSubdirectory('fdo-strong-name-')
+                    $dll = Join-Path $scratch.FullName 'Fdo.dll'
+                    try {
+                        [IO.File]::WriteAllBytes($dll, $bytes.ToArray())
+                        $result = & $strongNameTool -vf $dll
+                        if ($LASTEXITCODE) {
+                            throw "Strong-name verification failed for lib/$tfm/Fdo.dll. $($result -join ' ')"
+                        }
+
+                        Write-Output "Verified the strong-name signature of lib/$tfm/Fdo.dll."
+                    } finally {
+                        if (Test-Path -LiteralPath $dll) {
+                            Remove-Item -LiteralPath $dll
+                        }
+                        Remove-Item -LiteralPath $scratch.FullName
+                    }
+                }
             } finally { $pe.Dispose() }
         } finally {
             $stream.Dispose()
