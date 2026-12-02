@@ -5,6 +5,8 @@ extern alias PortablePrimitives;
 using System;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Fdo.Tests.Cryptography;
 using PortablePrimitives::Fdo.Cryptography;
@@ -13,6 +15,42 @@ namespace Fdo.StandardCryptoProbe;
 
 public sealed class CngDhCandidateTests
 {
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
+    [Arguments(256, FdoDhTestGroups.Prime14)]
+    [Arguments(768, FdoDhTestGroups.Prime15)]
+    public async Task CngAgreesWithImportedExactWidthDhFixture(int exponentBits, string primeHex)
+    {
+        byte[] modulus = Convert.FromHexString(primeHex);
+        var prime = new BigInteger(modulus, isUnsigned: true, isBigEndian: true);
+        // Fixed public test vectors; neither these exponents nor managed ModPow are used to make live keys.
+        BigInteger a = (BigInteger.One << (exponentBits - 1)) + 421;
+        BigInteger b = (BigInteger.One << (exponentBits - 1)) + 1709;
+        BigInteger publicA = BigInteger.ModPow(2, a, prime);
+        BigInteger publicB = BigInteger.ModPow(2, b, prime);
+        byte[] expected = Pad(BigInteger.ModPow(publicB, a, prime));
+        byte[] agreementA = FdoStandardEcdh.AgreeCngDhFixture(modulus, Pad(a), Pad(publicA), Pad(publicB));
+        byte[] agreementB = FdoStandardEcdh.AgreeCngDhFixture(modulus, Pad(b), Pad(publicB), Pad(publicA));
+        try
+        {
+            await Assert.That(agreementA.AsSpan().SequenceEqual(expected)).IsTrue();
+            await Assert.That(agreementB.AsSpan().SequenceEqual(expected)).IsTrue();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(agreementA);
+            CryptographicOperations.ZeroMemory(agreementB);
+        }
+
+        byte[] Pad(BigInteger value)
+        {
+            byte[] bytes = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+            byte[] result = new byte[modulus.Length];
+            bytes.CopyTo(result.AsSpan(result.Length - bytes.Length));
+            return result;
+        }
+    }
+
     [Test]
     [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
     [Arguments(14, 256, FdoDhTestGroups.Prime14)]

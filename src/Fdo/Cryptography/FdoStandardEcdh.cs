@@ -92,6 +92,16 @@ internal static class FdoStandardEcdh
 
         return Cng.MeasureDhExponentBits(modulus);
     }
+
+    public static byte[] AgreeCngDhFixture(byte[] modulus, byte[] exponent, byte[] publicValue, byte[] peerPublicValue)
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            throw new PlatformNotSupportedException("The CNG DH probe requires Windows.");
+        }
+
+        return Cng.AgreeDhFixture(modulus, exponent, publicValue, peerPublicValue);
+    }
 #endif
 
     private static class Cng
@@ -99,6 +109,51 @@ internal static class FdoStandardEcdh
         private const string Library = "bcrypt.dll";
 
 #if FDO_STANDARD_ECDH_FIXTURES
+        public static byte[] AgreeDhFixture(
+            byte[] modulus, byte[] exponent, byte[] publicValue, byte[] peerPublicValue)
+        {
+            int width = modulus.Length;
+            if (width is not (256 or 384) || exponent.Length != width ||
+                publicValue.Length != width || peerPublicValue.Length != width)
+            {
+                throw new ArgumentException("Expected full-width group 14 or 15 fixture values.", nameof(modulus));
+            }
+
+            var localBlob = new byte[8 + 4 * width];
+            var peerBlob = new byte[8 + 3 * width];
+            BinaryPrimitives.WriteUInt32LittleEndian(localBlob, 0x56504844U);
+            BinaryPrimitives.WriteUInt32LittleEndian(localBlob.AsSpan(4), (uint)width);
+            modulus.CopyTo(localBlob.AsSpan(8, width));
+            localBlob[8 + 2 * width - 1] = 2;
+            localBlob.AsSpan(0, 8 + 2 * width).CopyTo(peerBlob);
+            BinaryPrimitives.WriteUInt32LittleEndian(peerBlob, 0x42504844U);
+            publicValue.CopyTo(localBlob.AsSpan(8 + 2 * width, width));
+            peerPublicValue.CopyTo(peerBlob.AsSpan(8 + 2 * width, width));
+            exponent.CopyTo(localBlob.AsSpan(8 + 3 * width, width));
+            try
+            {
+                Check(BCryptOpenAlgorithmProvider(out Algorithm provider, "DH", null, 0), "open the DH provider");
+                using (provider)
+                {
+                    Check(BCryptImportKeyPair(provider, IntPtr.Zero, "DHPRIVATEBLOB", out Key local, localBlob,
+                        localBlob.Length, 0), "import the fixture DH key");
+                    using (local)
+                    {
+                        Check(BCryptImportKeyPair(provider, IntPtr.Zero, "DHPUBLICBLOB", out Key peer, peerBlob,
+                            peerBlob.Length, 0), "import the fixture peer DH key");
+                        using (peer)
+                        {
+                            return DeriveAgreement(local, peer, width);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(localBlob);
+            }
+        }
+
         public static int MeasureDhExponentBits(byte[] modulus)
         {
             int width = modulus.Length;
@@ -229,28 +284,33 @@ internal static class FdoStandardEcdh
                 peerBlob.Length, 0), "import the peer public point");
             using (peer)
             {
-                Check(BCryptSecretAgreement(local, peer, out Agreement agreement, 0), "agree a secret");
-                using (agreement)
-                {
-                    var secret = new byte[width];
-                    try
-                    {
-                        Check(BCryptDeriveKey(agreement, "TRUNCATE", IntPtr.Zero, secret, secret.Length,
-                            out int written, 0), "derive the raw secret");
-                        if (written != width)
-                        {
-                            throw new CryptographicException("CNG returned an unexpected raw secret width.");
-                        }
-                    }
-                    catch
-                    {
-                        CryptographicOperations.ZeroMemory(secret);
-                        throw;
-                    }
+                return DeriveAgreement(local, peer, width);
+            }
+        }
 
-                    Array.Reverse(secret); // BCrypt returns the raw secret in little-endian order.
-                    return secret;
+        private static byte[] DeriveAgreement(Key local, Key peer, int width)
+        {
+            Check(BCryptSecretAgreement(local, peer, out Agreement agreement, 0), "agree a secret");
+            using (agreement)
+            {
+                var secret = new byte[width];
+                try
+                {
+                    Check(BCryptDeriveKey(agreement, "TRUNCATE", IntPtr.Zero, secret, secret.Length,
+                        out int written, 0), "derive the raw secret");
+                    if (written != width)
+                    {
+                        throw new CryptographicException("CNG returned an unexpected raw secret width.");
+                    }
                 }
+                catch
+                {
+                    CryptographicOperations.ZeroMemory(secret);
+                    throw;
+                }
+
+                Array.Reverse(secret); // BCrypt returns the raw secret in little-endian order.
+                return secret;
             }
         }
 
