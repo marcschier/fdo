@@ -10,7 +10,7 @@ using System.Security.Cryptography;
 namespace Fdo.Cryptography;
 
 [UnsupportedOSPlatform("browser")]
-internal static class FdoLinuxCertificatePath
+internal static partial class FdoLinuxCertificatePath
 {
     private const string Library = "libcrypto.so.3";
     private const int SslServerPurpose = 2;

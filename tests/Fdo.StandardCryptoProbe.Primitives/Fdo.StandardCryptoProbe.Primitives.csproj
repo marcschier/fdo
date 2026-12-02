@@ -27,6 +27,7 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoWindowsCertificatePath.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.cs"
              Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.Ocsp.cs" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Remove="LinuxPrivateTlsProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"

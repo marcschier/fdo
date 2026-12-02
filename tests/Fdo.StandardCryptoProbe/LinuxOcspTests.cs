@@ -1,0 +1,175 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+extern alias PortablePrimitives;
+
+using System;
+using System.Formats.Asn1;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
+using LinuxChain = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath;
+
+namespace Fdo.StandardCryptoProbe;
+
+[UnsupportedOSPlatform("browser")]
+public sealed class LinuxOcspTests
+{
+    [Test]
+    [Arguments("good", 4, true)]
+    [Arguments("revoked", 3, true)]
+    [Arguments("unknown", 1, false)]
+    [Arguments("expired", 2, false)]
+    [Arguments("future", 2, false)]
+    [Arguments("no-next-update", 4, false)]
+    [Arguments("wrong-serial", 0, false)]
+    [Arguments("wrong-signer", 0, false)]
+    [Arguments("duplicate-id", 0, false)]
+    [Arguments("damaged-signature", 0, false)]
+    [Arguments("trailing-data", 0, false)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task SuppliedOcspMustMatchValidatedCertificateAndAuthorizedSigner(
+        string scenario, int expectedVerdict, bool expectedCacheable)
+    {
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("OCSP root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 issuerOnly = Authority("OCSP issuer", issuerKey, 0)
+            .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = issuerOnly.CopyWithPrivateKey(issuerKey);
+        var issuance = new CertificateRequest("CN=OCSP Device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+
+        X509Certificate2 signer = scenario == "wrong-signer" ? root : issuer;
+        byte[] response = WriteResponse(leaf, issuer, signer, now, scenario);
+        if (scenario == "trailing-data")
+        {
+            response = [.. response, 0];
+        }
+
+        var result = LinuxChain.VerifyOcsp([leaf.RawData, issuer.RawData], root.RawData, 0, response);
+        await Assert.That((int)result.Verdict).IsEqualTo(expectedVerdict);
+        await Assert.That(result.Cacheable).IsEqualTo(expectedCacheable);
+    }
+
+    private static CertificateRequest Authority(string name, RSA key, int pathLength)
+    {
+        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.DigitalSignature, true));
+        return request;
+    }
+
+    private static byte[] WriteResponse(
+        X509Certificate2 leaf, X509Certificate2 issuer, X509Certificate2 signer, DateTimeOffset now, string scenario)
+    {
+        var status = new AsnWriter(AsnEncodingRules.DER);
+        using (status.PushSequence())
+        {
+            using (status.PushSequence())
+            {
+                WriteAlgorithm(status, "1.3.14.3.2.26");
+                status.WriteOctetString(SHA1.HashData(issuer.SubjectName.RawData));
+                status.WriteOctetString(SHA1.HashData(issuer.GetPublicKey()));
+                byte[] serial = scenario == "wrong-serial" ? [9] : leaf.SerialNumberBytes.ToArray();
+                status.WriteIntegerUnsigned(serial);
+            }
+
+            if (scenario == "revoked")
+            {
+                using (status.PushSequence(Context(1, constructed: true)))
+                {
+                    status.WriteGeneralizedTime(now.AddMinutes(-20), omitFractionalSeconds: true);
+                }
+            }
+            else
+            {
+                status.WriteNull(Context(scenario == "unknown" ? 2 : 0));
+            }
+
+            status.WriteGeneralizedTime(scenario == "future" ? now.AddMinutes(10) : now.AddMinutes(-10),
+                omitFractionalSeconds: true);
+            if (scenario != "no-next-update")
+            {
+                using (status.PushSequence(Context(0, constructed: true)))
+                {
+                    status.WriteGeneralizedTime(scenario == "expired" ? now.AddMinutes(-1) : now.AddHours(1),
+                        omitFractionalSeconds: true);
+                }
+            }
+        }
+
+        byte[] singleResponse = status.Encode();
+        var data = new AsnWriter(AsnEncodingRules.DER);
+        using (data.PushSequence())
+        {
+            using (data.PushSequence(Context(1, constructed: true)))
+            {
+                data.WriteEncodedValue(signer.SubjectName.RawData);
+            }
+
+            data.WriteGeneralizedTime(now.AddMinutes(-1), omitFractionalSeconds: true);
+            using (data.PushSequence())
+            {
+                data.WriteEncodedValue(singleResponse);
+                if (scenario == "duplicate-id")
+                {
+                    data.WriteEncodedValue(singleResponse);
+                }
+            }
+        }
+
+        byte[] signed = data.Encode();
+        using RSA key = signer.GetRSAPrivateKey()
+            ?? throw new InvalidOperationException("The fixture responder must have its signing key.");
+        byte[] signature = key.SignData(signed, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        if (scenario == "damaged-signature")
+        {
+            signature[^1] ^= 1;
+        }
+
+        var basic = new AsnWriter(AsnEncodingRules.DER);
+        using (basic.PushSequence())
+        {
+            basic.WriteEncodedValue(signed);
+            WriteAlgorithm(basic, "1.2.840.113549.1.1.11");
+            basic.WriteBitString(signature);
+        }
+
+        var response = new AsnWriter(AsnEncodingRules.DER);
+        using (response.PushSequence())
+        {
+            response.WriteEnumeratedValue(ResponseStatus.Successful);
+            using (response.PushSequence(Context(0, constructed: true)))
+            using (response.PushSequence())
+            {
+                response.WriteObjectIdentifier("1.3.6.1.5.5.7.48.1.1");
+                response.WriteOctetString(basic.Encode());
+            }
+        }
+
+        return response.Encode();
+    }
+
+    private static Asn1Tag Context(int number, bool constructed = false) =>
+        new(TagClass.ContextSpecific, number, constructed);
+
+    private static void WriteAlgorithm(AsnWriter writer, string oid)
+    {
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier(oid);
+            writer.WriteNull();
+        }
+    }
+
+    private enum ResponseStatus
+    {
+        Successful,
+    }
+}
