@@ -131,8 +131,7 @@ internal static class FdoBoundedHttpResponse
         string name = line.Substring(0, separator);
         foreach (char character in name)
         {
-            if (character is not (>= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z') &&
-                "!#$%&'*+-.^_`|~".IndexOf(character) < 0)
+            if (!IsTokenCharacter(character))
             {
                 throw new InvalidDataException("The response contains an invalid header name.");
             }
@@ -141,7 +140,7 @@ internal static class FdoBoundedHttpResponse
         return (name, line.Substring(separator + 1).Trim(' ', '\t'));
     }
 
-    private static int ReadLength(string text, NumberStyles style, int remaining, int status)
+    private static int ReadLength(ReadOnlySpan<char> text, NumberStyles style, int remaining, int status)
     {
         if (text.Length == 0)
         {
@@ -182,7 +181,7 @@ internal static class FdoBoundedHttpResponse
         while (true)
         {
             string line = await source.ReadLineAsync(token).ConfigureAwait(false);
-            int count = ReadLength(line, NumberStyles.AllowHexSpecifier, bodyLimit - used, status);
+            int count = ReadChunkLength(line, bodyLimit - used, status);
             if (count == 0)
             {
                 break;
@@ -196,13 +195,100 @@ internal static class FdoBoundedHttpResponse
             }
         }
 
-        if ((await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
+        // Trailers share the metadata budget and never contribute to the FDO response headers.
+        string trailer;
+        while ((trailer = await source.ReadLineAsync(token).ConfigureAwait(false)).Length != 0)
         {
-            throw new InvalidDataException("The response uses unsupported trailers.");
+            _ = ReadField(trailer);
         }
 
         return buffer.AsSpan(0, used).ToArray();
     }
+
+    private static int ReadChunkLength(ReadOnlySpan<char> line, int remaining, int status)
+    {
+        int separator = line.IndexOfAny(';', ' ', '\t');
+        if (separator < 0)
+        {
+            return ReadLength(line, NumberStyles.AllowHexSpecifier, remaining, status);
+        }
+
+        ReadOnlySpan<char> extensions = line.Slice(separator);
+        while (!extensions.IsEmpty)
+        {
+            if (!TryTakeSeparator(ref extensions, ';') || !TryTakeToken(ref extensions) ||
+                (TryTakeSeparator(ref extensions, '=') && !TryTakeExtensionValue(ref extensions)))
+            {
+                throw new InvalidDataException("The response contains a malformed chunk extension.");
+            }
+        }
+
+        return ReadLength(line.Slice(0, separator), NumberStyles.AllowHexSpecifier, remaining, status);
+    }
+
+    private static bool TryTakeSeparator(ref ReadOnlySpan<char> text, char separator)
+    {
+        ReadOnlySpan<char> remaining = SkipOptionalWhitespace(text);
+        if (remaining.IsEmpty || remaining[0] != separator)
+        {
+            return false;
+        }
+
+        text = remaining.Slice(1);
+        return true;
+    }
+
+    private static bool TryTakeToken(ref ReadOnlySpan<char> text)
+    {
+        ReadOnlySpan<char> remaining = SkipOptionalWhitespace(text);
+        int count = 0;
+        while (count < remaining.Length && IsTokenCharacter(remaining[count]))
+        {
+            count++;
+        }
+
+        text = remaining.Slice(count);
+        return count != 0;
+    }
+
+    private static bool TryTakeExtensionValue(ref ReadOnlySpan<char> text)
+    {
+        if (!TryTakeSeparator(ref text, '"'))
+        {
+            return TryTakeToken(ref text);
+        }
+
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '"')
+            {
+                text = text.Slice(i + 1);
+                return true;
+            }
+
+            if (text[i] == '\\')
+            {
+                i++;
+            }
+        }
+
+        return false;
+    }
+
+    private static ReadOnlySpan<char> SkipOptionalWhitespace(ReadOnlySpan<char> text)
+    {
+        int count = 0;
+        while (count < text.Length && text[count] is ' ' or '\t')
+        {
+            count++;
+        }
+
+        return text.Slice(count);
+    }
+
+    private static bool IsTokenCharacter(char character) =>
+        character is >= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z' ||
+        "!#$%&'*+-.^_`|~".IndexOf(character) >= 0;
 
     private static async Task<byte[]> ReadUntilCloseAsync(
         Reader source, int bodyLimit, int status, CancellationToken token)

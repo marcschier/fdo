@@ -25,6 +25,7 @@ namespace Fdo.StandardCryptoProbe;
 public sealed class StandardHttpCandidateTests
 {
     private const string TlsHost = "fdo-standard-probe.invalid";
+    private const string ChunkedResponse = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
     private static readonly byte[] s_postBody = [0x82, 0x01, 0x02];
 
     [Test]
@@ -45,6 +46,51 @@ public sealed class StandardHttpCandidateTests
 
         await RequireFailureAsync<HttpRequestException>(sending);
         await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments("1;\r\nx\r\n0\r\n\r\n")]
+    [Arguments("1;name=\r\nx\r\n0\r\n\r\n")]
+    [Arguments("1;name=\"unfinished\r\nx\r\n0\r\n\r\n")]
+    [Arguments("1;name=token\r\nx\r\n0\r\nNot a header\r\n\r\n")]
+    public async Task ChunkedResponseRejectsMalformedExtensionsAndTrailerFields(string body)
+    {
+        await RequireFailureAsync<InvalidDataException>(ReadChunkedAsync(body));
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    public async Task ChunkExtensionsAndTrailersShareTheResponseMetadataLimit(int excess)
+    {
+        string prefix = $"1;label={new string('a', 8192)}\r\nx\r\n0\r\nExample: ";
+        const string end = "\r\n\r\n";
+        int trailerValueLength = 16 * 1024 - (ChunkedResponse.Length + prefix.Length - 1 + end.Length);
+        Task<FdoBoundedHttpResponse.Response> reading = ReadChunkedAsync(
+            prefix + new string('b', trailerValueLength + excess) + end);
+        if (excess == 0)
+        {
+            FdoBoundedHttpResponse.Response response = await reading;
+            await Assert.That(response.Body.AsSpan().SequenceEqual("x"u8)).IsTrue();
+            await Assert.That(response.Headers.ContainsKey("Example")).IsFalse();
+        }
+        else
+        {
+            await RequireFailureAsync<InvalidDataException>(reading);
+        }
+    }
+
+    [Test]
+    public async Task ChunkedResponseRequiresATerminatingTrailerBoundary()
+    {
+        await RequireFailureAsync<EndOfStreamException>(ReadChunkedAsync("1\r\nx\r\n0\r\nExample: value\r\n"));
+    }
+
+    private static async Task<FdoBoundedHttpResponse.Response> ReadChunkedAsync(string body)
+    {
+        using var wire = new MemoryStream(Encoding.ASCII.GetBytes(ChunkedResponse + body));
+        return await FdoBoundedHttpResponse.ReadAsync(
+            (buffer, token) => wire.ReadAsync(buffer, 0, buffer.Length, token), 1, CancellationToken.None);
     }
 
     [Test]

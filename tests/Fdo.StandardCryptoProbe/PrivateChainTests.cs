@@ -682,6 +682,7 @@ public sealed class PrivateChainTests
     [Test]
     [Arguments("fixed")]
     [Arguments("chunked")]
+    [Arguments("chunk-metadata")]
     [Arguments("ambiguous")]
     [Arguments("duplicate")]
     [Arguments("oversized")]
@@ -737,7 +738,7 @@ public sealed class PrivateChainTests
             "Authorization: Bearer fixture\r\n";
         string framingHeader = framing switch
         {
-            "chunked" or "truncated-chunk" => "Transfer-Encoding: chunked",
+            "chunked" or "chunk-metadata" or "truncated-chunk" => "Transfer-Encoding: chunked",
             "ambiguous" => "Content-Length: 3\r\nTransfer-Encoding: chunked",
             "duplicate" => "Content-Length: 3\r\ncontent-length: 3",
             "oversized" => "Content-Length: 4",
@@ -767,13 +768,22 @@ public sealed class PrivateChainTests
         wire.Append($"{version} {status}\r\n{fields}{boundary}");
         await tls.WriteAsync(Encoding.ASCII.GetBytes(wire.ToString()), deadline.Token);
 
-        if (framing is "fixed" or "chunked" or "http10" or "close" or "interim" or "no-content")
+        if (framing is "fixed" or "chunked" or "chunk-metadata" or "http10" or "close" or "interim" or "no-content")
         {
             if (framing == "chunked")
             {
                 await tls.WriteAsync(new byte[] { (byte)'1', 13, 10, 0x82, 13, 10 }, deadline.Token);
                 await tls.WriteAsync(new byte[] { (byte)'2', 13, 10, 0x01, 0x02, 13, 10 }, deadline.Token);
                 await tls.WriteAsync("0\r\n\r\n"u8.ToArray(), deadline.Token);
+            }
+            else if (framing == "chunk-metadata")
+            {
+                byte[] first = [.. "1 ; ignored = \"a;b\\\"c\" ; flag\r\n"u8, 0x82, .. "\r\n"u8];
+                byte[] second = [.. "2;label=token\r\n"u8, 0x01, 0x02, .. "\r\n"u8];
+                await tls.WriteAsync(first, deadline.Token);
+                await tls.WriteAsync(second, deadline.Token);
+                await tls.WriteAsync(
+                    "0;final=yes\r\nServer-Timing: fixture\r\nMessage-Type: 0\r\n\r\n"u8.ToArray(), deadline.Token);
             }
             else if (framing != "no-content")
             {
@@ -795,6 +805,7 @@ public sealed class PrivateChainTests
             await Assert.That(response.Headers["content-type"]).IsEqualTo("application/cbor");
             await Assert.That(response.Headers["message-type"]).IsEqualTo("255");
             await Assert.That(response.Headers["authorization"]).IsEqualTo("Bearer fixture");
+            await Assert.That(response.Headers.ContainsKey("Server-Timing")).IsFalse();
             byte[] expected = framing == "no-content" ? [] : [0x82, 0x01, 0x02];
             await Assert.That(response.Body.AsSpan().SequenceEqual(expected)).IsTrue();
         }
