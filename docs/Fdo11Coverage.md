@@ -640,7 +640,7 @@ The [Standard direct HTTP run][standard-direct-http] compiled the full
 production library against `netstandard2.1`, without packing it.
 The Standard client uses one direct HTTP/1.1 POST for paired clear HTTP
 and uses distro OpenSSL on Linux with private CA HTTPS. Unbound HTTPS
-without a private CA uses platform validation. The Standard client rejects
+without a private CA uses platform validation. That checkpoint rejected
 private CA HTTPS on Windows and approved-IP HTTPS without a configured
 private CA rather than dropping the address or trust policy. The linked
 tests verified that an approved IP receives the original DNS authority,
@@ -648,6 +648,16 @@ and that peer EOF or an HTTP redirect does not replay the POST. On each
 Windows and Linux runner, four modern role integration cases exercised
 the same direct request and response code over the linked TLS exchange.
 This does not qualify production Windows private TLS or the packed DLL.
+
+The [approved-IP system TLS run][standard-bound-system-tls] added
+platform trust to that direct path. Linux .NET 8 x64 and ARM64
+subprocesses used a process-local CA bundle, without changing machine
+trust. The client authenticated the DNS name, retained it in SNI and the
+HTTP authority, and sent one POST to the approved address. A wrong CA,
+name or leaf pin stopped the exchange before a POST. The client also
+accepted an authenticated HTTP/1.1 peer that did not negotiate ALPN.
+Positive system TLS on Windows and the packed DLL's approved-IP path
+were not exercised by this run.
 
 The [diagnostic package run][standard-diagnostic-package] packed
 `netstandard2.1`, `net10.0` and `net11.0` together and checked their
@@ -918,6 +928,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
+[standard-bound-system-tls]: https://github.com/marcschier/fdo/actions/runs/46831229906
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
