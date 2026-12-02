@@ -1134,7 +1134,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-wire]: https://github.com/marcschier/fdo/actions/runs/46846128537/job/143338762075
 [standard-windows-symcrypt-go-peer]: https://github.com/marcschier/fdo/actions/runs/46847249094/job/143343169090
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
-[symcrypt-servicing]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/README.md#versioning
+[symcrypt-servicing]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/README.md#versioning-and-servicing
 [standard-windows-symcrypt-signed]: https://github.com/marcschier/fdo/actions/runs/46858590526/job/143381964505
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
