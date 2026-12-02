@@ -3,10 +3,15 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$WorkDirectory,
-    [switch]$RestoreFromNuGetOrg
+    [switch]$RestoreFromNuGetOrg,
+    [switch]$GoPeer
 )
 
 $ErrorActionPreference = 'Stop'
+if ($GoPeer -and (!$IsLinux -or $RestoreFromNuGetOrg)) {
+    throw 'The packaged Go interop diagnostic uses an isolated Linux runner and the local package.'
+}
+
 $file = Get-Item -LiteralPath $Package
 if ($file.Name -cnotmatch '^Fdo\.(?<version>[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?)\.nupkg$') {
     throw 'Supply a versioned Fdo .nupkg.'
@@ -43,16 +48,23 @@ if ($RestoreFromNuGetOrg) {
     Copy-Item -LiteralPath $file.FullName -Destination $feed
 }
 $repo = Split-Path -Parent $PSScriptRoot
-$consumer = Join-Path $repo 'tests/Fdo.PackageConsumer'
-Copy-Item -LiteralPath (Join-Path $consumer 'Fdo.PackageConsumer.csproj'), (Join-Path $consumer 'Program.cs'), `
-    (Join-Path $consumer 'PrivateHttpsProbe.cs'), (Join-Path $consumer 'HttpReplacementProbe.cs') `
-    -Destination $work
-$recovery = Join-Path $work 'Recovery'
-New-Item -Path $recovery -ItemType Directory | Out-Null
-Copy-Item -Path (Join-Path $repo 'tests/Fdo.RecoveryProbe/*.cs') -Destination $recovery
-Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs') -Destination $work
-Copy-Item -LiteralPath (Join-Path $repo 'samples/Fdo.HttpLoopback/Program.cs') `
-    -Destination (Join-Path $work 'HttpLoopback.cs')
+if ($GoPeer) {
+    $project = 'Fdo.PeerProbe.csproj'
+    $consumer = Join-Path $repo 'interop/Fdo.PeerProbe'
+    Copy-Item -LiteralPath (Join-Path $consumer $project) -Destination $work
+    Copy-Item -Path (Join-Path $consumer '*.cs') -Destination $work
+} else {
+    $project = 'Fdo.PackageConsumer.csproj'
+    $consumer = Join-Path $repo 'tests/Fdo.PackageConsumer'
+    Copy-Item -LiteralPath (Join-Path $consumer $project) -Destination $work
+    Copy-Item -Path (Join-Path $consumer '*.cs') -Destination $work
+    $recovery = Join-Path $work 'Recovery'
+    New-Item -Path $recovery -ItemType Directory | Out-Null
+    Copy-Item -Path (Join-Path $repo 'tests/Fdo.RecoveryProbe/*.cs') -Destination $recovery
+    Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs') -Destination $work
+    Copy-Item -LiteralPath (Join-Path $repo 'samples/Fdo.HttpLoopback/Program.cs') `
+        -Destination (Join-Path $work 'HttpLoopback.cs')
+}
 
 $config = @'
 <?xml version="1.0" encoding="utf-8"?>
@@ -87,7 +99,12 @@ try {
         '-p:ImportDirectoryBuildTargets=false'
         '-p:ImportDirectoryPackagesProps=false'
     )
-    dotnet restore Fdo.PackageConsumer.csproj @buildProperties `
+    if ($GoPeer) {
+        $buildProperties += @('-p:TargetFramework=net8.0', '-p:CheckEolTargetFramework=false',
+            '-p:LangVersion=latest', '-p:Nullable=enable', '-p:TreatWarningsAsErrors=true')
+    }
+
+    dotnet restore $project @buildProperties `
         --configfile NuGet.Config --packages (Join-Path $work 'packages') --no-http-cache
     if ($LASTEXITCODE) { throw "Package consumer restore failed: $LASTEXITCODE" }
 
@@ -107,10 +124,29 @@ try {
         throw 'NuGet did not use only the isolated package cache.'
     }
 
-    dotnet build Fdo.PackageConsumer.csproj -c Release @buildProperties --no-restore
-    if ($LASTEXITCODE) { throw "Package consumer build failed: $LASTEXITCODE" }
-    dotnet bin/Release/net8.0/Fdo.PackageConsumer.dll $expectedHash
-    if ($LASTEXITCODE) { throw "Package consumer failed: $LASTEXITCODE" }
+    if ($GoPeer) {
+        $inputs = Join-Path $work 'peer-inputs'
+        dotnet publish $project -c Release @buildProperties --no-restore -o (Join-Path $inputs 'probe')
+        if ($LASTEXITCODE) { throw "Package peer build failed: $LASTEXITCODE" }
+        bash (Join-Path $repo 'interop/build-go-peer-v11.sh') (Join-Path $inputs 'fdo-go-peer')
+        if ($LASTEXITCODE) { throw "Pinned upstream Go build failed: $LASTEXITCODE" }
+        $previousHash = $env:FDO_PEER_STANDARD_SHA256
+        try {
+            $env:FDO_PEER_STANDARD_SHA256 = $expectedHash
+            foreach ($mode in '--fdo11-replace-rsa-reverse', '--fdo11-replace-rsa3072-reverse',
+                '--fdo11-replace-dh14-reverse', '--fdo11-replace-dh15-reverse') {
+                bash (Join-Path $repo 'interop/run-go-peer.sh') $inputs $mode
+                if ($LASTEXITCODE) { throw "Packed Standard peer exchange $mode failed: $LASTEXITCODE" }
+            }
+        } finally {
+            $env:FDO_PEER_STANDARD_SHA256 = $previousHash
+        }
+    } else {
+        dotnet build $project -c Release @buildProperties --no-restore
+        if ($LASTEXITCODE) { throw "Package consumer build failed: $LASTEXITCODE" }
+        dotnet bin/Release/net8.0/Fdo.PackageConsumer.dll $expectedHash
+        if ($LASTEXITCODE) { throw "Package consumer failed: $LASTEXITCODE" }
+    }
 } finally {
     Pop-Location
 }

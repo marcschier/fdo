@@ -2,6 +2,9 @@
 
 using System;
 using System.Formats.Cbor;
+#if NET8_0
+using System.IO;
+#endif
 using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -22,8 +25,26 @@ internal static partial class Program
     private const ushort MaxMessageSize = 16384;
     private const string FixtureHost = "rvserver.local";
 
+#if NET8_0
+    private static void VerifyPackedStandardAssembly()
+    {
+        string? expected = Environment.GetEnvironmentVariable("FDO_PEER_STANDARD_SHA256");
+        using FileStream asset = File.OpenRead(typeof(FdoDeviceInitializeSession).Assembly.Location);
+        string actual = Convert.ToHexString(SHA256.HashData(asset));
+        if (Environment.Version.Major != 8 || !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The .NET 8 peer probe did not load the expected packed Standard DLL.");
+        }
+
+        Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
+    }
+#endif
+
     private static async Task<int> Main(string[] args)
     {
+#if NET8_0
+        VerifyPackedStandardAssembly();
+#endif
         bool fdo11DiOnly = args.Length == 2 && args[1] == "--fdo11-di";
         bool fdo11DiCoseReverse = args.Length == 2 && args[1] == "--fdo11-di-cose-reverse";
         bool fdo11DiReverse = fdo11DiCoseReverse || (args.Length == 2 && args[1] == "--fdo11-di-reverse");
@@ -598,7 +619,21 @@ internal static partial class Program
         public ValueTask ValidateCertificateAsync(FdoDeviceEnrollment enrollment, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+#if NET8_0
+            byte[] der = enrollment.Certificate.ToArray();
+            if (X509Certificate2.GetCertContentType(der) != X509ContentType.Cert)
+            {
+                throw new CryptographicException("Expected a single issued certificate.");
+            }
+
+            using var certificate = new X509Certificate2(der);
+            if (!certificate.RawData.AsSpan().SequenceEqual(der))
+            {
+                throw new CryptographicException("Expected the exact DER bytes of the issued certificate.");
+            }
+#else
             using X509Certificate2 certificate = X509CertificateLoader.LoadCertificate(enrollment.Certificate.Span);
+#endif
             CertificateRequest request = CertificateRequest.LoadSigningRequest(
                 enrollment.CertificateSigningRequest.ToArray(), HashAlgorithmName.SHA256);
             if (!certificate.PublicKey.ExportSubjectPublicKeyInfo().AsSpan()

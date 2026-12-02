@@ -287,6 +287,46 @@ jobs:
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
 
+  standard-diagnostic-go-peer:
+    name: Verify the packed Standard Owner with the upstream Go Device
+    needs: standard-diagnostic-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/diagnostic-packages
+          digest-mismatch: error
+      - name: Run upstream RSA and DH exchanges with the exact packed DLL
+        shell: pwsh
+        env:
+          EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath bin/diagnostic-packages -File -Filter 'Fdo.*.nupkg')
+          if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Expected one diagnostic package and its SHA-256 from the Linux packing job.'
+          }
+          $package = $packages[0]
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded diagnostic package differs from the Linux-tested package.'
+          }
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-go-peer') -GoPeer
+
   managed:
     name: Managed (${{ matrix.os }})
     if: >-
