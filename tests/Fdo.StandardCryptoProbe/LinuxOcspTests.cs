@@ -203,29 +203,10 @@ public sealed class LinuxOcspTests
         await Assert.That(listener.Pending()).IsFalse();
 
         Task<LinuxChain.RevocationVerdict> online = CheckAsync(X509RevocationMode.Online);
-        using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
-        {
-            await using var stream = new NetworkStream(peer);
-            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-            byte[] expected = LinuxChain.EncodeOcspRequest(leaf.RawData, anchor);
-            Uri get = RevocationLocations.CreateOcspGetUri(responder, expected);
-            string? request = await reader.ReadLineAsync(deadline.Token);
-            await Assert.That(request).IsEqualTo($"GET {get.PathAndQuery} HTTP/1.1");
-            string? line;
-            do
-            {
-                line = await reader.ReadLineAsync(deadline.Token);
-            }
-            while (!string.IsNullOrEmpty(line));
-            await Assert.That(line).IsEqualTo(string.Empty);
-
-            byte[] response = WriteResponse(leaf, issuer, issuer, now, scenario, includeSigner: false);
-            const string responsePrefix = "HTTP/1.1 200 OK\r\nContent-Type: application/ocsp-response\r\n";
-            byte[] headers = Encoding.ASCII.GetBytes(
-                responsePrefix + FormattableString.Invariant($"Content-Length: {response.Length}\r\n\r\n"));
-            await stream.WriteAsync(headers, deadline.Token);
-            await stream.WriteAsync(response, deadline.Token);
-        }
+        byte[] expected = LinuxChain.EncodeOcspRequest(leaf.RawData, anchor);
+        Uri get = RevocationLocations.CreateOcspGetUri(responder, expected);
+        byte[] response = WriteResponse(leaf, issuer, issuer, now, scenario, includeSigner: false);
+        await ServeEvidenceAsync(listener, get, "application/ocsp-response", response, deadline.Token);
 
         await Assert.That((int)await online).IsEqualTo(onlineVerdict);
         await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(offlineVerdict);
@@ -238,6 +219,167 @@ public sealed class LinuxOcspTests
         }
 
         await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments("no-crl", "good", 4, 4)]
+    [Arguments("http-error", "good", 4, 4)]
+    [Arguments("damaged-crl", "good", 4, 4)]
+    [Arguments("expired-unlisted", "revoked", 3, 3)]
+    [Arguments("no-crl", "unknown", 1, 0)]
+    [Arguments("current-good", "", 4, 4)]
+    [Arguments("current-revoked", "", 3, 3)]
+    [Arguments("expired-revoked", "", 3, 3)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task VoucherPathUsesOcspOnlyWhenCrlLeavesStatusUnknown(
+        string crlState, string ocspState, int onlineVerdict, int offlineVerdict)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        TimeSpan budget = TimeSpan.FromSeconds(8);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 issuer = Authority("Path revocation issuer", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=Path revocation device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        var crlUri = new Uri($"http://{listener.LocalEndpoint}/issuer.crl");
+        var ocspUri = new Uri($"http://{listener.LocalEndpoint}/status");
+        if (crlState != "no-crl")
+        {
+            issuance.CertificateExtensions.Add(
+                CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([crlUri.AbsoluteUri]));
+        }
+
+        issuance.CertificateExtensions.Add(CreateOcspAccess(ocspUri));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        byte[] anchor = issuer.RawData;
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData, anchor];
+        using var status = new RevocationStatus();
+        Task<LinuxChain.RevocationVerdict> CheckAsync(X509RevocationMode mode) =>
+            status.CheckPathAsync(path, anchor, mode, budget, deadline.Token);
+
+        await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(0);
+        await Assert.That((int)await CheckAsync(X509RevocationMode.NoCheck)).IsEqualTo(4);
+        await Assert.That(listener.Pending()).IsFalse();
+
+        Uri get = RevocationLocations.CreateOcspGetUri(ocspUri, LinuxChain.EncodeOcspRequest(leaf.RawData, anchor));
+        bool revokedCrl = crlState.EndsWith("-revoked", StringComparison.Ordinal);
+        if (revokedCrl)
+        {
+            Task<LinuxChain.RevocationVerdict> cachedGood = status.CheckOcspAsync(
+                path, anchor, 0, X509RevocationMode.Online, budget, deadline.Token);
+            byte[] good = WriteResponse(leaf, issuer, issuer, now, "good", includeSigner: false);
+            await ServeEvidenceAsync(listener, get, "application/ocsp-response", good, deadline.Token);
+            await Assert.That((int)await cachedGood).IsEqualTo(4);
+        }
+
+        Task<LinuxChain.RevocationVerdict> online = CheckAsync(X509RevocationMode.Online);
+        if (crlState != "no-crl")
+        {
+            byte[] crl = PrivateChainTests.BuildVoucherCrl(issuer, leaf, now, revokedCrl,
+                expired: crlState.StartsWith("expired", StringComparison.Ordinal));
+            if (crlState == "damaged-crl")
+            {
+                crl[^1] ^= 1;
+            }
+
+            await ServeEvidenceAsync(listener, crlUri, "application/pkix-crl", crl, deadline.Token,
+                notFound: crlState == "http-error");
+        }
+
+        if (ocspState.Length != 0)
+        {
+            byte[] ocsp = WriteResponse(leaf, issuer, issuer, now, ocspState, includeSigner: false);
+            await ServeEvidenceAsync(listener, get, "application/ocsp-response", ocsp, deadline.Token);
+        }
+
+        await Assert.That((int)await online).IsEqualTo(onlineVerdict);
+        await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(offlineVerdict);
+        if (crlState == "expired-revoked")
+        {
+            Task<LinuxChain.RevocationVerdict> refresh = CheckAsync(X509RevocationMode.Online);
+            await ServeEvidenceAsync(listener, crlUri, "application/pkix-crl", [], deadline.Token, notFound: true);
+            await Assert.That((int)await refresh).IsEqualTo(3);
+        }
+
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments("good", 4)]
+    [Arguments("unknown", 1)]
+    [Arguments("revoked", 3)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task VoucherPathRequiresStatusForTheIntermediateAsWellAsTheLeaf(
+        string intermediateStatus, int expected)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Path status root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuerUri = new Uri($"http://{listener.LocalEndpoint}/issuer");
+        var leafUri = new Uri($"http://{listener.LocalEndpoint}/leaf");
+        CertificateRequest intermediate = Authority("Path status intermediate", issuerKey, 0);
+        intermediate.CertificateExtensions.Add(CreateOcspAccess(issuerUri));
+        using X509Certificate2 publicIssuer = intermediate.Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = publicIssuer.CopyWithPrivateKey(issuerKey);
+        var issuance = new CertificateRequest("CN=Path status device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        issuance.CertificateExtensions.Add(CreateOcspAccess(leafUri));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+
+        using var status = new RevocationStatus();
+        Task<LinuxChain.RevocationVerdict> online = status.CheckPathAsync([leaf.RawData, issuer.RawData], root.RawData,
+            X509RevocationMode.Online, TimeSpan.FromSeconds(8), deadline.Token);
+        await ServeOcspAsync(issuerUri, issuer, root, intermediateStatus);
+        if (intermediateStatus != "revoked")
+        {
+            await ServeOcspAsync(leafUri, leaf, issuer, "good");
+        }
+
+        await Assert.That((int)await online).IsEqualTo(expected);
+        await Assert.That(listener.Pending()).IsFalse();
+
+        Task ServeOcspAsync(Uri uri, X509Certificate2 target, X509Certificate2 signer, string result)
+        {
+            Uri get = RevocationLocations.CreateOcspGetUri(uri,
+                LinuxChain.EncodeOcspRequest(target.RawData, signer.RawData));
+            byte[] response = WriteResponse(target, signer, signer, now, result, includeSigner: false);
+            return ServeEvidenceAsync(listener, get, "application/ocsp-response", response, deadline.Token);
+        }
+    }
+
+    private static async Task ServeEvidenceAsync(
+        TcpListener listener, Uri uri, string mediaType, byte[] body, CancellationToken cancellationToken,
+        bool notFound = false)
+    {
+        using Socket peer = await listener.AcceptSocketAsync(cancellationToken);
+        await using var stream = new NetworkStream(peer);
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        string? request = await reader.ReadLineAsync(cancellationToken);
+        await Assert.That(request).IsEqualTo($"GET {uri.PathAndQuery} HTTP/1.1");
+        string? line;
+        do
+        {
+            line = await reader.ReadLineAsync(cancellationToken);
+        }
+        while (!string.IsNullOrEmpty(line));
+        await Assert.That(line).IsEqualTo(string.Empty);
+
+        string status = notFound ? "404 Not Found" : "200 OK";
+        string prefix = $"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mediaType}\r\n";
+        byte[] headers = Encoding.ASCII.GetBytes(
+            prefix + FormattableString.Invariant($"Content-Length: {body.Length}\r\n\r\n"));
+        await stream.WriteAsync(headers, cancellationToken);
+        await stream.WriteAsync(body, cancellationToken);
     }
 
     private static X509Extension CreateOcspAccess(Uri responder)
@@ -275,7 +417,7 @@ public sealed class LinuxOcspTests
         var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, pathLength, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
-            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.DigitalSignature, true));
+            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign | X509KeyUsageFlags.DigitalSignature, true));
         return request;
     }
 

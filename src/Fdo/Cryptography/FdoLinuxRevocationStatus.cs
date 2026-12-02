@@ -6,6 +6,8 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -37,6 +39,76 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken) =>
         CheckAsync(path, root, depth, mode, budget, cancellationToken, Source.Crl);
 
+    public async Task<Verdict> CheckPathAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root,
+        X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (mode is not (X509RevocationMode.NoCheck or X509RevocationMode.Offline or X509RevocationMode.Online))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        if (FdoLinuxCertificatePath.Verify(path, root, revocationLists: null) != 0)
+        {
+            return Verdict.Invalid;
+        }
+
+        if (mode == X509RevocationMode.NoCheck)
+        {
+            return Verdict.Good;
+        }
+
+        if (budget <= TimeSpan.Zero || budget.TotalMilliseconds > int.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(budget));
+        }
+
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(budget);
+        int last = path.Count - (path[path.Count - 1].Span.SequenceEqual(root.Span) ? 2 : 1);
+        Verdict pathVerdict = Verdict.Good;
+        for (int depth = last; depth >= 0; depth--)
+        {
+            Verdict verdict;
+            Exception? crlFailure = null;
+            try
+            {
+                verdict = await CheckSourceAsync(path, root, depth, mode, budget, deadline.Token, Source.Crl)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (IsDownloadFailure(exception) && !deadline.IsCancellationRequested)
+            {
+                crlFailure = exception;
+                verdict = Verdict.Unknown;
+            }
+
+            if (verdict == Verdict.Unknown)
+            {
+                verdict = await CheckSourceAsync(path, root, depth, mode, budget, deadline.Token, Source.Ocsp)
+                    .ConfigureAwait(false);
+                if (crlFailure is not null && verdict is not (Verdict.Good or Verdict.Revoked))
+                {
+                    throw new CryptographicException("CRL retrieval failed and OCSP did not determine status.",
+                        crlFailure);
+                }
+            }
+
+            if (verdict == Verdict.Revoked)
+            {
+                return verdict;
+            }
+
+            if (verdict != Verdict.Good && pathVerdict == Verdict.Good)
+            {
+                pathVerdict = verdict;
+            }
+        }
+
+        deadline.Token.ThrowIfCancellationRequested();
+        return pathVerdict;
+    }
+
     private async Task<Verdict> CheckAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
         X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken, Source source)
@@ -57,10 +129,21 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             return Verdict.Invalid;
         }
 
+        return await CheckSourceAsync(path, root, depth, mode, budget, cancellationToken, source)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<Verdict> CheckSourceAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
+        X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken, Source source)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Verdict missing = source == Source.Crl ? Verdict.Unknown : Verdict.Invalid;
         ReadOnlyMemory<byte> target = path[depth];
         ReadOnlyMemory<byte> issuer = depth + 1 == path.Count ? root : path[depth + 1];
         var key = (source, CacheKey(target, issuer, root));
         Entry? cached = ReadCache(key);
+        bool retainedRevocation = false;
         if (cached is not null)
         {
             var result = Verify(cached.Response);
@@ -70,12 +153,16 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
                 return result.Verdict;
             }
 
-            RemoveCache(key, cached);
+            retainedRevocation = source == Source.Crl && result.Verdict == Verdict.Revoked;
+            if (!retainedRevocation)
+            {
+                RemoveCache(key, cached);
+            }
         }
 
         if (mode == X509RevocationMode.Offline)
         {
-            return Verdict.Invalid;
+            return retainedRevocation ? Verdict.Revoked : missing;
         }
 
         using var certificate = new X509Certificate2(target.ToArray());
@@ -84,18 +171,28 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             : FdoLinuxRevocationLocations.FindOcsp(certificate);
         if (location is null)
         {
-            return Verdict.Invalid;
+            return retainedRevocation ? Verdict.Revoked : missing;
         }
 
         byte[] response;
         if (source == Source.Crl)
         {
-            byte[] encoded = await _crlDownloader.DownloadCrlAsync(location, budget, cancellationToken)
-                .ConfigureAwait(false);
+            byte[] encoded;
+            try
+            {
+                encoded = await _crlDownloader.DownloadCrlAsync(location, budget, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (retainedRevocation && IsDownloadFailure(exception))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Verdict.Revoked;
+            }
+
             if (!TryDecodeCrl(encoded, out response))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return Verdict.Invalid;
+                return retainedRevocation ? Verdict.Revoked : missing;
             }
         }
         else
@@ -108,17 +205,20 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var verified = Verify(response);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!verified.Cacheable)
+        if (!verified.Cacheable && !(source == Source.Crl && verified.Verdict == Verdict.Revoked))
         {
-            return verified.Verdict;
+            return retainedRevocation ? Verdict.Revoked : verified.Verdict;
         }
 
-        return Remember(new Entry(key, response, verified.Verdict), Verify, cancellationToken);
+        return Remember(new Entry(key, response, verified.Verdict), verified.Cacheable, Verify, cancellationToken);
 
         (Verdict Verdict, bool Cacheable) Verify(byte[] evidence) => source == Source.Crl
             ? FdoLinuxCertificatePath.VerifyCrlForValidatedPath(path, root, depth, evidence)
             : FdoLinuxCertificatePath.VerifyOcsp(path, root, depth, evidence);
     }
+
+    private static bool IsDownloadFailure(Exception exception) =>
+        exception is HttpRequestException or IOException or InvalidDataException;
 
     public void Dispose()
     {
@@ -212,7 +312,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         }
     }
 
-    private Verdict Remember(Entry candidate,
+    private Verdict Remember(Entry candidate, bool fresh,
         Func<byte[], (Verdict Verdict, bool Cacheable)> verify, CancellationToken cancellationToken)
     {
         lock (_sync)
@@ -222,7 +322,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             if (index >= 0)
             {
                 Entry prior = _cache[index];
-                if (prior.Status == Verdict.Revoked && candidate.Status == Verdict.Good)
+                if (prior.Status == Verdict.Revoked && (candidate.Status == Verdict.Good || !fresh))
                 {
                     var existing = verify(prior.Response);
                     cancellationToken.ThrowIfCancellationRequested();

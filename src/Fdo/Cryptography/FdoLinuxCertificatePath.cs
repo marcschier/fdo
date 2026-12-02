@@ -16,8 +16,16 @@ internal static partial class FdoLinuxCertificatePath
     private const int SslServerPurpose = 2;
     private const uint CheckLeafCrl = 4;
     private const int UnableToGetCrl = 3;
+    private const int UnableToDecryptCrlSignature = 5;
+    private const int CrlSignatureFailure = 8;
+    private const int CrlNotYetValid = 11;
     private const int CrlHasExpired = 12;
+    private const int InvalidCrlLastUpdate = 15;
+    private const int InvalidCrlNextUpdate = 16;
     private const int CertificateRevoked = 23;
+    private const int UnableToGetCrlIssuer = 33;
+    private const int KeyUsageNoCrlSign = 35;
+    private const int UnhandledCriticalCrlExtension = 36;
     private static readonly VerifyCallback s_allowExpiredCrl = AllowExpiredCrl;
 
     internal enum RevocationVerdict
@@ -71,6 +79,9 @@ internal static partial class FdoLinuxCertificatePath
         {
             0 => (RevocationVerdict.Good, true),
             CertificateRevoked => (RevocationVerdict.Revoked, true),
+            UnableToGetCrl or UnableToDecryptCrlSignature or CrlSignatureFailure or CrlNotYetValid or
+                CrlHasExpired or InvalidCrlLastUpdate or InvalidCrlNextUpdate or UnableToGetCrlIssuer or
+                KeyUsageNoCrlSign or UnhandledCriticalCrlExtension => (RevocationVerdict.Unknown, false),
             _ => (RevocationVerdict.Invalid, false),
         };
     }

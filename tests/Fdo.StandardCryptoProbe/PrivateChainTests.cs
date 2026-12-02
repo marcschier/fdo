@@ -257,22 +257,22 @@ public sealed class PrivateChainTests
     [Arguments("good-leaf", 0, 4, 4)]
     [Arguments("revoked-leaf", 0, 3, 3)]
     [Arguments("revoked-issuer", 1, 3, 3)]
-    [Arguments("wrong-issuer", 0, 0, 0)]
-    [Arguments("expired", 0, 0, 0)]
-    [Arguments("expired-revoked", 0, 3, 0)]
-    [Arguments("expired-revoked", 1, 3, 0)]
-    [Arguments("expired-revoked-tampered", 0, 0, 0)]
-    [Arguments("future-revoked", 0, 0, 0)]
-    [Arguments("tampered", 0, 0, 0)]
-    [Arguments("trailing-data", 0, 0, 0)]
+    [Arguments("wrong-issuer", 0, 1, 1)]
+    [Arguments("expired", 0, 1, 1)]
+    [Arguments("expired-revoked", 0, 3, 3)]
+    [Arguments("expired-revoked", 1, 3, 3)]
+    [Arguments("expired-revoked-tampered", 0, 1, 1)]
+    [Arguments("future-revoked", 0, 1, 1)]
+    [Arguments("tampered", 0, 1, 1)]
+    [Arguments("trailing-data", 0, 1, 1)]
     [Arguments("pem-good", 0, 4, 4)]
     [Arguments("pem-crlf", 0, 4, 4)]
     [Arguments("pem-revoked", 1, 3, 3)]
-    [Arguments("pem-wrong-label", 0, 0, 0)]
-    [Arguments("pem-invalid-base64", 0, 0, 0)]
-    [Arguments("pem-trailing-text", 0, 0, 0)]
-    [Arguments("pem-trailing-der", 0, 0, 0)]
-    [Arguments("pem-two-blocks", 0, 0, 0)]
+    [Arguments("pem-wrong-label", 0, 1, 1)]
+    [Arguments("pem-invalid-base64", 0, 1, 1)]
+    [Arguments("pem-trailing-text", 0, 1, 1)]
+    [Arguments("pem-trailing-der", 0, 1, 1)]
+    [Arguments("pem-two-blocks", 0, 1, 1)]
     [TUnit.Core.RunOn(TestOs.Linux)]
     public async Task LinuxOnlineFetchesCrlForExactDepthAndOfflineReusesOnlyVerifiedEvidence(
         string scenario, int depth, int expectedOnline, int expectedOffline)
@@ -334,7 +334,7 @@ public sealed class PrivateChainTests
         Task<RevocationVerdict> CheckAsync(int position, X509RevocationMode mode) =>
             status.CheckCrlAsync(path, anchor, position, mode, TimeSpan.FromSeconds(8), deadline.Token);
 
-        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline)).IsEqualTo(RevocationVerdict.Invalid);
+        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline)).IsEqualTo(RevocationVerdict.Unknown);
         await Assert.That(listener.Pending()).IsFalse();
         Task<RevocationVerdict> online = CheckAsync(depth, X509RevocationMode.Online);
         await ServeCrlAsync(listener, depth == 1 ? issuerUri : leafUri, response, deadline.Token);
@@ -342,7 +342,7 @@ public sealed class PrivateChainTests
         await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline))
             .IsEqualTo((RevocationVerdict)expectedOffline);
         await Assert.That(await CheckAsync(1 - depth, X509RevocationMode.Offline))
-            .IsEqualTo(RevocationVerdict.Invalid);
+            .IsEqualTo(RevocationVerdict.Unknown);
         await Assert.That(await status.CheckOcspAsync(path, anchor, depth, X509RevocationMode.Offline,
             TimeSpan.FromSeconds(8), deadline.Token)).IsEqualTo(RevocationVerdict.Invalid);
         await Assert.That(listener.Pending()).IsFalse();
@@ -375,7 +375,7 @@ public sealed class PrivateChainTests
         await stream.WriteAsync(crl, cancellationToken);
     }
 
-    private static byte[] BuildVoucherCrl(
+    internal static byte[] BuildVoucherCrl(
         X509Certificate2 issuer, X509Certificate2 target, DateTimeOffset now, bool revoked, bool expired,
         bool notYetValid = false)
     {
