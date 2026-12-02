@@ -1,7 +1,6 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
-using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Security;
