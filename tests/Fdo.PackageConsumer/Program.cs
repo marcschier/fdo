@@ -56,6 +56,10 @@ internal static class Program
         if (OperatingSystem.IsLinux())
         {
             await HttpReplacementProbe.RunLinuxDhAsync().ConfigureAwait(false);
+        }
+
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        {
             await PrivateHttpsProbe.RunAsync().ConfigureAwait(false);
         }
 

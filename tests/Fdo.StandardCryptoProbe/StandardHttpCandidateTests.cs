@@ -29,6 +29,25 @@ public sealed class StandardHttpCandidateTests
     private static readonly byte[] s_postBody = [0x82, 0x01, 0x02];
 
     [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
+    public async Task StandardPrivateTlsSetsAnExclusiveRootAndDisablesIssuerDownloadsBeforeHandshake()
+    {
+        using X509Certificate2 root = CreateAuthority("FDO Standard exclusive TLS root");
+        var options = new SslClientAuthenticationOptions { TargetHost = TlsHost };
+        FdoStandardPrivateTlsPolicy.Apply(options, root);
+        X509ChainPolicy policy = options.CertificateChainPolicy
+            ?? throw new InvalidOperationException("The private TLS policy was not installed.");
+
+        await Assert.That(policy.TrustMode).IsEqualTo(X509ChainTrustMode.CustomRootTrust);
+        await Assert.That(policy.DisableCertificateDownloads).IsTrue();
+        await Assert.That(policy.RevocationMode).IsEqualTo(X509RevocationMode.NoCheck);
+        await Assert.That(policy.CustomTrustStore.Count).IsEqualTo(1);
+        await Assert.That(policy.CustomTrustStore[0].RawData.AsSpan().SequenceEqual(root.RawData)).IsTrue();
+        await Assert.That(policy.ApplicationPolicy.Count).IsEqualTo(1);
+        await Assert.That(policy.ApplicationPolicy[0].Value).IsEqualTo("1.3.6.1.5.5.7.3.1");
+    }
+
+    [Test]
     public async Task HttpClientHandlerSendsHttp11AndDoesNotReplayPostAfterPeerEof()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

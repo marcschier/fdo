@@ -66,10 +66,10 @@ internal sealed class FdoHttpClient : IDisposable
             ? null : der => tlsPins.MatchesServerLeaf(der.Span);
         if (privateTrust is not null)
         {
-            if (!FdoPlatform.IsLinux())
+            if (!FdoPlatform.IsLinux() && !FdoPlatform.IsWindows())
             {
                 throw new PlatformNotSupportedException(
-                    "Standard private CA HTTPS requires the Linux OpenSSL transport.");
+                    "Standard private CA HTTPS requires Windows or Linux.");
             }
 
             using X509Certificate2 anchor = privateTrust.OpenAnchor();

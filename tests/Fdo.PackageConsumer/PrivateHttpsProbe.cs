@@ -47,7 +47,7 @@ internal static class PrivateHttpsProbe
         issuance.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
         using X509Certificate2 leaf = issuance.Create(root, now.AddMinutes(-4), now.AddMinutes(55), [1]);
-        using X509Certificate2 server = leaf.CopyWithPrivateKey(serverKey);
+        using X509Certificate2 server = BindServerKey(leaf, serverKey);
 
         using var fixture = new ManufacturingFixture();
         using FdoManufacturerInitializeSession manufacturer = fixture.CreateManufacturer();
@@ -117,6 +117,30 @@ internal static class PrivateHttpsProbe
             });
         }));
         return builder.Build();
+    }
+
+    private static X509Certificate2 BindServerKey(X509Certificate2 leaf, RSA key)
+    {
+        X509Certificate2 certificate = leaf.CopyWithPrivateKey(key);
+        if (!OperatingSystem.IsWindows())
+        {
+            return certificate;
+        }
+
+        using (certificate)
+        {
+            // Schannel needs a user key container for the loopback server key.
+            const string password = "fdo-loopback-fixture";
+            byte[] pkcs12 = certificate.Export(X509ContentType.Pkcs12, password);
+            try
+            {
+                return new X509Certificate2(pkcs12, password, X509KeyStorageFlags.UserKeySet);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs12);
+            }
+        }
     }
 
     private static async Task RequireTlsRejectionAsync(Uri address, FdoHttpPrivateTrust trust, CancellationToken token)

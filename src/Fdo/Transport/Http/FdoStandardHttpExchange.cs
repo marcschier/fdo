@@ -12,9 +12,11 @@ using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 
 namespace Fdo.Transport.Http;
 
@@ -95,9 +97,10 @@ internal sealed class FdoStandardHttpExchange(
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(100));
         FdoBoundedHttpResponse.Response reply;
+        bool nativePrivateTls = tls && !root.IsEmpty && FdoPlatform.IsLinux();
         try
         {
-            if (tls && !root.IsEmpty)
+            if (nativePrivateTls)
             {
                 reply = await FdoOpenSslTlsTransport.ExchangeHttpResponseAsync(
                     endpoint, host, root, wire, bodyLimit, deadline.Token, matchesLeafPin, ReadBody)
@@ -105,12 +108,20 @@ internal sealed class FdoStandardHttpExchange(
             }
             else
             {
+                using X509Certificate2? anchor = tls && !root.IsEmpty ? FdoDerEncoding.LoadCertificate(root) : null;
+                SslClientAuthenticationOptions? tlsOptions = tls ? CreatePlatformTlsOptions(host, anchor) : null;
                 using NetworkStream stream = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, deadline.Token)
                     .ConfigureAwait(false);
-                if (tls)
+                if (tlsOptions is not null)
                 {
                     using var secure = new SslStream(stream, leaveInnerStreamOpen: true);
-                    await AuthenticateSystemTlsAsync(secure, host, deadline.Token).ConfigureAwait(false);
+                    await secure.AuthenticateAsClientAsync(tlsOptions, deadline.Token).ConfigureAwait(false);
+                    SslApplicationProtocol protocol = secure.NegotiatedApplicationProtocol;
+                    if (protocol != default && protocol != SslApplicationProtocol.Http11)
+                    {
+                        throw new AuthenticationException("The peer did not negotiate HTTP/1.1.");
+                    }
+
                     reply = await SendOnceAsync(secure, wire, bodyLimit, deadline.Token).ConfigureAwait(false);
                 }
                 else
@@ -149,7 +160,7 @@ internal sealed class FdoStandardHttpExchange(
         return response;
     }
 
-    private async Task AuthenticateSystemTlsAsync(SslStream stream, string host, CancellationToken token)
+    private SslClientAuthenticationOptions CreatePlatformTlsOptions(string host, X509Certificate2? anchor)
     {
         var options = new SslClientAuthenticationOptions
         {
@@ -163,12 +174,12 @@ internal sealed class FdoStandardHttpExchange(
                 matchesLeafPin(certificate.GetRawCertData());
         }
 
-        await stream.AuthenticateAsClientAsync(options, token).ConfigureAwait(false);
-        SslApplicationProtocol protocol = stream.NegotiatedApplicationProtocol;
-        if (protocol != default && protocol != SslApplicationProtocol.Http11)
+        if (anchor is not null)
         {
-            throw new AuthenticationException("The peer did not negotiate HTTP/1.1.");
+            FdoStandardPrivateTlsPolicy.Apply(options, anchor);
         }
+
+        return options;
     }
 
     private static async Task<FdoBoundedHttpResponse.Response> SendOnceAsync(
