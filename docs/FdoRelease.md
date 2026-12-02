@@ -50,8 +50,7 @@ builds and pack from a clean commit, not a dirty worktree.
 To inventory downlevel compiler gaps while `netstandard2.1` is disabled,
 dispatch **CI** with `diagnose_standard` enabled. It compiles only the
 production project against the Standard reference contract and reports
-any errors. No diagnostic build is packed. A successful diagnostic does
-not qualify the Standard asset.
+any errors. That dispatch does not pack or qualify the Standard asset.
 The same dispatch runs CBC, GCM, CCM, bound-socket, and public HTTP
 handler tests on .NET 8 against a separate test-only Standard assembly.
 The handler probe covers plain loopback HTTP. A separate bound TLS
@@ -66,9 +65,9 @@ OpenSSL client tests that policy inside the native TLS handshake on
 Windows x64 and Linux x64 and ARM64. It sends one HTTP/1.1 POST to an
 approved loopback address and checks response-start cancellation and
 TLS close notifications without replay. The runner's Windows DLLs are
-not shipped or approved for deployment. The test-only response reader
-also checks bounded fixed-length and chunked responses. It supports a
-subset of HTTP/1.1 and does not qualify the production HTTPS path.
+not shipped or approved for deployment. The linked response reader
+checks bounded fixed-length and chunked responses. It supports a subset
+of HTTP/1.1; the Windows TLS path remains test-only.
 The same hosted jobs run FDO 1.1 and 2.0 Device Initialize and protected
 FDO 1.1 TO2 replacement using the test-only Standard transport with
 the .NET 11 FDO roles. They check the wire handoff and persistence order.
@@ -84,6 +83,14 @@ The Windows DH probe uses the runner's installed OpenSSL DLL by absolute
 path and is not part of the production library. The loader probe checks a missing path, wrong architecture, and
 missing export. These runs do not establish production provisioning or
 servicing. No native libraries are packaged by these probes.
+
+After the Standard diagnostic compile succeeds, dispatch **CI** on the
+branch with `diagnose_standard_package`. This packs three signed assets
+under a commit-suffixed diagnostic version. Linux and Windows .NET 8
+restore the same archive and verify that the loaded Standard DLL matches
+the packaged bytes. They run default FDO 2.0 Device Initialize over
+loopback HTTP and FDO 1.1 replacement recovery. The diagnostic artifact
+cannot be used for staging or publication.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.
@@ -115,8 +122,9 @@ Only artifacts from a tagged run that passes both consumers can be staged.
    .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
    of the same tagged package on Linux and Windows. Each checks the loaded Standard DLL hash
    and runs version-101 replacement recovery and default version-200 DI
-   and voucher transfer. Tag CI uploads the package, symbols and SHA-256
-   checksums as run artifacts. It does not publish to any feed.
+   over loopback HTTP followed by voucher transfer. Tag CI uploads the
+   package, symbols and SHA-256 checksums as run artifacts. It does not
+   publish to any feed.
 2. After reviewing the exact artifacts and approving staging, run **Stage
    Fdo in GitHub Packages** from `main` with the version, successful tagged
    CI run ID and approved `.nupkg` SHA-256. It verifies the tag, source

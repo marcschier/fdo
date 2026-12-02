@@ -649,6 +649,16 @@ Windows and Linux runner, four modern role integration cases exercised
 the same direct request and response code over the linked TLS exchange.
 This does not qualify production Windows private TLS or the packed DLL.
 
+The [diagnostic package run][standard-diagnostic-package] packed
+`netstandard2.1`, `net10.0` and `net11.0` together and checked their
+strong-name identity and symbols. Standalone Windows and Linux .NET 8
+apps restored the same archive without project references, selected
+`lib/netstandard2.1/Fdo.dll` for compile and runtime, and verified the
+loaded DLL by SHA-256. Both ran default FDO 2.0 Device Initialize over
+loopback HTTP, transferred the voucher, and passed all five FDO 1.1
+replacement recovery checkpoints. This does not qualify private TLS
+from the packed assembly or a tagged release artifact.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -899,6 +909,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
+[standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
