@@ -60,8 +60,7 @@ internal static partial class Program
         const string deviceInfo = "recovery-fixture";
         ReadOnlyMemory<byte>[] chain = [certificate.RawData];
         bool restrictedRsa = keyProfile == OwnerKeyProfile.Rsa2048Restricted;
-        (FdoManufacturerInitializeProposal proposal, ReadOnlyMemory<byte> trustedManufacturer) =
-            (keyProfile, manufacturerKey) switch
+        var (proposal, trustedManufacturer) = (keyProfile, manufacturerKey) switch
         {
             (OwnerKeyProfile.RsaPss3072, RSA rsa) => (
                 FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaPssKey(deviceInfo, rsa, chain, Routes),
