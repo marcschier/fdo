@@ -116,6 +116,8 @@ jobs:
             Write-Host "Windows TLS provider: $($ssl.FullName), $binaryVersion"
             Get-FileHash -LiteralPath $ssl.FullName -Algorithm SHA256 | Format-List
             $env:FDO_STANDARD_TLS_PROVIDER = $ssl.FullName
+            $env:FDO_STANDARD_TLS_TEST_SERVER = (Get-Item -LiteralPath `
+              (Join-Path $openssl.DirectoryName 'openssl.exe')).FullName
             $tlsSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTls.Probe.cs'
             $chainSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTlsChain.Probe.cs'
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Tls -OutputPath $tlsSource `

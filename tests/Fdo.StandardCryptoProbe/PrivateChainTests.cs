@@ -7,6 +7,8 @@ using System.Collections.Generic;
 #if FDO_WINDOWS_OPENSSL_TLS_PROBE
 using System.Diagnostics;
 using System.Linq;
+using System.Net.Http;
+using PortablePrimitives::Fdo.StandardCryptoProbe;
 #endif
 using System.Formats.Asn1;
 using System.Globalization;
@@ -916,6 +918,106 @@ public sealed class PrivateChainTests
     }
 
 #if FDO_WINDOWS_OPENSSL_TLS_PROBE
+    [Test]
+    [TUnit.Core.RunOn(TestOs.Windows)]
+    public async Task WindowsPlatformPrivateTlsRejectsMissingIssuerWithoutFetchingAiaOrWritingPost()
+    {
+        using var issuerListener = new TcpListener(IPAddress.Loopback, 0);
+        issuerListener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("Windows private TLS trust root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 issuer = Authority("Windows omitted intermediate", issuerKey, 0)
+            .Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 signingIssuer = issuer.CopyWithPrivateKey(issuerKey);
+        string aia = $"http://{issuerListener.LocalEndpoint}/issuer.der";
+        using X509Certificate2 leaf = CreateLeaf(leafKey, signingIssuer, now, aia, clientOnly: false);
+
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-tls-aia-");
+        try
+        {
+            string leafPath = Path.Combine(directory.FullName, "leaf.pem");
+            string keyPath = Path.Combine(directory.FullName, "key.pem");
+            await File.WriteAllTextAsync(leafPath, leaf.ExportCertificatePem(), deadline.Token);
+            await File.WriteAllTextAsync(keyPath, leafKey.ExportPkcs8PrivateKeyPem(), deadline.Token);
+            using Process server = StartLeafOnlyServer(leafPath, keyPath);
+            try
+            {
+                IPEndPoint endpoint = await ReadLoopbackAddressAsync(server, deadline.Token);
+                var target = new UriBuilder(Uri.UriSchemeHttps, DnsName, endpoint.Port, "/fdo/101/msg/30").Uri;
+                using HttpRequestMessage request = StandardHttpCandidate.CreatePost(target, [0x80]);
+                var exchange = new FdoStandardHttpExchange(endpoint, root.RawData, null);
+                AuthenticationException? rejected = null;
+                try
+                {
+                    using HttpResponseMessage _ = await exchange.SendAsync(request, 3, deadline.Token);
+                }
+                catch (HttpRequestException exception) when (exception.InnerException is AuthenticationException auth)
+                {
+                    rejected = auth;
+                }
+
+                await Assert.That(rejected?.Message.Contains("PartialChain", StringComparison.Ordinal) == true)
+                    .IsTrue();
+                await server.WaitForExitAsync(deadline.Token);
+                string output = await server.StandardOutput.ReadToEndAsync(deadline.Token);
+                await Assert.That(output.Contains("POST /fdo/101/msg/30", StringComparison.Ordinal)).IsFalse();
+                await Assert.That(issuerListener.Pending()).IsFalse();
+                await Assert.That(deadline.IsCancellationRequested).IsFalse();
+            }
+            finally
+            {
+                await StandardRuntimeProbeProcess.StopAsync(server);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static Process StartLeafOnlyServer(string leafPath, string keyPath)
+    {
+        string executable = Environment.GetEnvironmentVariable("FDO_STANDARD_TLS_TEST_SERVER")
+            ?? throw new InvalidOperationException("The private TLS test requires the hosted OpenSSL executable.");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+        };
+        foreach (string argument in new[]
+        {
+            "s_server", "-accept", "127.0.0.1:0", "-naccept", "1", "-cert", leafPath, "-key", keyPath,
+            "-alpn", "http/1.1", "-no-CAfile", "-no-CApath", "-no-CAstore",
+        })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        return Process.Start(start) ?? throw new InvalidOperationException("Could not start the leaf-only server.");
+    }
+
+    private static async Task<IPEndPoint> ReadLoopbackAddressAsync(Process server, CancellationToken token)
+    {
+        const string prefix = "ACCEPT ";
+        while (await server.StandardOutput.ReadLineAsync(token) is { } line)
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal) &&
+                IPEndPoint.TryParse(line.AsSpan(prefix.Length).Trim(), out IPEndPoint? endpoint) &&
+                endpoint.Address.Equals(IPAddress.Loopback) && endpoint.Port != 0)
+            {
+                return endpoint;
+            }
+        }
+
+        throw new InvalidOperationException("The leaf-only server did not start a loopback listener.");
+    }
+
     private static async Task VerifyWindowsTlsModulesAsync()
     {
         using Process process = Process.GetCurrentProcess();
