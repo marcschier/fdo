@@ -200,7 +200,9 @@ jobs:
 
   standard-diagnostic-package:
     name: Build and verify the diagnostic Standard package on Linux .NET 8
-    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard_package
+    if: >-
+      github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') &&
+      !inputs.preflight_release_version && inputs.diagnose_standard_package
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -222,13 +224,18 @@ jobs:
         id: pack
         shell: pwsh
         run: |
-          $version = "0.0.0-standard-diagnostic.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
-          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages `
-            -p:FdoEnableStandardDiagnostic=true "-p:NuGetPackageVersion=$version" "-p:PackageVersion=$version"
+          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages -p:FdoEnableStandardDiagnostic=true
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $packages = @(Get-ChildItem -LiteralPath bin/diagnostic-packages -File -Filter 'Fdo.*.nupkg')
+          $pattern = '^Fdo\.(?<version>[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40}))\.nupkg$'
+          if ($packages.Count -ne 1 -or $packages[0].Name -cnotmatch $pattern -or
+              !$env:GITHUB_SHA.StartsWith($Matches.commit, [StringComparison]::Ordinal)) {
+            throw 'Expected a single diagnostic package with the source commit suffix, not a release version.'
+          }
+          $package = $packages[0]
+          $version = $Matches.version
           ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
             -ExpectedCommit $env:GITHUB_SHA -RequireStandard
-          $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
           $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -268,8 +275,9 @@ jobs:
           DIAGNOSTIC_PACKAGE_VERSION: ${{ needs.standard-diagnostic-package.outputs.package-version }}
         run: |
           $version = $env:DIAGNOSTIC_PACKAGE_VERSION
-          if ($version -cnotmatch "^0\.0\.0-standard-diagnostic\.$env:GITHUB_RUN_ID\.[1-9][0-9]*$") {
-            throw 'The Linux job did not supply a diagnostic version for this run.'
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40})$' -or
+              !$env:GITHUB_SHA.StartsWith($Matches.commit, [StringComparison]::Ordinal)) {
+            throw 'The Linux job did not supply a diagnostic version for this commit.'
           }
           $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
           $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
