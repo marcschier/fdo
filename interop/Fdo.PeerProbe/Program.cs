@@ -83,12 +83,16 @@ internal static partial class Program
             "--fdo11-replace-rsa3072-reverse" => "ASYMKEX3072",
             "--fdo11-replace-dh14-reverse" => "DHKEXid14",
             "--fdo11-replace-dh15-reverse" => "DHKEXid15",
-            "--fdo11-replace-pss256-reverse" => "DHKEXid14",
-            "--fdo11-replace-pss384-reverse" => "DHKEXid15",
+            "--fdo11-replace-pss256-reverse" or "--fdo11-replace-pss256-cose-reverse" => "DHKEXid14",
+            "--fdo11-replace-pss384-reverse" or "--fdo11-replace-pss384-cose-reverse" => "DHKEXid15",
             _ => null,
         } : null;
-        bool useRsaPss = args.Length == 2 &&
-            args[1] is "--fdo11-replace-pss256-reverse" or "--fdo11-replace-pss384-reverse";
+        RsaPssEncoding pssEncoding = args.Length == 2 ? args[1] switch
+        {
+            "--fdo11-replace-pss256-reverse" or "--fdo11-replace-pss384-reverse" => RsaPssEncoding.Spki,
+            "--fdo11-replace-pss256-cose-reverse" or "--fdo11-replace-pss384-cose-reverse" => RsaPssEncoding.CoseKey,
+            _ => RsaPssEncoding.None,
+        } : RsaPssEncoding.None;
         bool fdo11ReplaceReverse = reverseExchange is not null;
         bool fdo11Register = args.Length == 2 && args[1] == "--fdo11-to0";
         bool fdo11RsaChainReverse = args.Length == 2 && args[1] == "--fdo11-to0-rsa-chain-reverse";
@@ -116,7 +120,8 @@ internal static partial class Program
                 "--fdo11-replace|--fdo11-replace-gcm256|--fdo11-replace-asym|--fdo11-replace-dh|" +
                 "--fdo11-replace-reverse|--fdo11-replace-mixed-reverse|--fdo11-replace-rsa-reverse|" +
                 "--fdo11-replace-rsa3072-reverse|--fdo11-replace-dh14-reverse|--fdo11-replace-dh15-reverse|" +
-                "--fdo11-replace-pss256-reverse|--fdo11-replace-pss384-reverse]");
+                "--fdo11-replace-pss256-reverse|--fdo11-replace-pss384-reverse|" +
+                "--fdo11-replace-pss256-cose-reverse|--fdo11-replace-pss384-cose-reverse]");
             return 2;
         }
 
@@ -124,7 +129,7 @@ internal static partial class Program
         if (fdo11DiReverse || fdo11LookupReverse || fdo11ReplaceReverse || fdo11ReuseReverse)
         {
             return await RunReverseDeviceInitializeAsync(address, fdo11LookupReverse, fdo11ReuseReverse,
-                reverseExchange, fdo11DiCoseReverse, provisionedDeviceKeySize, useRsaPss, timeout.Token)
+                reverseExchange, fdo11DiCoseReverse, provisionedDeviceKeySize, pssEncoding, timeout.Token)
                 .ConfigureAwait(false);
         }
 

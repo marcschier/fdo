@@ -9,6 +9,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
+	"math/big"
+
+	"github.com/fido-device-onboard/go-fdo/cbor"
 )
 
 // parseFixturePssSPKI accepts the two exact signing profiles exercised by the wire fixture.
@@ -18,6 +21,7 @@ func parseFixturePssSPKI(der []byte) (*rsa.PublicKey, error) {
 		Algorithm pkix.AlgorithmIdentifier
 		PublicKey asn1.BitString
 	}
+
 	var info subjectPublicKeyInfo
 	rest, err := asn1.Unmarshal(der, &info)
 	if err != nil || len(rest) != 0 || info.PublicKey.BitLength != 8*len(info.PublicKey.Bytes) ||
@@ -65,4 +69,41 @@ func parseFixturePssSPKI(der []byte) (*rsa.PublicKey, error) {
 		return nil, errors.New("unexpected fixture RSA-PSS hash, MGF1 or salt constraints")
 	}
 	return key, nil
+}
+
+// parseFixturePssCOSEKey accepts only the public key fields used in the signing-only fixtures.
+func parseFixturePssCOSEKey(data []byte) (*rsa.PublicKey, error) {
+	var fields map[int64]cbor.RawBytes
+	if err := cbor.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	if len(fields) != 5 {
+		return nil, errors.New("invalid fixture RSA-PSS COSE_Key map")
+	}
+	var keyType, algorithm int64
+	var operations []int64
+	var modulusBytes, exponentBytes []byte
+	if cbor.Unmarshal(fields[1], &keyType) != nil || keyType != 3 ||
+		cbor.Unmarshal(fields[3], &algorithm) != nil ||
+		cbor.Unmarshal(fields[4], &operations) != nil || len(operations) != 1 || operations[0] != 2 ||
+		cbor.Unmarshal(fields[-1], &modulusBytes) != nil || len(modulusBytes) == 0 || modulusBytes[0] == 0 ||
+		cbor.Unmarshal(fields[-2], &exponentBytes) != nil || len(exponentBytes) == 0 || exponentBytes[0] == 0 {
+		return nil, errors.New("invalid fixture RSA-PSS COSE_Key fields")
+	}
+	modulus := new(big.Int).SetBytes(modulusBytes)
+	exponent := new(big.Int).SetBytes(exponentBytes)
+	if modulus.Bit(0) == 0 || exponent.Bit(0) == 0 || exponent.BitLen() > 31 || exponent.Int64() < 3 {
+		return nil, errors.New("invalid fixture RSA-PSS RSA parameters")
+	}
+	bits := modulus.BitLen()
+	if (bits != 2048 || algorithm != -37) && (bits != 3072 || algorithm != -38) {
+		return nil, errors.New("unexpected fixture RSA-PSS COSE algorithm or modulus size")
+	}
+	canonical, err := cbor.Marshal(map[int64]any{
+		1: keyType, 3: algorithm, 4: operations, -1: modulusBytes, -2: exponentBytes,
+	})
+	if err != nil || !bytes.Equal(canonical, data) {
+		return nil, errors.New("noncanonical fixture RSA-PSS COSE_Key")
+	}
+	return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
 }

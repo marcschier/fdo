@@ -22,11 +22,19 @@ internal static partial class Program
 {
     private const string ReverseDeviceInfo = "fdo-go-device-fixture";
 
+    private enum RsaPssEncoding
+    {
+        None,
+        Spki,
+        CoseKey,
+    }
+
     private static async Task<int> RunReverseDeviceInitializeAsync(
-        Uri address, bool runLookup, bool runReuse, string? replacementExchange, bool useCoseKey,
-        int? provisionedDeviceKeySize, bool useRsaPss, CancellationToken cancellationToken)
+        Uri address, bool runLookup, bool runReuse, string? replacementExchange, bool useEcCoseKey,
+        int? provisionedDeviceKeySize, RsaPssEncoding pssEncoding, CancellationToken cancellationToken)
     {
         const string credentialPath = "reverse-device.cbor";
+        bool useCoseKey = useEcCoseKey || pssEncoding == RsaPssEncoding.CoseKey;
         string phase = provisionedDeviceKeySize.HasValue ? "provision" : "DI";
         string? exchange = provisionedDeviceKeySize switch
         {
@@ -60,12 +68,12 @@ internal static partial class Program
                     $"device-key=P-{deviceKeySize} manufacturer-key=P-{ecKey.KeySize}");
                 phase = "TO2";
                 await RunReverseDeviceLookupAsync(listener, address, seeded, ecKey, ca, now, credentialPath,
-                    exchange, runReuse, deviceKeySize, useRsaPss: false, cancellationToken).ConfigureAwait(false);
+                    exchange, runReuse, deviceKeySize, RsaPssEncoding.None, cancellationToken).ConfigureAwait(false);
                 return 0;
             }
 
             var station = new RegistrationStation(request =>
-                PrepareGoDeviceVoucher(request, manufacturerKey, ca, rendezvousInfo, now, useCoseKey, useRsaPss));
+                PrepareGoDeviceVoucher(request, manufacturerKey, ca, rendezvousInfo, now, useCoseKey, pssEncoding));
             var manufacturer = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
                 ProtocolVersion = 101,
@@ -88,7 +96,7 @@ internal static partial class Program
 
             var keys = new FdoPublicKeyCodec();
             ReadOnlyMemory<byte> manufacturerPublicKey = useCoseKey && manufacturerKey is ECDsa ec
-                ? keys.EncodeFdo11CoseKey(ec) : EncodeReverseOwnerKey(manufacturerKey, useRsaPss);
+                ? keys.EncodeFdo11CoseKey(ec) : EncodeReverseOwnerKey(manufacturerKey, pssEncoding);
             await VerifyGoDeviceCredentialAsync(credentialPath, voucher.DeviceGuid, voucher.EncodedVoucherHeaderTag,
                 voucher.EncodedVoucherHeaderHmac, manufacturerPublicKey, rendezvousInfo,
                 cancellationToken).ConfigureAwait(false);
@@ -98,7 +106,7 @@ internal static partial class Program
             {
                 phase = runReuse || replacementExchange is not null ? "TO2" : "TO1";
                 await RunReverseDeviceLookupAsync(listener, address, voucher, manufacturerKey, ca, now, credentialPath,
-                    replacementExchange, runReuse, 256, useRsaPss, cancellationToken).ConfigureAwait(false);
+                    replacementExchange, runReuse, 256, pssEncoding, cancellationToken).ConfigureAwait(false);
             }
 
             return 0;
@@ -216,7 +224,7 @@ internal static partial class Program
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original,
         AsymmetricAlgorithm manufacturerKey, X509Certificate2 trustAnchor, DateTimeOffset now,
-        string credentialPath, string? replacementExchange, bool runReuse, int deviceKeySize, bool useRsaPss,
+        string credentialPath, string? replacementExchange, bool runReuse, int deviceKeySize, RsaPssEncoding pssEncoding,
         CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
@@ -225,11 +233,14 @@ internal static partial class Program
         {
             (ECDsa manufacturer, ECDsa ownerSigning) =>
                 FdoOwnershipVoucherTransfer.ExtendFdo11(original.EncodedVoucher, manufacturer, ownerSigning),
+            (RSA manufacturer, RSA ownerSigning) when pssEncoding == RsaPssEncoding.CoseKey =>
+                FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseRsaPssKey(
+                    original.EncodedVoucher, manufacturer, ownerSigning),
             (RSA manufacturer, RSA ownerSigning) =>
                 FdoOwnershipVoucherTransfer.ExtendFdo11Rsa(original.EncodedVoucher, manufacturer, ownerSigning),
             _ => throw new InvalidOperationException("The fixture Owner and Manufacturer key types do not match."),
         };
-        ReadOnlyMemory<byte> manufacturerPublicKey = EncodeReverseOwnerKey(manufacturerKey, useRsaPss);
+        ReadOnlyMemory<byte> manufacturerPublicKey = EncodeReverseOwnerKey(manufacturerKey, pssEncoding);
         var store = new ReverseRegistrationStore();
         var options = new FdoRendezvousServerOptions
         {
@@ -291,7 +302,7 @@ internal static partial class Program
         if (replacementExchange is not null)
         {
             await RunReverseDeviceReplacementAsync(listener, resolverBinding, registered, voucher, ownerKey,
-                replacementExchange, trustAnchor, address, credentialPath, useRsaPss, cancellationToken)
+                replacementExchange, trustAnchor, address, credentialPath, pssEncoding, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
@@ -351,10 +362,11 @@ internal static partial class Program
     private static async Task RunReverseDeviceReplacementAsync(
         HttpListener listener, FdoHttpServerSession resolver, FdoRendezvousRegistration registration,
         FdoTransferredOwnershipVoucher voucher, AsymmetricAlgorithm ownerKey, string exchange,
-        X509Certificate2 trustAnchor, Uri address, string credentialPath, bool useRsaPss,
+        X509Certificate2 trustAnchor, Uri address, string credentialPath, RsaPssEncoding pssEncoding,
         CancellationToken cancellationToken)
     {
         using AsymmetricAlgorithm replacementKey = CreateReverseOwnerKey(exchange);
+        bool useRsaPss = pssEncoding != RsaPssEncoding.None;
         var nextAddress = new UriBuilder(address) { Port = address.Port == 8081 ? 8080 : 8081 };
         byte[] rendezvousInfo = EncodeReverseDeviceRendezvous(nextAddress.Uri);
         var commit = new ReverseReplacementCommit();
@@ -380,7 +392,8 @@ internal static partial class Program
 
         await VerifyGoDeviceCredentialAsync(credentialPath, persisted.ReplacementDeviceGuid,
             persisted.EncodedVoucherHeaderTag, persisted.EncodedVoucherHeaderHmac,
-            EncodeReverseOwnerKey(replacementKey, useRsaPss), rendezvousInfo, cancellationToken).ConfigureAwait(false);
+            EncodeReverseOwnerKey(replacementKey, useRsaPss ? RsaPssEncoding.Spki : RsaPssEncoding.None),
+            rendezvousInfo, cancellationToken).ConfigureAwait(false);
         string keyType = ownerKey switch
         {
             RSA rsa when useRsaPss => $"RSAPSS-{rsa.KeySize}",
@@ -388,8 +401,9 @@ internal static partial class Program
             RSA rsa => $"RSAPKCS-{rsa.KeySize}",
             _ => $"P-{ownerKey.KeySize}",
         };
+        string encoding = pssEncoding == RsaPssEncoding.CoseKey ? " owner-encoding=COSE_Key" : "";
         Console.WriteLine("version=101 phase=TO2 outcome=complete device=go owner=dotnet credential=replaced " +
-            $"device-key=P-256 current-owner-key={keyType} exchange={exchange}");
+            $"device-key=P-256 current-owner-key={keyType} exchange={exchange}{encoding}");
     }
 
     private static async Task<FdoHttpServerResponse> ServeReverseDeviceTo2Async(
@@ -409,7 +423,7 @@ internal static partial class Program
 
     private static FdoManufacturerInitializeProposal PrepareGoDeviceVoucher(
         FdoManufacturerInitializeRequest request, AsymmetricAlgorithm manufacturerKey, X509Certificate2 ca,
-        ReadOnlyMemory<byte> rendezvousInfo, DateTimeOffset now, bool useCoseKey, bool useRsaPss)
+        ReadOnlyMemory<byte> rendezvousInfo, DateTimeOffset now, bool useCoseKey, RsaPssEncoding pssEncoding)
     {
         var reader = new CborReader(request.EncodedDeviceMfgInfo ?? throw new CborContentException("Missing CSR."),
             CborConformanceMode.Canonical);
@@ -445,7 +459,10 @@ internal static partial class Program
                 ReverseDeviceInfo, ec, [certificate.RawData], rendezvousInfo),
             (ECDsa ec, false) => FdoManufacturerInitializeProposal.CreateFdo11(
                 ReverseDeviceInfo, ec, [certificate.RawData], rendezvousInfo),
-            (RSA rsa, false) when useRsaPss => FdoManufacturerInitializeProposal.CreateFdo11RsaPss(
+            (RSA rsa, true) when pssEncoding == RsaPssEncoding.CoseKey =>
+                FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaPssKey(
+                    ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo),
+            (RSA rsa, false) when pssEncoding == RsaPssEncoding.Spki => FdoManufacturerInitializeProposal.CreateFdo11RsaPss(
                 ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo),
             (RSA rsa, false) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
                 ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: IsRestrictedRsa(rsa)),
@@ -472,13 +489,15 @@ internal static partial class Program
         _ => throw new ArgumentOutOfRangeException(nameof(exchange)),
     };
 
-    private static ReadOnlyMemory<byte> EncodeReverseOwnerKey(AsymmetricAlgorithm key, bool useRsaPss = false)
+    private static ReadOnlyMemory<byte> EncodeReverseOwnerKey(
+        AsymmetricAlgorithm key, RsaPssEncoding pssEncoding = RsaPssEncoding.None)
     {
         var codec = new FdoPublicKeyCodec();
         return key switch
         {
             ECDsa ec => codec.Encode(ec),
-            RSA rsa when useRsaPss => codec.EncodeFdo11RsaPss(rsa),
+            RSA rsa when pssEncoding == RsaPssEncoding.CoseKey => codec.EncodeFdo11RsaPssCoseKey(rsa),
+            RSA rsa when pssEncoding == RsaPssEncoding.Spki => codec.EncodeFdo11RsaPss(rsa),
             RSA rsa => codec.EncodeRsa(rsa, restricted: IsRestrictedRsa(rsa)),
             _ => throw new ArgumentOutOfRangeException(nameof(key)),
         };

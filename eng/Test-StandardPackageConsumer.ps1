@@ -155,17 +155,18 @@ try {
 
             $pssInputs = (New-Item -Path (Join-Path $work 'peer-pss-inputs') -ItemType Directory).FullName
             Copy-Item -LiteralPath (Join-Path $inputs 'probe') -Destination $pssInputs -Recurse
-            $previousPss = $env:FDO_GO_PSS_SPKI
+            $previousPss = $env:FDO_GO_PSS_KEYS
             try {
-                $env:FDO_GO_PSS_SPKI = '1'
+                $env:FDO_GO_PSS_KEYS = '1'
                 bash (Join-Path $repo 'interop/build-go-peer-v11.sh') (Join-Path $pssInputs 'fdo-go-peer')
                 if ($LASTEXITCODE) { throw "Go PSS fixture build failed: $LASTEXITCODE" }
             } finally {
-                $env:FDO_GO_PSS_SPKI = $previousPss
+                $env:FDO_GO_PSS_KEYS = $previousPss
             }
 
-            foreach ($mode in '--fdo11-replace-pss256-reverse', '--fdo11-replace-pss384-reverse') {
-                Write-Host "Running packed Standard peer fixture $mode with the test-only SPKI decoder"
+            foreach ($mode in '--fdo11-replace-pss256-reverse', '--fdo11-replace-pss384-reverse',
+                '--fdo11-replace-pss256-cose-reverse', '--fdo11-replace-pss384-cose-reverse') {
+                Write-Host "Running packed Standard peer fixture $mode with the test-only RSA-PSS key decoder"
                 bash (Join-Path $repo 'interop/run-go-peer.sh') $pssInputs $mode
                 if ($LASTEXITCODE) { throw "Packed Standard PSS peer exchange $mode failed: $LASTEXITCODE" }
             }

@@ -34,8 +34,8 @@ if [[ ${GOOS:-} == windows ]]; then
     python3 -c 'import json, sys; json.dump({"Replace": {sys.argv[1]: sys.argv[2]}}, sys.stdout)' \
         "$PWD/cmd/tpm.go" "$scripts/go-peer-windows-tpm.go" > "$work/windows-overlay.json"
     build_options=(-overlay "$work/windows-overlay.json")
-elif [[ ${FDO_GO_PSS_SPKI:-} == 1 ]]; then
-    python3 - "$work" "$scripts/go-peer-pss-spki.go" <<'PY'
+elif [[ ${FDO_GO_PSS_KEYS:-} == 1 ]]; then
+    python3 - "$work" "$scripts/go-peer-pss-keys.go" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -48,11 +48,20 @@ source = original.read_text()
 anchor = "\tkey, err := x509.ParsePKIXPublicKey(der)"
 if source.count(anchor) != 1:
     raise SystemExit("Expected one exact upstream SPKI parse call")
-route = "\tif pub.Type == RsaPssKeyType {\n"
-route += "\t\tkey, err := parseFixturePssSPKI(der)\n"
-route += "\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n"
-route += "\t\tpub.key = key\n\t\treturn nil\n\t}\n"
-projected.write_text(source.replace(anchor, route + anchor))
+def fixture_parser(call):
+    return (
+        "\tif pub.Type == RsaPssKeyType {\n"
+        f"\t\tkey, err := {call}\n"
+        "\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n"
+        "\t\tpub.key = key\n\t\treturn nil\n\t}\n"
+    )
+
+cose_anchor = "func (pub *PublicKey) parseCose() error {\n"
+if source.count(cose_anchor) != 1:
+    raise SystemExit("Expected one exact upstream COSE key parse method")
+source = source.replace(anchor, fixture_parser("parseFixturePssSPKI(der)") + anchor)
+source = source.replace(cose_anchor, cose_anchor + fixture_parser("parseFixturePssCOSEKey(pub.Body)"))
+projected.write_text(source)
 mapping = {str(original): str(projected), str(protocol / "fixture_pss.go"): sys.argv[2]}
 (work / "pss-overlay.json").write_text(json.dumps({"Replace": mapping}))
 PY
