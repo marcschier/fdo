@@ -88,9 +88,10 @@ and neither native library is packaged.
 
 After the Standard diagnostic compile succeeds, dispatch **CI** on the
 branch with `diagnose_standard_package`. This packs three signed assets
-under a commit-suffixed diagnostic version. Linux and Windows .NET 8
-restore the same archive and verify that the loaded Standard DLL matches
-the packaged bytes. They run FDO 2.0 DI, voucher transfer, TO0, TO1,
+under a commit-suffixed diagnostic version. The .NET 8 consumers on
+Linux x64, Windows x64, and Windows ARM64 restore the same archive
+and match the loaded Standard DLL to the packaged bytes. They run
+FDO 2.0 DI, voucher transfer, TO0, TO1,
 and protected `fdo.csr` simple enrollment over loopback HTTP. They also
 run FDO 1.1 replacement recovery, every exposed FDO 1.1 cipher suite
 with delivered and lost `Done2`, both RSA-OAEP exchange sizes,
@@ -103,7 +104,7 @@ replay `Done`. The Linux consumer also checks signed good and revoked
 OCSP status when the CRL is unavailable, including `Offline` admission
 without another request. It verifies `DHKEXid14` and `DHKEXid15` offers
 on the wire and completes replacement with RSA-PSS initial Owner keys.
-The hosted Windows consumer also runs approved-IP replacement with
+Both hosted Windows consumers also run approved-IP replacement with
 system trust. It checks the original DNS name in SNI and HTTP, rejects
 an untrusted CA or wrong name before a POST, and verifies removal of the
 test root from the disposable runner.
@@ -133,13 +134,14 @@ three assets, and runs the standalone .NET 8 consumer. Inspection rejects
 duplicate archive entries, extra package or symbol files, and dependencies
 outside the target's expected set. It also checks each Portable PDB's
 identifier and SHA-256 against its assembly. The current package does not
-bundle a native provider. Windows downloads that same artifact, checks
-the package SHA-256, and verifies all three assembly signatures with
-`sn.exe -vf` before running the consumer without rebuilding `Fdo`.
+bundle a native provider. Both Windows consumers download that same
+artifact, check its SHA-256, and verify that .NET 8 runs natively on
+the requested architecture. Windows x64 also verifies all three
+assembly signatures with `sn.exe -vf`. Neither consumer rebuilds `Fdo`.
 The Go peer job also checks that package digest
 and runs its FDO 1.1 matrix against the restored Standard DLL. Repeat
 qualification on the merged commit. Staging requires a tagged run that
-passes both consumers and the Go peer matrix.
+passes all three consumers and the Go peer matrix.
 
 1. Dispatch **CI** on the candidate branch with `preflight_release_version`
    set to the exact candidate version. This runs only the read-only version
@@ -150,8 +152,8 @@ passes both consumers and the Go peer matrix.
    Tag CI runs the managed and NativeAOT matrix and checks the package
    version and source commit against the tag. It requires the Standard,
    .NET 10 and .NET 11 assets, then restores standalone .NET 8 consumers
-   of the same tagged package on Linux and Windows. Each checks the loaded
-   Standard DLL hash and runs version-101 replacement recovery and paired
+   of the same tagged package on Linux x64, Windows x64, and Windows ARM64.
+   Each checks the loaded Standard DLL hash and runs version-101 replacement recovery and paired
    version-200 enrollment from DI through authenticated `DoneAck`. The
    same tagged package is used for the Go peer matrix. Tag CI uploads the
    package, symbols and SHA-256 checksums as run artifacts. It does not
@@ -215,7 +217,7 @@ project cannot substitute for this check.
 Linux Standard revocation uses a separate cache and narrower redirect
 rules than modern .NET. See the [FDO 1.1 coverage matrix](Fdo11Coverage.md)
 for wire and compatibility gaps. The diagnostic package checks have
-passed; the exact release package still needs both standalone consumers
+passed; the exact release package still needs all three standalone consumers
 and the Go peer matrix. Do not merge for release, tag, stage, or publish
 a partial preview. Each action requires explicit approval.
 

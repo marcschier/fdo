@@ -800,6 +800,14 @@ Each also dropped `Done2` after commit and verified one `Done` request
 and no completed credential. These were paired Fdo roles, not an
 independent peer matrix for every cipher.
 
+The [native Windows ARM64 consumer][standard-packed-windows-arm64]
+restored the same diagnostic archive as Windows x64 and Linux x64.
+It verified the .NET 8 process architecture and loaded Standard DLL hash,
+then ran the Windows CNG cipher paths, TCP and authenticated TLS,
+private and system-trust HTTPS, signed CRL admission and recovery.
+It also completed the paired FDO 2.0 CSR enrollment. This archive
+does not enable finite-field DH on Windows.
+
 The [packed RSA-OAEP run][standard-packed-rsa-oaep] used the same
 Standard DLL for both Device and Owner on Windows and Linux .NET 8.
 The Device offered `ASYMKEX2048` for an RSA2048RESTR Owner and
@@ -1202,6 +1210,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-cipher-matrix]: https://github.com/marcschier/fdo/actions/runs/46855552355
+[standard-packed-windows-arm64]: https://github.com/marcschier/fdo/actions/runs/46870853931/job/143424883115
 [standard-packed-rsa-oaep]: https://github.com/marcschier/fdo/actions/runs/46857616903
 [standard-packed-proof-rejection]: https://github.com/marcschier/fdo/actions/runs/46860733229
 [standard-packed-stream]: https://github.com/marcschier/fdo/actions/runs/46863348153
