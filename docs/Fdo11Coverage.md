@@ -659,6 +659,15 @@ loopback HTTP, transferred the voucher, and passed all five FDO 1.1
 replacement recovery checkpoints. This does not qualify private TLS
 from the packed assembly or a tagged release artifact.
 
+The [packed Linux private HTTPS run][standard-packed-linux-tls] used
+the public Device and Manufacturer HTTP interfaces from the restored
+Standard DLL. On Linux .NET 8, a wrong CA and a wrong server name were
+rejected before the Manufacturer received a POST. The configured CA
+and matching IP subject alternative name allowed the two FDO 2.0 DI
+requests, final response handoff and voucher transfer. The Windows
+consumer loaded the same Standard DLL and passed its clear-HTTP and
+recovery checks; this run did not exercise Windows private HTTPS.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -910,6 +919,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
+[standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
