@@ -12,7 +12,7 @@ namespace Fdo.Transport.Http;
 internal static class FdoSocketConnect
 {
     public static async ValueTask ConnectPortableAsync(
-        Socket socket, IPEndPoint endpoint, CancellationToken cancellationToken)
+        Socket socket, EndPoint endpoint, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var args = new SocketAsyncEventArgs { RemoteEndPoint = endpoint };
@@ -45,4 +45,29 @@ internal static class FdoSocketConnect
             throw new SocketException((int)error);
         }
     }
+
+#if NETSTANDARD2_1
+    internal static async Task<NetworkStream> OpenPortableStreamAsync(EndPoint endpoint, CancellationToken token)
+    {
+        Socket socket = endpoint is IPEndPoint ip
+            ? new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            : new Socket(SocketType.Stream, ProtocolType.Tcp);
+        bool connected = false;
+        try
+        {
+            socket.NoDelay = true;
+            await ConnectPortableAsync(socket, endpoint, token).ConfigureAwait(false);
+            var stream = new NetworkStream(socket, ownsSocket: true);
+            connected = true;
+            return stream;
+        }
+        finally
+        {
+            if (!connected)
+            {
+                socket.Dispose();
+            }
+        }
+    }
+#endif
 }

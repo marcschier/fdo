@@ -801,7 +801,7 @@ public sealed class PrivateChainTests
         else if (framing == "close-oversized")
         {
             await tls.WriteAsync(new byte[] { 0x82, 0x01, 0x02, 0x00 }, deadline.Token);
-            await RequireResponseFailureAsync<InvalidDataException>(exchange);
+            await RequireResponseFailureAsync<FdoBoundedHttpResponse.BodyLimitException>(exchange);
         }
         else if (framing is "truncated" or "truncated-chunk")
         {
@@ -809,6 +809,10 @@ public sealed class PrivateChainTests
             await tls.WriteAsync(partial, deadline.Token);
             await tls.ShutdownAsync().WaitAsync(deadline.Token);
             await RequireResponseFailureAsync<EndOfStreamException>(exchange);
+        }
+        else if (framing == "oversized")
+        {
+            await RequireResponseFailureAsync<FdoBoundedHttpResponse.BodyLimitException>(exchange);
         }
         else
         {

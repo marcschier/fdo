@@ -572,9 +572,20 @@ internal sealed class FdoHttpClientSession
         try
         {
             return await _httpClient
-                .SendAsync(request, cancellationToken)
+                .SendAsync(request, MaxResponseBytes, cancellationToken)
                 .ConfigureAwait(false);
         }
+#if NETSTANDARD2_1
+        catch (FdoBoundedHttpResponse.BodyLimitException ex)
+        {
+            throw TooLarge(ex.StatusCode);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new FdoTransportException(
+                FdoTransportFailure.InvalidResponse, "The FDO HTTP response has invalid framing.", innerException: ex);
+        }
+#endif
         catch (HttpRequestException ex)
         {
             throw new FdoTransportException(FdoTransportFailure.Network, "The FDO HTTP request failed.", innerException: ex);
@@ -843,7 +854,7 @@ internal sealed class FdoHttpClientSession
         long? declaredLength = response.Content.Headers.ContentLength;
         if (declaredLength > MaxResponseBytes)
         {
-            throw TooLarge(response);
+            throw TooLarge(response.StatusCode);
         }
 
 #if NETSTANDARD2_1
@@ -869,7 +880,7 @@ internal sealed class FdoHttpClientSession
                         byte[] probe = new byte[1];
                         if (await stream.ReadAsync(probe, cancellationToken).ConfigureAwait(false) != 0)
                         {
-                            throw TooLarge(response);
+                            throw TooLarge(response.StatusCode);
                         }
 
                         break;
@@ -892,10 +903,10 @@ internal sealed class FdoHttpClientSession
         }
     }
 
-    private FdoTransportException TooLarge(HttpResponseMessage response) => new(
+    private FdoTransportException TooLarge(HttpStatusCode status) => new(
         FdoTransportFailure.ResponseTooLarge,
         FormattableString.Invariant($"The response body exceeds the {MaxResponseBytes}-byte limit."),
-        response.StatusCode);
+        status);
 
     private abstract class PairedTransport(FdoHttpClientSession session) : IFdoHttpPeer
     {

@@ -49,6 +49,48 @@ public sealed class StandardHttpCandidateTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task DirectStandardHttpKeepsDnsAuthorityAndDoesNotFollowRedirectOrReplayAfterEof(bool redirect)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var redirectTarget = new TcpListener(IPAddress.Loopback, 0);
+        redirectTarget.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        string authority = FormattableString.Invariant($"{TlsHost}:{endpoint.Port}");
+        using HttpRequestMessage request = StandardHttpCandidate.CreatePost(
+            new Uri($"http://{authority}/fdo/101/msg/30"), s_postBody);
+        var exchange = new FdoStandardHttpExchange(endpoint, default, null);
+        Task<HttpResponseMessage> sending = exchange.SendAsync(request, s_postBody.Length, deadline.Token);
+
+        using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
+        {
+            await using var stream = new NetworkStream(peer);
+            await VerifyRequestAsync(stream, authority, deadline.Token);
+            if (redirect)
+            {
+                string fields = $"HTTP/1.1 302 Found\r\nLocation: http://{redirectTarget.LocalEndpoint}/elsewhere\r\n";
+                byte[] headers = Encoding.ASCII.GetBytes(fields + "Content-Length: 100\r\n\r\n");
+                await stream.WriteAsync(headers, deadline.Token);
+                using HttpResponseMessage response = await sending.WaitAsync(deadline.Token);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Found);
+                await Assert.That(response.Headers.Location?.AbsolutePath).IsEqualTo("/elsewhere");
+                await Assert.That(response.RequestMessage == request).IsTrue();
+            }
+        }
+
+        if (!redirect)
+        {
+            await RequireFailureAsync<HttpRequestException>(sending.WaitAsync(deadline.Token));
+        }
+
+        await Assert.That(listener.Pending()).IsFalse();
+        await Assert.That(redirectTarget.Pending()).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task HttpClientHandlerCancelsWhileWaitingForHeadersOrReadingBody(bool sendHeaders)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +20,8 @@ internal static class FdoBoundedHttpResponse
     private const string TransferEncoding = "Transfer-Encoding";
 
     public static async Task<Response> ReadAsync(
-        Func<byte[], CancellationToken, Task<int>> read, int bodyLimit, CancellationToken token)
+        Func<byte[], CancellationToken, Task<int>> read, int bodyLimit, CancellationToken token,
+        Func<int, bool>? readBody = null)
     {
         if (bodyLimit is < 1 or > ushort.MaxValue)
         {
@@ -53,9 +55,10 @@ internal static class FdoBoundedHttpResponse
             throw new InvalidDataException("The response has conflicting or invalid body framing.");
         }
 
-        if (status is 204 or 304)
+        Version version = http11 ? HttpVersion.Version11 : HttpVersion.Version10;
+        if (status is 204 or 304 || (readBody is not null && !readBody(status)))
         {
-            return new Response(status, headers, []);
+            return new Response(status, version, headers, []);
         }
 
         if (headers.ContainsKey("Content-Encoding"))
@@ -66,7 +69,7 @@ internal static class FdoBoundedHttpResponse
         byte[] body;
         if (hasLength)
         {
-            int count = ReadLength(length!, NumberStyles.None, bodyLimit);
+            int count = ReadLength(length!, NumberStyles.None, bodyLimit, status);
             body = new byte[count];
             await source.ReadExactlyAsync(body.AsMemory(), token).ConfigureAwait(false);
         }
@@ -77,14 +80,14 @@ internal static class FdoBoundedHttpResponse
                 throw new InvalidDataException("Only a single chunked transfer coding is supported.");
             }
 
-            body = await ReadChunksAsync(source, bodyLimit, token).ConfigureAwait(false);
+            body = await ReadChunksAsync(source, bodyLimit, status, token).ConfigureAwait(false);
         }
         else
         {
-            body = await ReadUntilCloseAsync(source, bodyLimit, token).ConfigureAwait(false);
+            body = await ReadUntilCloseAsync(source, bodyLimit, status, token).ConfigureAwait(false);
         }
 
-        return new Response(status, headers, body);
+        return new Response(status, version, headers, body);
     }
 
     private static async Task<Dictionary<string, string>> ReadHeadersAsync(Reader source, CancellationToken token)
@@ -138,24 +141,48 @@ internal static class FdoBoundedHttpResponse
         return (name, line.Substring(separator + 1).Trim(' ', '\t'));
     }
 
-    private static int ReadLength(string text, NumberStyles style, int remaining)
+    private static int ReadLength(string text, NumberStyles style, int remaining, int status)
     {
-        if (!int.TryParse(text, style, CultureInfo.InvariantCulture, out int count) || count < 0 || count > remaining)
+        if (text.Length == 0)
         {
-            throw new InvalidDataException("The response length is invalid or exceeds its limit.");
+            throw new InvalidDataException("The response length is missing.");
+        }
+
+        int radix = style == NumberStyles.None ? 10 : 16;
+        int count = 0;
+        bool oversized = false;
+        foreach (char character in text)
+        {
+            int digit = character switch
+            {
+                >= '0' and <= '9' => character - '0',
+                >= 'a' and <= 'f' when radix == 16 => character - 'a' + 10,
+                >= 'A' and <= 'F' when radix == 16 => character - 'A' + 10,
+                _ => throw new InvalidDataException("The response length is invalid."),
+            };
+            if (!oversized)
+            {
+                count = count * radix + digit;
+                oversized = count > remaining;
+            }
+        }
+
+        if (oversized)
+        {
+            throw new BodyLimitException(status);
         }
 
         return count;
     }
 
-    private static async Task<byte[]> ReadChunksAsync(Reader source, int bodyLimit, CancellationToken token)
+    private static async Task<byte[]> ReadChunksAsync(Reader source, int bodyLimit, int status, CancellationToken token)
     {
         byte[] buffer = new byte[bodyLimit];
         int used = 0;
         while (true)
         {
             string line = await source.ReadLineAsync(token).ConfigureAwait(false);
-            int count = ReadLength(line, NumberStyles.AllowHexSpecifier, bodyLimit - used);
+            int count = ReadLength(line, NumberStyles.AllowHexSpecifier, bodyLimit - used, status);
             if (count == 0)
             {
                 break;
@@ -177,7 +204,8 @@ internal static class FdoBoundedHttpResponse
         return buffer.AsSpan(0, used).ToArray();
     }
 
-    private static async Task<byte[]> ReadUntilCloseAsync(Reader source, int bodyLimit, CancellationToken token)
+    private static async Task<byte[]> ReadUntilCloseAsync(
+        Reader source, int bodyLimit, int status, CancellationToken token)
     {
         byte[] buffer = new byte[bodyLimit];
         int used = 0;
@@ -194,17 +222,24 @@ internal static class FdoBoundedHttpResponse
 
         if (await source.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0)
         {
-            throw new InvalidDataException("The response length exceeds its limit.");
+            throw new BodyLimitException(status);
         }
 
         return buffer;
     }
 
-    internal sealed class Response(int statusCode, IReadOnlyDictionary<string, string> headers, byte[] body)
+    internal sealed class Response(int statusCode, Version version, IReadOnlyDictionary<string, string> headers,
+        byte[] body)
     {
         public int StatusCode { get; } = statusCode;
+        public Version Version { get; } = version;
         public IReadOnlyDictionary<string, string> Headers { get; } = headers;
         public byte[] Body { get; } = body;
+    }
+
+    internal sealed class BodyLimitException(int statusCode) : IOException("The response body exceeds its limit.")
+    {
+        public HttpStatusCode StatusCode { get; } = (HttpStatusCode)statusCode;
     }
 
     private sealed class Reader(Func<byte[], CancellationToken, Task<int>> read)

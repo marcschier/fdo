@@ -4,16 +4,11 @@
 extern alias PortablePrimitives;
 
 using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.Transport.Http;
@@ -69,56 +64,18 @@ internal static class StandardNativeHttpProbe
     internal sealed class Handler(Uri origin, byte[] root, int limit)
         : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false })
     {
-        protected override async Task<HttpResponseMessage> SendAsync(
+        protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri is not { } target || request.Content is not { } content ||
+            if (request.RequestUri is not { } target ||
                 !string.Equals(target.GetLeftPart(UriPartial.Authority), origin.GetLeftPart(UriPartial.Authority),
-                    StringComparison.Ordinal) ||
-                request.Method != HttpMethod.Post || request.Version != HttpVersion.Version11 ||
-                content.Headers.ContentType?.MediaType != "application/cbor")
+                    StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("The fixture accepts only a CBOR POST to the approved origin.");
             }
 
-            byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
-            string authorization = request.Headers.TryGetValues("Authorization", out IEnumerable<string>? values)
-                ? values.Single() : string.Empty;
-            if (authorization.Any(character => character is < ' ' or > '~'))
-            {
-                throw new InvalidDataException("The fixture received a non-ASCII authorization value.");
-            }
-
-            string token = authorization.Length == 0 ? string.Empty : $"Authorization: {authorization}\r\n";
-            string length = body.Length.ToString(CultureInfo.InvariantCulture);
-            byte[] headers = Encoding.ASCII.GetBytes(
-                $"POST {target.PathAndQuery} HTTP/1.1\r\nHost: {target.Authority}\r\n" +
-                $"Content-Type: application/cbor\r\n{token}Content-Length: {length}\r\nConnection: close\r\n\r\n");
-            FdoBoundedHttpResponse.Response reply = await FdoOpenSslTlsTransport.ExchangeHttpResponseAsync(
-                new IPEndPoint(IPAddress.Loopback, origin.Port), origin.IdnHost, root, [.. headers, .. body],
-                limit, cancellationToken);
-            var response = new HttpResponseMessage((HttpStatusCode)reply.StatusCode)
-            {
-                Content = new ByteArrayContent(reply.Body),
-                RequestMessage = request,
-                Version = HttpVersion.Version11,
-            };
-            foreach (string field in new[] { "Content-Type", "Message-Type", "Authorization" })
-            {
-                if (reply.Headers.TryGetValue(field, out string? value))
-                {
-                    if (field == "Content-Type")
-                    {
-                        response.Content.Headers.Add(field, value);
-                    }
-                    else
-                    {
-                        response.Headers.TryAddWithoutValidation(field, value);
-                    }
-                }
-            }
-
-            return response;
+            var exchange = new FdoStandardHttpExchange(new IPEndPoint(IPAddress.Loopback, origin.Port), root, null);
+            return exchange.SendAsync(request, limit, cancellationToken);
         }
     }
 }

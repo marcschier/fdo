@@ -4,7 +4,6 @@
 using System;
 using System.IO;
 using System.Net;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
@@ -29,10 +28,11 @@ internal static class FdoOpenSslTlsTransport
     private const int ShutdownBioWriter = 142;
 
     public static Task<FdoBoundedHttpResponse.Response> ExchangeHttpResponseAsync(
-        IPEndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request, int bodyLimit,
-        CancellationToken token, Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin = null) =>
+        EndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request, int bodyLimit,
+        CancellationToken token, Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin = null,
+        Func<int, bool>? readBody = null) =>
         ExchangeAsync(endpoint, targetHost, root, request, matchesLeafPin, null, null, null,
-            (read, cancellation) => FdoBoundedHttpResponse.ReadAsync(read, bodyLimit, cancellation), token);
+            (read, cancellation) => FdoBoundedHttpResponse.ReadAsync(read, bodyLimit, cancellation, readBody), token);
 
 #if FDO_STANDARD_CHAIN_FIXTURES
     internal static Task SendAsync(IPEndPoint endpoint, string targetHost, byte[] root, byte[] request,
@@ -56,7 +56,7 @@ internal static class FdoOpenSslTlsTransport
 #endif
 
     private static async Task<T> ExchangeAsync<T>(
-        IPEndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request,
+        EndPoint endpoint, string targetHost, ReadOnlyMemory<byte> root, byte[] request,
         Func<ReadOnlyMemory<byte>, bool>? matchesLeafPin,
         Action? beforeWrite, Task? received, Action? responseBlocked, ReadResponse<T> readResponse,
         CancellationToken token)
@@ -71,9 +71,8 @@ internal static class FdoOpenSslTlsTransport
             throw new ArgumentException("A TLS verification name is required.", nameof(targetHost));
         }
 
-        using var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        await FdoSocketConnect.ConnectPortableAsync(socket, endpoint, token).ConfigureAwait(false);
-        using var network = new NetworkStream(socket);
+        using NetworkStream network = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, token)
+            .ConfigureAwait(false);
         nint context = SSL_CTX_new(TLS_client_method());
         Require(context != 0, "allocate a context");
         nint tls = 0;
@@ -93,8 +92,18 @@ internal static class FdoOpenSslTlsTransport
             SSL_set_bio(tls, tlsBio, tlsBio);
             tlsBio = 0; // SSL_free now owns this half.
             byte[] transportBuffer = new byte[16 * 1024];
-            Require(SSL_ctrl(tls, SetServerName, 0, targetHost) == 1, "set SNI");
-            Require(SSL_set1_host(tls, targetHost) == 1, "set the verification name");
+            if (IPAddress.TryParse(targetHost, out IPAddress? address))
+            {
+                nint parameters = SSL_get0_param(tls);
+                string ip = new IPAddress(address.GetAddressBytes()).ToString();
+                Require(parameters != 0 && X509_VERIFY_PARAM_set1_ip_asc(parameters, ip) == 1,
+                    "set the verification address");
+            }
+            else
+            {
+                Require(SSL_ctrl(tls, SetServerName, 0, targetHost) == 1, "set SNI");
+                Require(SSL_set1_host(tls, targetHost) == 1, "set the verification name");
+            }
             byte[] protocols = "\bhttp/1.1"u8.ToArray();
             Require(SSL_set_alpn_protos(tls, protocols, (uint)protocols.Length) == 0, "offer HTTP/1.1");
 
@@ -295,6 +304,15 @@ internal static class FdoOpenSslTlsTransport
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int SSL_set1_host(nint tls, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint SSL_get0_param(nint tls);
+
+    [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_VERIFY_PARAM_set1_ip_asc(nint parameters,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string address);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

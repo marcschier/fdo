@@ -22,6 +22,7 @@
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoStandardHttpContent.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoBoundedHttpResponse.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoStandardHttpExchange.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoOpenSslTlsTransport.cs"
              Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCtr.cs;..\..\src\Fdo\Cryptography\FdoAesCtr.NetStandard.cs" />
