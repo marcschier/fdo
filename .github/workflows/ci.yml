@@ -288,7 +288,7 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
 
   standard-diagnostic-go-peer:
-    name: Verify the packed Standard Owner with the upstream Go Device
+    name: Verify the packed Standard FDO 1.1 roles with the upstream Go peer
     needs: standard-diagnostic-package
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -310,7 +310,7 @@ jobs:
           artifact-ids: ${{ needs.standard-diagnostic-package.outputs.artifact-id }}
           path: bin/diagnostic-packages
           digest-mismatch: error
-      - name: Run upstream RSA and DH exchanges with the exact packed DLL
+      - name: Run the upstream FDO 1.1 matrix with the exact packed DLL
         shell: pwsh
         env:
           EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}

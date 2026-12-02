@@ -133,11 +133,25 @@ try {
         $previousHash = $env:FDO_PEER_STANDARD_SHA256
         try {
             $env:FDO_PEER_STANDARD_SHA256 = $expectedHash
-            foreach ($mode in '--fdo11-replace-rsa-reverse', '--fdo11-replace-rsa3072-reverse',
-                '--fdo11-replace-dh14-reverse', '--fdo11-replace-dh15-reverse') {
+            $fixtures = @(
+                '--fdo11-di', '--fdo11-di-reverse', '--fdo11-di-cose-reverse',
+                '--fdo11-to0', '--fdo11-to0-reverse', '--fdo11-to0-rsa-reverse', '--fdo11-to0-rsa-chain-reverse',
+                '--fdo11-to1', '--fdo11-to1-reverse',
+                '--fdo11-replace', '--fdo11-replace-gcm256', '--fdo11-replace-reverse',
+                '--fdo11-reuse-reverse', '--fdo11-reuse-mixed-reverse', '--fdo11-reuse-mixed-inverse-reverse',
+                '--fdo11-replace-rsa-reverse', '--fdo11-replace-rsa3072-reverse',
+                '--fdo11-replace-dh14-reverse', '--fdo11-replace-dh15-reverse'
+            )
+            $failures = [Collections.Generic.List[string]]::new()
+            foreach ($mode in $fixtures) {
+                Write-Host "Running packed Standard peer fixture $mode"
                 bash (Join-Path $repo 'interop/run-go-peer.sh') $inputs $mode
-                if ($LASTEXITCODE) { throw "Packed Standard peer exchange $mode failed: $LASTEXITCODE" }
+                if ($LASTEXITCODE) { $failures.Add("$mode (exit $LASTEXITCODE)") }
             }
+            if ($failures.Count -ne 0) {
+                throw "Packed Standard peer fixtures failed: $($failures -join ', ')."
+            }
+            Write-Host "Passed all $($fixtures.Count) packed Standard FDO 1.1 peer fixtures."
         } finally {
             $env:FDO_PEER_STANDARD_SHA256 = $previousHash
         }
