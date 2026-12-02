@@ -10,16 +10,17 @@ the complete Base Profile or FIDO certification.
 | FDO 2.0 (200, default) | The published `0.1.0-preview` contains .NET 10 and 11 assets. The paired managed and NativeAOT evidence below covers selected paths. An adapted Go fixture covers one onboarding path; it is not evidence for the unchanged Go example. |
 | FDO 1.1 (101, development only) | The [FDO 1.1 coverage matrix](Fdo11Coverage.md) separates paired paths from unchanged Go peer results and records open requirements. Version-101 code is not in the published `0.1.0-preview`. |
 
-Development commit `ed3b510` passed the [managed and NativeAOT matrix][dual-version-ci]
-on Linux, Windows, and macOS with .NET 10 and 11. The
-[13 Go regression jobs][dual-version-peer] passed at `796c9b7`; the
-follow-up changed only analyzer style in the EC2 decoder. The unchanged
-peer does not accept compressed EC2, which has separate managed fixtures.
+Development commit `c74ca3e` passed the [managed and NativeAOT matrix][dual-version-ci]
+on Linux, Windows, and macOS with .NET 10 and 11. The unchanged Go peer
+does not accept compressed EC2, which has separate managed fixtures.
 
-Standard compile diagnostics and isolated .NET 8 crypto probes do not
-qualify a packed `netstandard2.1` assembly. No such assembly is currently
-shipped. The [release guide](FdoRelease.md#publication-gates) describes
-the package checks and approval gates.
+At the same commit, the [diagnostic package matrix][standard-packed-matrix]
+verified that standalone .NET 8 apps on Linux x64 and Windows x64 and ARM64
+loaded the same signed `netstandard2.1` assembly from the package. The
+run also passed the pinned Go peer jobs, including Windows DH14/15.
+The diagnostic package cannot be staged, and no Standard asset has been
+published. The [release guide](FdoRelease.md#publication-gates) describes
+the checks the release package must pass.
 
 For FDO 2.0, start with [role and transport coverage](#role-and-transport-coverage).
 The [FDO 2.0 requirements audit](FdoBaseProfileAudit.md)
@@ -31,12 +32,13 @@ development history before the first squash and are not in `main`'s history.
 
 The [FDO 1.1 matrix](Fdo11Coverage.md) lists the evidence for each
 exchange. Unchanged Go peers exercise certificate-backed DI, TO0 and TO1,
-and protected TO2 replacement through authenticated Done2. They do not
-qualify a complete reuse exchange, EPID, or every cipher and key format.
-Paired .NET runs cover additional paths, including TCP and TLS, and the
-local process-restart fixture verifies that only persisted, authenticated
-Done2 permits recovery for resale. That fixture does not test distributed
-storage or power loss.
+and protected TO2 replacement through authenticated Done2. The Go Device
+also completes credential reuse with the .NET Owner; the opposite pairing
+reaches protected ServiceInfo but does not complete. These fixtures do
+not qualify EPID or every cipher and key format. Paired .NET runs cover
+additional paths, including TCP and TLS. The local process-restart
+fixture verifies that only persisted, authenticated Done2 permits
+recovery for resale; it does not test distributed storage or power loss.
 
 ## Managed test evidence
 
@@ -227,34 +229,45 @@ These limits apply to the FDO 2.0 paths below. See the
   `/32` with `ProveToRV`; the session distinguishes the requests by phase.
   The Device caches the complete result before starting TO2.
 
-## What blocks the remaining work
+## What blocks the release
 
-For FDO 1.1, the open requirements include EPID10/11, portable crypto
-and transport, and the specified Error on a rejected TO2 Device proof.
-The [FDO 1.1 coverage matrix](Fdo11Coverage.md) tracks these separately
-from the FDO 2.0 limitations below.
+**FDO 1.1 EPID10/11 blocks `0.2.0-preview`.** Both variants need an
+approved provider, independently verifiable FDO 1.1 TO1 and TO2 proofs,
+and trusted issuer and current revocation material. Archived Intel SDK
+vectors establish verifier behavior for the SDK's own EPID 1.1 inputs,
+not FDO proof interoperability for either variant.
 
-The [Standard compiler diagnostic][standard-release-diagnostic] no
-longer reports CTR, DH or raw ECDH errors. The full assembly still
-needs private-root
-chain validation without issuer downloads, and a transport that owns
-HTTP/1.1 selection, the approved destination and cancellable response
-acquisition. The candidate probes cover portions of those contracts
-without shipping a Standard asset. Windows OpenSSL provisioning and
-servicing and the production Windows OpenSSL bindings still need approval.
+The diagnostic package exercised the Standard crypto and transport on
+the qualified .NET 8 platforms, including private HTTPS. Standard
+FDO 1.1 DH14/15 uses distro OpenSSL on Linux and
+[host-provisioned SymCrypt](FdoHosting.md) on Windows. The Windows
+OpenSSL and Bouncy Castle experiments did not become production
+dependencies. FDO 1.1 also sends the
+[terminal TO2 Error](FdoHosting.md#fdo-11-error-handling) for the approved
+signature-rejection case, not for malformed proofs. The package consumer
+checks this distinction for an invalid signature, malformed CBOR, and a
+wrong-sized contribution. Its Linux revocation checks distinguish a
+signed expired revoking CRL from an invalidly signed CRL, including
+what happens when a good OCSP response is available. See the
+[FDO 1.1 coverage matrix](Fdo11Coverage.md) for the limits of these checks.
+
+After EPID qualifies, repeat the standalone .NET 8 and peer checks with
+the exact three-asset release package. Diagnostic results do not qualify
+that package.
+
+### Remaining FDO 2.0 limits
 
 | Area | Decision or evidence needed |
 |---|---|
 | Rendezvous | Non-null `RVPref` needs a decision on who supplies the signed value. Automatic DNS expansion and Device certificate-hash instructions need explicit host destination and TLS trust rules. |
 | Version and Errors | Client selection, no-common-version handling, vendor negotiation, and mixed-version voucher versus session AAD need explicit protocol rules. Other earlier-phase Errors still need a disclosure policy and validated framing. Do not retry an alternate version or encoding on rejection. |
 | Delegated dispositions and trust | `DispDisable` needs host authorization and durable Device deactivation and recovery semantics. NOM and CA Owner need separate trust and identity rules. The offline status interface does not itself authenticate CRL or OCSP evidence. |
-| Platform and interoperability | Built-in exact-width DH is Linux-only. The Windows OpenSSL test does not qualify a production provider or its servicing. macOS CCM is unsupported. The configured Go fixtures exercise specific wire exchanges, not Base Profile conformance. |
+| Platform and interoperability | FDO 2.0 exact-width DH is Linux-only. macOS CCM is unsupported. The configured Go fixture exercises a specific wire exchange, not Base Profile conformance. |
 | Delivery | The preview is for evaluation. A local package or a published preview does not qualify additional protocol or platform behavior. |
 
 [go]: https://github.com/fido-device-onboard/go-fdo/pull/285
 [go-ecdh-vectors]: https://github.com/bkgoodman/go-fdo/blob/930d18f414353903e8e9b847cb2cf3d37e0497ce/kex/ecdh_kat_test.go
 [infrastructure-ci]: https://github.com/marcschier/fdo/actions/runs/45825454836
-[dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46632726854
-[dual-version-peer]: https://github.com/marcschier/fdo/actions/runs/46631604985
-[standard-release-diagnostic]: https://github.com/marcschier/fdo/actions/runs/46813935351/job/143230750629
+[dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46900419114
+[standard-packed-matrix]: https://github.com/marcschier/fdo/actions/runs/46900403876
 [standard-packed-csr]: https://github.com/marcschier/fdo/actions/runs/46856575934

@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,6 +36,7 @@ internal static class HttpReplacementProbe
         None = 0,
         Malformed = 1,
         InvalidSignature = 2,
+        MalformedExchange = 3,
     }
 
     public static async Task RunClearHttpAsync()
@@ -49,7 +51,10 @@ internal static class HttpReplacementProbe
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
             OwnerKeyProfile.RsaPkcs3072).ConfigureAwait(false);
 
-        foreach (ProofRejection rejection in new[] { ProofRejection.Malformed, ProofRejection.InvalidSignature })
+        foreach (ProofRejection rejection in new[]
+        {
+            ProofRejection.Malformed, ProofRejection.InvalidSignature, ProofRejection.MalformedExchange
+        })
         {
             await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
                 rejectProof: rejection).ConfigureAwait(false);
@@ -196,7 +201,7 @@ internal static class HttpReplacementProbe
                 await FdoHttp.RunFdo11DeviceReplacementAsync(device, address, IPAddress.Loopback, trust, token)
                     .ConfigureAwait(false);
             }
-            catch (FdoTransportException exception) when ((dropDone2 || rejectProof == ProofRejection.Malformed) &&
+            catch (FdoTransportException exception) when ((dropDone2 || IsSilentProofRejection(rejectProof)) &&
                 exception.Failure == FdoTransportFailure.Network)
             {
                 networkFailure = true;
@@ -237,7 +242,7 @@ internal static class HttpReplacementProbe
 
             if (rejectProof != ProofRejection.None)
             {
-                if (!proofRejected || networkFailure != (rejectProof == ProofRejection.Malformed) ||
+                if (!proofRejected || networkFailure != IsSilentProofRejection(rejectProof) ||
                     abortReceived != (rejectProof == ProofRejection.InvalidSignature) ||
                     binding.IsComplete || owner.CommitStarted ||
                     device.StagedReplacement is not null || device.ActivationStarted || device.Done2Authenticated ||
@@ -247,9 +252,8 @@ internal static class HttpReplacementProbe
                     throw new InvalidOperationException("The rejected Device proof advanced the TO2 exchange.");
                 }
 
-                Console.WriteLine(abortReceived
-                    ? "Packed Standard rejected an invalid Device signature with terminal Error 101, without commit."
-                    : "Packed Standard rejected a malformed Device proof without a response or commit.");
+                Console.WriteLine($"Packed Standard rejected {rejectProof} with "
+                    + (abortReceived ? "terminal Error 101, without commit." : "no response or commit."));
                 return;
             }
 
@@ -297,7 +301,12 @@ internal static class HttpReplacementProbe
         byte[] proof = new byte[(int)request.ContentLength.Value];
         await request.Body.ReadExactlyAsync(proof, request.HttpContext.RequestAborted).ConfigureAwait(false);
         // The fixture's tagged proof ends in the definite-length ECDSA signature byte string.
-        byte[] body = rejection == ProofRejection.Malformed ? [0xf6] : proof;
+        byte[] body = rejection switch
+        {
+            ProofRejection.Malformed => [0xf6],
+            ProofRejection.MalformedExchange => WithShortDeviceContribution(proof),
+            _ => proof,
+        };
         if (rejection == ProofRejection.InvalidSignature)
         {
             proof[^1] ^= 1;
@@ -322,6 +331,11 @@ internal static class HttpReplacementProbe
         {
             return null;
         }
+        catch (CryptographicException exception) when (rejection == ProofRejection.MalformedExchange &&
+            exception.Message == "The ECDH parameter has an invalid field length.")
+        {
+            return null;
+        }
 
         if (rejection != ProofRejection.InvalidSignature || response.MessageType != (ushort)FdoTo2MessageType.Error ||
             response.StatusCode != 500 || !response.EndsBinding ||
@@ -331,6 +345,66 @@ internal static class HttpReplacementProbe
         }
 
         return response;
+    }
+
+    private static bool IsSilentProofRejection(ProofRejection rejection) =>
+        rejection is ProofRejection.Malformed or ProofRejection.MalformedExchange;
+
+    private static byte[] WithShortDeviceContribution(byte[] proof)
+    {
+        var envelope = new CborReader(proof, CborConformanceMode.Canonical);
+        CborTag tag = envelope.ReadTag();
+        int? envelopeSize = envelope.ReadStartArray();
+        ReadOnlyMemory<byte> protectedHeader = envelope.ReadEncodedValue();
+        ReadOnlyMemory<byte> unprotectedHeader = envelope.ReadEncodedValue();
+        var claims = new CborReader(envelope.ReadByteString(), CborConformanceMode.Canonical);
+        ReadOnlyMemory<byte> signature = envelope.ReadEncodedValue();
+        envelope.ReadEndArray();
+
+        const int exchangeLabel = -257;
+        int? count = claims.ReadStartMap();
+        var payload = new CborWriter(CborConformanceMode.Canonical);
+        payload.WriteStartMap(count);
+        bool replaced = false;
+        while (claims.PeekState() != CborReaderState.EndMap)
+        {
+            int label = claims.ReadInt32();
+            payload.WriteInt32(label);
+            if (label != exchangeLabel)
+            {
+                payload.WriteEncodedValue(claims.ReadEncodedValue().Span);
+                continue;
+            }
+
+            if (claims.ReadStartArray() != 1 || claims.ReadByteString().Length <= 1)
+            {
+                throw new InvalidOperationException("The fixture expected a full Device contribution.");
+            }
+
+            claims.ReadEndArray();
+            payload.WriteStartArray(1);
+            payload.WriteByteString([1]);
+            payload.WriteEndArray();
+            replaced = true;
+        }
+
+        claims.ReadEndMap();
+        payload.WriteEndMap();
+        if (!replaced)
+        {
+            throw new InvalidOperationException("The fixture did not find the Device contribution.");
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteTag(tag);
+        writer.WriteStartArray(envelopeSize);
+        writer.WriteEncodedValue(protectedHeader.Span);
+        writer.WriteEncodedValue(unprotectedHeader.Span);
+        // Keep the original signature: the altered claims must not qualify for the clear signature Error.
+        writer.WriteByteString(payload.Encode());
+        writer.WriteEncodedValue(signature.Span);
+        writer.WriteEndArray();
+        return writer.Encode();
     }
 
     private static async Task<(string Exchange, int Cipher)> ReadOfferAsync(HttpRequest request)

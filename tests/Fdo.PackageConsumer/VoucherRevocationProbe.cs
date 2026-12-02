@@ -20,6 +20,14 @@ namespace Fdo.PackageConsumer;
 
 internal static class VoucherRevocationProbe
 {
+    private enum CrlEvidence
+    {
+        Current,
+        Missing,
+        ExpiredRevoking,
+        InvalidSignatureRevoking,
+    }
+
     public static async Task RunAsync()
     {
         string? originalCache = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
@@ -38,8 +46,10 @@ internal static class VoucherRevocationProbe
             await CheckVoucherAsync(revoked: true).ConfigureAwait(false);
             if (OperatingSystem.IsLinux())
             {
-                await CheckVoucherAsync(revoked: false, useOcsp: true).ConfigureAwait(false);
-                await CheckVoucherAsync(revoked: true, useOcsp: true).ConfigureAwait(false);
+                await CheckVoucherAsync(revoked: false, CrlEvidence.Missing).ConfigureAwait(false);
+                await CheckVoucherAsync(revoked: true, CrlEvidence.Missing).ConfigureAwait(false);
+                await CheckVoucherAsync(revoked: true, CrlEvidence.ExpiredRevoking).ConfigureAwait(false);
+                await CheckVoucherAsync(revoked: false, CrlEvidence.InvalidSignatureRevoking).ConfigureAwait(false);
             }
         }
         finally
@@ -52,7 +62,7 @@ internal static class VoucherRevocationProbe
         }
     }
 
-    private static async Task CheckVoucherAsync(bool revoked, bool useOcsp = false)
+    private static async Task CheckVoucherAsync(bool revoked, CrlEvidence crlEvidence = CrlEvidence.Current)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using RSA issuerKey = RSA.Create(2048);
@@ -72,11 +82,13 @@ internal static class VoucherRevocationProbe
         int ocspRequests = 0;
         byte[]? crl = null;
         byte[]? ocsp = null;
+        bool hasOcsp = crlEvidence != CrlEvidence.Current;
         await using WebApplication app = HttpReplacementProbe.CreateClearHttpServer();
         app.MapGet(path, IResult () =>
         {
-            Interlocked.Increment(ref crlRequests);
-            if (useOcsp)
+            int attempt = Interlocked.Increment(ref crlRequests);
+            if (crlEvidence == CrlEvidence.Missing ||
+                (crlEvidence == CrlEvidence.ExpiredRevoking && attempt > 1))
             {
                 return Results.NotFound();
             }
@@ -84,13 +96,13 @@ internal static class VoucherRevocationProbe
             return Results.Bytes(Volatile.Read(ref crl)
                 ?? throw new InvalidOperationException("The fixture CRL has not been issued."), "application/pkix-crl");
         });
-        if (useOcsp)
+        if (hasOcsp)
         {
             app.MapGet($"{ocspPath}/{{**request}}", (string request) =>
             {
-                if (request.Length == 0 || Volatile.Read(ref crlRequests) != 1)
+                if (request.Length == 0 || Volatile.Read(ref crlRequests) == 0)
                 {
-                    throw new InvalidOperationException("The fixture expected an OCSP GET after the missing CRL.");
+                    throw new InvalidOperationException("The fixture expected an OCSP GET after a CRL attempt.");
                 }
 
                 Interlocked.Increment(ref ocspRequests);
@@ -108,7 +120,7 @@ internal static class VoucherRevocationProbe
         issuance.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         issuance.CertificateExtensions.Add(
             CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([new Uri(address, path).AbsoluteUri]));
-        if (useOcsp)
+        if (hasOcsp)
         {
             issuance.CertificateExtensions.Add(OcspFixture.CreateOcspAccess(new Uri(address, ocspPath)));
         }
@@ -118,24 +130,40 @@ internal static class VoucherRevocationProbe
             X509SignatureGenerator.CreateForRSA(issuerKey, RSASignaturePadding.Pkcs1),
             now.AddHours(-2), now.AddHours(2), serial);
         string verdict = revoked ? "revoked" : "good";
-        if (useOcsp)
+        if (hasOcsp)
         {
+            string ocspVerdict = crlEvidence == CrlEvidence.Missing ? verdict : "good";
             Volatile.Write(ref ocsp,
-                OcspFixture.WriteResponse(leaf, issuer, issuer, now, verdict, includeSigner: false));
+                OcspFixture.WriteResponse(leaf, issuer, issuer, now, ocspVerdict, includeSigner: false));
         }
-        else
+
+        if (crlEvidence != CrlEvidence.Missing)
         {
             var list = new CertificateRevocationListBuilder();
-            if (revoked)
+            if (revoked || crlEvidence == CrlEvidence.InvalidSignatureRevoking)
             {
                 list.AddEntry(serial, revocationTime: now.AddMinutes(-20), reason: X509RevocationReason.KeyCompromise);
             }
 
-            Volatile.Write(ref crl, list.Build(issuer, BigInteger.One, now.AddHours(1), HashAlgorithmName.SHA256,
-                RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30)));
+            DateTimeOffset nextUpdate = crlEvidence == CrlEvidence.ExpiredRevoking
+                ? now.AddMinutes(-5) : now.AddHours(1);
+            byte[] signedCrl = list.Build(issuer, BigInteger.One, nextUpdate, HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30));
+            if (crlEvidence == CrlEvidence.InvalidSignatureRevoking)
+            {
+                signedCrl[^1] ^= 1;
+            }
+
+            Volatile.Write(ref crl, signedCrl);
         }
 
-        string evidence = useOcsp ? "OCSP after an HTTP 404 CRL" : "CRL";
+        string evidence = crlEvidence switch
+        {
+            CrlEvidence.Missing => "signed OCSP after an HTTP 404 CRL",
+            CrlEvidence.ExpiredRevoking => "expired signed revoking CRL without fetching available good OCSP",
+            CrlEvidence.InvalidSignatureRevoking => "signed good OCSP after a CRL with an invalid signature",
+            _ => "current signed CRL",
+        };
         DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-trust-");
         try
         {
@@ -154,16 +182,23 @@ internal static class VoucherRevocationProbe
                 throw new InvalidOperationException("The packed Owner did not honor cold offline or NoCheck policy.");
             }
 
-            int expectedOcsp = useOcsp ? 1 : 0;
+            int expectedOcsp = crlEvidence is CrlEvidence.Missing or CrlEvidence.InvalidSignatureRevoking ? 1 : 0;
             if (TryAdmit(X509RevocationMode.Online) == revoked || !SawRequests(1, expectedOcsp))
             {
-                throw new InvalidOperationException($"The packed Owner did not check signed {evidence} online.");
+                throw new InvalidOperationException($"The packed Owner did not check {evidence} online.");
             }
 
             if (TryAdmit(X509RevocationMode.Offline) == revoked || !TryAdmit(X509RevocationMode.NoCheck) ||
                 !SawRequests(1, expectedOcsp))
             {
                 throw new InvalidOperationException("The packed Owner did not preserve the cached revocation verdict.");
+            }
+
+            if (crlEvidence == CrlEvidence.ExpiredRevoking &&
+                (TryAdmit(X509RevocationMode.Online) || !SawRequests(2, 0)))
+            {
+                throw new InvalidOperationException(
+                    "The packed Owner did not retain the verified revocation when the CRL refresh returned 404.");
             }
 
             bool SawRequests(int expectedCrl, int expectedOcsp) =>
@@ -191,7 +226,7 @@ internal static class VoucherRevocationProbe
         }
 
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
-        Console.WriteLine($"Packed Standard Owner verified {verdict} status from {evidence}; " +
+        Console.WriteLine($"Packed Standard Owner verified {verdict} status using {evidence}; " +
             "warm Offline preserved the admission decision without network access.");
     }
 }
