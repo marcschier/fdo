@@ -301,6 +301,20 @@ signer and demo material therefore do not qualify FDO EPID10 or EPID11.
 The release still requires evidence for both exact formats, including
 trusted group certificates and current revocation material.
 
+The [FDO verifier v1.1.9 release][epid-verifier-release] bundles a
+historical `cryptoMaterial.tgz` snapshot. Its production catalog has
+9,673 EPID 1.1 group directories, with legacy binary group certificates,
+X.509 group certificates where present, and revocation-list files. The
+other production catalog is EPID 2.0, not a separately identified
+EPID10 catalog. The outer archive matched the publisher's SHA-256, and
+the detached CMS signature matched the exact nested archive using its
+embedded Intel SDO signer. This verified the signature math, not the
+signer's trust chain. The signer certificate expired in 2019, and the
+sampled EPID 1.1 SigRL file dates from 2019. This can supply historical
+test inputs, not current revocation evidence, a Device signer, or a
+known-good FDO proof. The public [Intel CSE client build][fdo-cse-client]
+uses ECDSA P-384 and does not fill the signing gap.
+
 ## Downlevel provider feasibility
 
 The .NET Standard 2.1 reference assembly lacks the newer guard methods,
@@ -1207,6 +1221,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [sdo-epid-sdk-pin]: https://github.com/secure-device-onboard/client-sdk/blob/f7c5cd7c4b3834b8233f65cb28dd3e78cba1b3b6/utils/build_epid-sdk.sh
 [sdo-epid2-types]: https://github.com/Intel-EPID-SDK/epid-sdk/blob/29965f89eab7b8591564d4dde05b0b3c00ade4cd/epid/common/types.h
 [sdo-epid11-types]: https://github.com/Intel-EPID-SDK/epid-sdk/blob/29965f89eab7b8591564d4dde05b0b3c00ade4cd/epid/common/1.1/types.h
+[epid-verifier-release]: https://github.com/fido-device-onboard/release-fidoiot/releases/tag/v1.1.9
+[fdo-cse-client]: https://github.com/fido-device-onboard/client-sdk-fidoiot/blob/27b066efd913309bbf345e32fa1c48ebe4df346f/docs/cse.md
 [net8-http11]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Http/src/System/Net/Http/SocketsHttpHandler/HttpConnection.cs
 [standard-bound-socket]: https://github.com/marcschier/fdo/actions/runs/46642578337/job/142625307535
 [bound-socket-tests]: https://github.com/marcschier/fdo/actions/runs/46642537891/job/142625158599
