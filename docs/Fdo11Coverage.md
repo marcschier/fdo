@@ -441,6 +441,17 @@ then returned the same verdict from the cache, matching .NET's
 `X509Chain` in both cases. This qualifies the linked Windows chain
 implementation, not a complete Standard FDO asset.
 
+The [Linux voucher-chain run][standard-linux-voucher-chain] linked the
+checked-in OpenSSL implementation on .NET 8 x64 and ARM64. It checked the
+exact supplied leaf and intermediate order, with or without the configured
+root in the voucher. With explicitly supplied CRLs it accepted a current,
+valid path and rejected revoked leaves and intermediates, missing CRLs,
+expired CRLs, and an altered CRL signature. It checks each non-root
+certificate separately because OpenSSL's all-chain CRL flag also checks
+the trust anchor. The fixture supplies the CRLs directly; it does not
+qualify Linux offline caching, online CRL or OCSP retrieval, or integration
+with the shared voucher trust policy.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -739,6 +750,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-lost-done2]: https://github.com/marcschier/fdo/actions/runs/46747192443
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
 [standard-windows-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46815729420/job/143236757371
+[standard-linux-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46816562336
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
