@@ -5,6 +5,7 @@ extern alias PortablePrimitives;
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
 
@@ -34,6 +35,35 @@ public sealed class WindowsNativeLoadTests
         await CheckFailureAsync(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86),
             "bcrypt.dll"), 193); // ERROR_BAD_EXE_FORMAT
         await CheckFailureAsync(Path.Combine(Environment.SystemDirectory, "bcrypt.dll"), 127); // ERROR_PROC_NOT_FOUND
+    }
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Windows)]
+    public async Task RejectsUnpinnedBytesBeforeNativeLoading()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-native-pin-");
+        string path = Path.Combine(directory.FullName, "fixture.dll");
+        try
+        {
+            File.WriteAllBytes(path, [1]);
+            try
+            {
+                using IDisposable unexpected = WindowsNativeLoadProbe.OpenWithExport(
+                    path, "SymCryptModuleInitEx", new string('0', 64));
+            }
+            catch (CryptographicException exception)
+            {
+                await Assert.That(exception.Message).IsEqualTo("The native module does not match the pinned SHA-256.");
+                return;
+            }
+
+            throw new InvalidOperationException("The loader accepted unpinned test bytes.");
+        }
+        finally
+        {
+            File.Delete(path);
+            directory.Delete();
+        }
     }
 
     private static async Task CheckFailureAsync(string path, int expectedError)

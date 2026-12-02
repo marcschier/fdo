@@ -56,4 +56,4 @@ if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode
 }
 
 Write-Host "Verified Microsoft SymCrypt $Architecture module ($moduleDigest)."
-$module
+[pscustomobject]@{ Path = $module; Sha256 = $expectedModuleDigest }

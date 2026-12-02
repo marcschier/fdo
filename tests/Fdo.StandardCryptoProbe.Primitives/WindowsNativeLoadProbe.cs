@@ -14,7 +14,7 @@ internal static class WindowsNativeLoadProbe
     private const uint SearchDllLoadDirectory = 0x00000100;
     private const uint SearchSystem32 = 0x00000800;
 
-    public static ModuleHandle OpenWithExport(string path, string export, bool system32DependenciesOnly = false)
+    public static ModuleHandle OpenWithExport(string path, string export, string? expectedSha256 = null)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -27,7 +27,19 @@ internal static class WindowsNativeLoadProbe
         }
 
         path = Path.GetFullPath(path);
-        uint flags = system32DependenciesOnly ? SearchSystem32 : SearchDllLoadDirectory | SearchSystem32;
+        using FileStream? pinned = expectedSha256 is null
+            ? null : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (pinned is not null)
+        {
+            using SHA256 sha256 = SHA256.Create();
+            string actual = BitConverter.ToString(sha256.ComputeHash(pinned)).Replace("-", "");
+            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new CryptographicException("The native module does not match the pinned SHA-256.");
+            }
+        }
+
+        uint flags = pinned is not null ? SearchSystem32 : SearchDllLoadDirectory | SearchSystem32;
         ModuleHandle module = LoadLibraryEx(path, IntPtr.Zero, flags);
         if (module.IsInvalid)
         {
@@ -38,7 +50,7 @@ internal static class WindowsNativeLoadProbe
 
         try
         {
-            if (system32DependenciesOnly && !string.Equals(
+            if (pinned is not null && !string.Equals(
                 path, module.GetMappedPath(), StringComparison.OrdinalIgnoreCase))
             {
                 throw new CryptographicException("The native loader did not map the requested module path.");

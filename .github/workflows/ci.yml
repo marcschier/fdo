@@ -129,8 +129,10 @@ jobs:
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource `
               -WindowsOpenSslLibrary $openssl.FullName
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"
-            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
               -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-dh-probe')
+            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+            $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
             $properties += '-p:FdoWindowsSymCryptProbe=true'
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
@@ -188,8 +190,10 @@ jobs:
       - name: Run both DH groups in the separate Standard prototype
         shell: pwsh
         run: |
-          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-arm64-probe') -Architecture arm64
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
           $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
           ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
           dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release "-p:FdoSymCryptWireProbeSource=$source"
@@ -325,8 +329,10 @@ jobs:
             } finally { $image.Dispose() }
           } finally { $stream.Dispose() }
           $env:FDO_WINDOWS_GO_PEER = $peer.FullName
-          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe') -Architecture $arch
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
           $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
           ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
           $output = Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer'
