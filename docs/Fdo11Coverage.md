@@ -488,6 +488,24 @@ offline request. Unknown, expired and tampered responses did not become
 usable offline evidence. The cache is process-local; this does not
 qualify persistent caching or integration with the voucher policy.
 
+The [Linux CRL cache run][standard-linux-crl-cache] retrieved the DER CRL
+for the selected leaf or intermediate on .NET 8 x64 and ARM64. The
+linked verifier accepted a current issuer-signed CRL, detected leaf and
+intermediate revocation, and rejected an unrelated issuer, an expired
+CRL, an altered signature and trailing data. `Offline` used only
+verified evidence for the selected certificate, without a connection.
+CRL and OCSP cache entries are separate and share an 8 MiB, 128-entry
+process-local limit.
+
+Neither cache is wired into the shared voucher policy. The candidate
+requires a DER CRL with a next-update time and rejects redirects.
+[The .NET 10 revocation implementation][dotnet-linux-chain] can retain
+authenticated revocation from an expired CRL and consults OCSP when
+the CRL leaves status unknown. Its [CRL downloader][dotnet-linux-assets]
+also accepts PEM, and its [CRL cache][dotnet-linux-crl-cache] persists
+to disk. These differences need qualification before the Standard
+voucher policy can claim parity.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -791,6 +809,10 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-requests]: https://github.com/marcschier/fdo/actions/runs/46818046227
 [standard-linux-revocation-retrieval]: https://github.com/marcschier/fdo/actions/runs/46818503977
 [standard-linux-ocsp-cache]: https://github.com/marcschier/fdo/actions/runs/46819001891
+[standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
+[dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
+[dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
+[dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
