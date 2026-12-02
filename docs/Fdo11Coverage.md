@@ -630,6 +630,14 @@ and too many informational responses. Content encodings, chunk extensions
 and trailers remain unsupported. The shipping HTTP client does not yet
 use this reader.
 
+The [Standard HTTP session run][standard-http-session-api] qualified
+cancellation while a response content factory is still opening a stream.
+The session returns the caller's cancellation token and disposes any
+stream that arrives later; .NET Standard cannot interrupt the factory
+itself. A pre-canceled operation does not start the factory. The linked
+tests also read from a real `HttpClientHandler` response. The production
+Standard compiler now reports errors only in `FdoHttpClient.cs`.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -878,6 +886,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
 [standard-openssl-tls-core]: https://github.com/marcschier/fdo/actions/runs/46825103156
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
+[standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
