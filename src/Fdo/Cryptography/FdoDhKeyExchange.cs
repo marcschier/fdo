@@ -422,6 +422,7 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
         }
     }
 
+#if !NETSTANDARD2_1
     [LibraryImport("libcrypto.so.3", EntryPoint = "BN_get_rfc3526_prime_2048")]
     private static partial nint OpenSslPrime2048(nint value);
     [LibraryImport("libcrypto.so.3", EntryPoint = "BN_get_rfc3526_prime_3072")]
@@ -504,4 +505,5 @@ internal sealed partial class FdoDhKeyExchange : IFdoPairedKeyExchange
     private static partial int OpenSslKeyDeriveSetPeer(nint context, SafeOpenSslKey peer);
     [LibraryImport("libcrypto.so.3", EntryPoint = "EVP_PKEY_derive")]
     private static unsafe partial int OpenSslKeyDerive(nint context, byte* secret, ref nuint length);
+#endif
 }

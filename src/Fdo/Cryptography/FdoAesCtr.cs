@@ -2,7 +2,9 @@
 
 using System;
 using System.Buffers.Binary;
+#if !NETSTANDARD2_1
 using System.Runtime.InteropServices;
+#endif
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 
@@ -25,11 +27,13 @@ internal static partial class FdoAesCtr
     private const int BlockSize = 16;
     private const int MaxInputLength = ushort.MaxValue;
     private const int CngChunkBlocks = 64;
+#if !NETSTANDARD2_1
     private const uint CcEncrypt = 0;
     private const uint CcModeCtr = 4;
     private const uint CcAlgorithmAes = 0;
     private const uint CcNoPadding = 0;
     private const uint CcCtrBigEndian = 2;
+#endif
 
     public static void Transform(
         ReadOnlySpan<byte> key,
@@ -65,7 +69,11 @@ internal static partial class FdoAesCtr
 
         if (!IsSupported)
         {
+#if NETSTANDARD2_1
+            throw new PlatformNotSupportedException("The Standard AES-CTR primitive requires Linux or Windows.");
+#else
             throw new PlatformNotSupportedException("The AES-CTR primitive is available only on Linux, macOS, and Windows.");
+#endif
         }
 
         if (input.IsEmpty)
@@ -83,9 +91,13 @@ internal static partial class FdoAesCtr
         bool completed = false;
         try
         {
+#if NETSTANDARD2_1
+            int written = TransformOpenSsl(key, counterBlock, input, buffer);
+#else
             int written = FdoPlatform.IsLinux()
                 ? TransformOpenSsl(key, counterBlock, input, buffer)
                 : TransformCommonCrypto(key, counterBlock, input, buffer);
+#endif
             if (written != input.Length)
             {
                 throw new CryptographicException("The native AES-CTR provider returned an unexpected output length.");
@@ -106,7 +118,11 @@ internal static partial class FdoAesCtr
 
     /// <summary>Gets whether this platform has a qualified AES-CTR implementation.</summary>
     public static bool IsSupported =>
+#if NETSTANDARD2_1
+        FdoPlatform.IsLinux() || FdoPlatform.IsWindows();
+#else
         FdoPlatform.IsLinux() || FdoPlatform.IsMacOS() || FdoPlatform.IsWindows();
+#endif
 
     /// <summary>
     /// Reserves the counter blocks for one message of <paramref name="length"/>
@@ -276,6 +292,7 @@ internal static partial class FdoAesCtr
         }
     }
 
+#if !NETSTANDARD2_1
     private static unsafe int TransformCommonCrypto(
         ReadOnlySpan<byte> key, ReadOnlySpan<byte> counterBlock, ReadOnlySpan<byte> input, Span<byte> output)
     {
@@ -384,4 +401,5 @@ internal static partial class FdoAesCtr
 
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "CCCryptorRelease")]
     private static partial int CommonCryptoRelease(nint context);
+#endif
 }

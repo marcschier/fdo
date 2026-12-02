@@ -1,7 +1,7 @@
 # Copyright (c) marcschier. Licensed under the MIT License.
 
 param(
-    [Parameter(Mandatory)][ValidateSet('Ctr', 'Dh', 'Ecdh', 'Tls', 'TlsChain')][string]$Primitive,
+    [Parameter(Mandatory)][ValidateSet('Dh', 'Ecdh', 'Tls', 'TlsChain')][string]$Primitive,
     [Parameter(Mandatory)][string]$OutputPath,
     [string]$WindowsOpenSslLibrary,
     [string]$WindowsOpenSslTlsLibrary
@@ -63,7 +63,6 @@ if ($Primitive -in 'Tls', 'TlsChain') {
 
 $crypto = Join-Path $PSScriptRoot '../src/Fdo/Cryptography'
 $file = switch ($Primitive) {
-    'Ctr' { 'FdoAesCtr.cs' }
     'Dh' { 'FdoDhKeyExchange.cs' }
     'Ecdh' { 'FdoEcdhKeyExchange.cs' }
 }
@@ -123,6 +122,14 @@ if ($Primitive -eq 'Ecdh') {
 
     Set-Content -LiteralPath $OutputPath -Value $probe -Encoding utf8 -NoNewline
     return
+}
+
+if ($Primitive -eq 'Dh') {
+    if (!$WindowsOpenSslLibrary -or !$source.Contains('#if !NETSTANDARD2_1')) {
+        throw 'Only the Windows DH experiment uses a generated source; Linux uses the checked-in declarations.'
+    }
+
+    $source = $source.Replace('#if !NETSTANDARD2_1', '#if NETSTANDARD2_1')
 }
 
 $nativeImport = '(?m)^    \[LibraryImport\("([^"]+)", EntryPoint = "([^"]+)"(, StringMarshalling = StringMarshalling\.Utf16)?\)\]\r?\n(    private static (?:unsafe )?)partial '

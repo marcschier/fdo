@@ -17,7 +17,9 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoCoseAead.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoKeyDerivation.cs" />
     <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
-    <Compile Include="$(FdoPortableCtrProbeSource)" Condition="'$(FdoPortableCtrProbeSource)' != ''" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCtr.cs;..\..\src\Fdo\Cryptography\FdoAesCtr.NetStandard.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoDhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoDhKeyExchange.NetStandard.cs"
+             Condition="'$(FdoUseCheckedInDh)' == 'true'" />
     <Compile Include="$(FdoPortableEcdhProbeSource)" Condition="'$(FdoPortableEcdhProbeSource)' != ''" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Remove="LinuxPrivateTlsProbe.cs;LinuxPrivateChainProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />

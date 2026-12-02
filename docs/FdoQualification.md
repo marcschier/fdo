@@ -225,14 +225,15 @@ and transport, and the specified Error on a rejected TO2 Device proof.
 The [FDO 1.1 coverage matrix](Fdo11Coverage.md) tracks these separately
 from the FDO 2.0 limitations below.
 
-The [Standard compiler diagnostic][standard-release-diagnostic] separates
-native declaration errors from method-body errors. The full assembly
-still cannot compile. The method bodies need raw ECDH, private-root
+The [earlier Standard compiler diagnostic][standard-release-diagnostic]
+separated native declaration errors from method-body errors. The checked-in
+Standard CTR and Linux DH bindings no longer require a separate compile
+with missing native declarations. The full assembly still needs raw ECDH, private-root
 chain validation without issuer downloads, and a transport that owns
 HTTP/1.1 selection, the approved destination and cancellable response
 acquisition. The candidate probes cover portions of those contracts
-without changing the shipped library. Windows OpenSSL provisioning and
-servicing and the production bindings still need approval.
+without shipping a Standard asset. Windows OpenSSL provisioning and
+servicing and the production Windows OpenSSL bindings still need approval.
 
 | Area | Decision or evidence needed |
 |---|---|

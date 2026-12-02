@@ -50,10 +50,8 @@ builds and pack from a clean commit, not a dirty worktree.
 To inventory downlevel compiler gaps while `netstandard2.1` is disabled,
 dispatch **CI** with `diagnose_standard` enabled. It compiles only the
 production project against the Standard reference contract and reports
-any errors. If that build fails, a second pass in a disposable checkout
-leaves the existing native signatures unimplemented so the compiler can
-report errors in the method bodies. Nothing from this pass runs or is
-packaged. A successful diagnostic does not qualify the Standard asset.
+any errors. No diagnostic build is packed. A successful diagnostic does
+not qualify the Standard asset.
 The same dispatch runs CBC, GCM, CCM, bound-socket, and public HTTP
 handler tests on .NET 8 against a separate test-only Standard assembly.
 The handler probe covers plain loopback HTTP. A separate bound TLS
@@ -80,10 +78,10 @@ asset, without using the software AES table engine or adding a
 production dependency. Linux and macOS runners exercise the installed
 OpenSSL CLI's padded DH agreement and wrong-group rejection. This does
 not qualify a production native binding. The same isolated tests also
-exercise candidate CNG/OpenSSL raw ECDH and the existing CTR and DH sources
-on Windows and Linux with Standard-compatible P/Invoke declarations.
+exercise candidate CNG/OpenSSL raw ECDH, the checked-in Standard CTR
+bindings on Windows and Linux, and the checked-in Linux DH bindings.
 The Windows DH probe uses the runner's installed OpenSSL DLL by absolute
-path. The loader probe also checks a missing path, wrong architecture, and
+path and is not part of the production library. The loader probe checks a missing path, wrong architecture, and
 missing export. These runs do not establish production provisioning or
 servicing. No native libraries are packaged by these probes.
 

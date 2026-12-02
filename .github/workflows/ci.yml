@@ -56,17 +56,12 @@ jobs:
         with:
           dotnet-version: '11.0.100'
       - name: Report errors against the Standard reference contract
-        id: standard-build
         run: >-
           dotnet build src/Fdo/Fdo.csproj -c Release
           -p:TargetFrameworks=netstandard2.1
           -p:IsAotCompatible=false
           -p:EnablePackageValidation=false
           -p:IsPackable=false
-      - name: Report diagnostics beyond native declarations
-        if: failure() && steps.standard-build.outcome == 'failure'
-        shell: pwsh
-        run: ./eng/Get-StandardBodyDiagnostics.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-bodies')
 
   standard-crypto-diagnostics:
     name: .NET Standard crypto probe (${{ matrix.os }})
@@ -94,44 +89,41 @@ jobs:
           $env:FDO_STANDARD_CRYPTO_REPORT = $report
           $properties = @()
           if (!$IsMacOS) {
-            $ctrSource = Join-Path $env:RUNNER_TEMP 'FdoAesCtr.Probe.cs'
-            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ctr -OutputPath $ctrSource
-            $properties += "-p:FdoPortableCtrProbeSource=$ctrSource"
             $ecdhSource = Join-Path $env:RUNNER_TEMP 'FdoEcdhKeyExchange.Probe.cs'
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Ecdh -OutputPath $ecdhSource
             $properties += "-p:FdoPortableEcdhProbeSource=$ecdhSource"
           }
-          if ($IsLinux -or $IsWindows) {
+          if ($IsLinux) {
+            $properties += '-p:FdoUseCheckedInDh=true'
+          }
+          if ($IsWindows) {
             $dhSource = Join-Path $env:RUNNER_TEMP 'FdoDhKeyExchange.Probe.cs'
-            $dhOptions = @{}
-            if ($IsWindows) {
-              # The runner image installs its checksum-verified OpenSSL under Program Files.
-              $openssl = Get-Item -LiteralPath (Join-Path $env:ProgramFiles 'OpenSSL/bin/libcrypto-3-x64.dll')
-              $binaryVersion = $openssl.VersionInfo.ProductVersion
-              if ($binaryVersion -notmatch '^3\.') {
-                throw "Expected the runner's OpenSSL 3 binary; got '$binaryVersion'."
-              }
-              Write-Host "Windows DH provider: $($openssl.FullName), $binaryVersion"
-              Get-FileHash -LiteralPath $openssl.FullName -Algorithm SHA256 | Format-List
-              $env:FDO_STANDARD_DH_PROVIDER = $openssl.FullName
-              $dhOptions.WindowsOpenSslLibrary = $openssl.FullName
-              $ssl = Get-Item -LiteralPath (Join-Path $openssl.DirectoryName 'libssl-3-x64.dll')
-              if ($ssl.VersionInfo.ProductVersion -ne $binaryVersion) {
-                throw 'The runner libssl and libcrypto versions do not match.'
-              }
-              Write-Host "Windows TLS provider: $($ssl.FullName), $binaryVersion"
-              Get-FileHash -LiteralPath $ssl.FullName -Algorithm SHA256 | Format-List
-              $env:FDO_STANDARD_TLS_PROVIDER = $ssl.FullName
-              $tlsSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTls.Probe.cs'
-              $chainSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTlsChain.Probe.cs'
-              ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Tls -OutputPath $tlsSource `
-                -WindowsOpenSslLibrary $openssl.FullName -WindowsOpenSslTlsLibrary $ssl.FullName
-              ./eng/Write-StandardNativeProbeSource.ps1 -Primitive TlsChain -OutputPath $chainSource `
-                -WindowsOpenSslLibrary $openssl.FullName
-              $properties += "-p:FdoWindowsTlsProbeSource=$tlsSource"
-              $properties += "-p:FdoWindowsTlsChainProbeSource=$chainSource"
+            # The runner image installs its checksum-verified OpenSSL under Program Files.
+            $openssl = Get-Item -LiteralPath (Join-Path $env:ProgramFiles 'OpenSSL/bin/libcrypto-3-x64.dll')
+            $binaryVersion = $openssl.VersionInfo.ProductVersion
+            if ($binaryVersion -notmatch '^3\.') {
+              throw "Expected the runner's OpenSSL 3 binary; got '$binaryVersion'."
             }
-            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource @dhOptions
+            Write-Host "Windows DH provider: $($openssl.FullName), $binaryVersion"
+            Get-FileHash -LiteralPath $openssl.FullName -Algorithm SHA256 | Format-List
+            $env:FDO_STANDARD_DH_PROVIDER = $openssl.FullName
+            $ssl = Get-Item -LiteralPath (Join-Path $openssl.DirectoryName 'libssl-3-x64.dll')
+            if ($ssl.VersionInfo.ProductVersion -ne $binaryVersion) {
+              throw 'The runner libssl and libcrypto versions do not match.'
+            }
+            Write-Host "Windows TLS provider: $($ssl.FullName), $binaryVersion"
+            Get-FileHash -LiteralPath $ssl.FullName -Algorithm SHA256 | Format-List
+            $env:FDO_STANDARD_TLS_PROVIDER = $ssl.FullName
+            $tlsSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTls.Probe.cs'
+            $chainSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTlsChain.Probe.cs'
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Tls -OutputPath $tlsSource `
+              -WindowsOpenSslLibrary $openssl.FullName -WindowsOpenSslTlsLibrary $ssl.FullName
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive TlsChain -OutputPath $chainSource `
+              -WindowsOpenSslLibrary $openssl.FullName
+            $properties += "-p:FdoWindowsTlsProbeSource=$tlsSource"
+            $properties += "-p:FdoWindowsTlsChainProbeSource=$chainSource"
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource `
+              -WindowsOpenSslLibrary $openssl.FullName
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
