@@ -193,6 +193,10 @@ internal sealed class FdoHttpClient : IDisposable
     /// <param name="request">The request data for this exchange.</param>
     /// <param name="bodyLimit">The maximum response body size for the direct transport.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The body limit is outside the FDO message size range.</exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The Standard transport cannot honor the HTTPS address policy.
+    /// </exception>
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, int bodyLimit, CancellationToken cancellationToken)
     {
