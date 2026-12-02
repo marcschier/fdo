@@ -206,6 +206,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       package-sha256: ${{ steps.pack.outputs.sha256 }}
+      package-version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,7 +224,7 @@ jobs:
         run: |
           $version = "0.0.0-standard-diagnostic.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
           dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages `
-            -p:FdoEnableStandardDiagnostic=true "-p:PackageVersion=$version"
+            -p:FdoEnableStandardDiagnostic=true "-p:NuGetPackageVersion=$version" "-p:PackageVersion=$version"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
             -ExpectedCommit $env:GITHUB_SHA -RequireStandard
@@ -232,6 +233,7 @@ jobs:
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
           $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$digest" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          "version=$version" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
         with:
@@ -263,8 +265,12 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
+          DIAGNOSTIC_PACKAGE_VERSION: ${{ needs.standard-diagnostic-package.outputs.package-version }}
         run: |
-          $version = "0.0.0-standard-diagnostic.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
+          $version = $env:DIAGNOSTIC_PACKAGE_VERSION
+          if ($version -cnotmatch "^0\.0\.0-standard-diagnostic\.$env:GITHUB_RUN_ID\.[1-9][0-9]*$") {
+            throw 'The Linux job did not supply a diagnostic version for this run.'
+          }
           $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
           $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
