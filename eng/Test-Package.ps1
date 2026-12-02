@@ -8,6 +8,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-ArchiveEntries([IO.Compression.ZipArchive]$archive, [string[]]$expected, [string]$name) {
+    $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $expected) {
+        [void]$remaining.Add($path)
+    }
+
+    foreach ($entry in $archive.Entries) {
+        if (!$remaining.Remove($entry.FullName)) {
+            throw "$name contains an unexpected or duplicate entry: $($entry.FullName)"
+        }
+    }
+
+    if ($remaining.Count -ne 0) {
+        throw "$name is missing entries: $($remaining -join ', ')."
+    }
+}
+
 $nupkg = @(Get-ChildItem -LiteralPath $Directory -Filter Fdo.*.nupkg -File)
 $snupkg = @(Get-ChildItem -LiteralPath $Directory -Filter Fdo.*.snupkg -File)
 if ($nupkg.Count -ne 1 -or $snupkg.Count -ne 1 -or $nupkg.BaseName -cne $snupkg.BaseName) {
@@ -45,6 +63,25 @@ try {
         $frameworks += 'netstandard2.1'
     }
 
+    $metadataEntries = @(
+        'Fdo.nuspec'
+        '_rels/.rels'
+        '[Content_Types].xml'
+        'package/services/metadata/core-properties/nuget.psmdcp'
+    )
+    $packageEntries = $metadataEntries + @('LICENSE', 'PackageReadme.md')
+    if ($package.GetEntry('.signature.p7s')) {
+        $packageEntries += '.signature.p7s'
+    }
+    $symbolEntries = $metadataEntries
+    foreach ($tfm in $frameworks) {
+        $packageEntries += "lib/$tfm/Fdo.dll", "lib/$tfm/Fdo.xml"
+        $symbolEntries += "lib/$tfm/Fdo.pdb"
+    }
+
+    Assert-ArchiveEntries $package $packageEntries $nupkg[0].Name
+    Assert-ArchiveEntries $symbols $symbolEntries $snupkg[0].Name
+
     if ($metadata.id -cne 'Fdo' -or $metadata.license.type -cne 'expression' -or
         $metadata.license.'#text' -cne 'MIT' -or $metadata.readme -cne 'PackageReadme.md' -or
         $metadata.repository.url -cne 'https://github.com/marcschier/fdo' -or
@@ -58,15 +95,14 @@ try {
             $_.targetFramework -ieq $tfm -or
                 ($tfm -eq 'netstandard2.1' -and $_.targetFramework -ieq '.NETStandard2.1')
         })
-        if (!$assembly -or !$package.GetEntry("lib/$tfm/Fdo.xml") -or !$symbols.GetEntry("lib/$tfm/Fdo.pdb") -or
-            $group.Count -ne 1) {
-            throw "Unexpected $tfm package payload or dependencies."
+        if ($group.Count -ne 1) {
+            throw "Expected one dependency group for $tfm."
         }
 
         $dependencies = @($group[0].dependency)
         $cbor = @($dependencies | Where-Object id -ceq 'System.Formats.Cbor')
-        if ($cbor.Count -ne 1 -or $cbor[0].version -cne '10.0.15' -or
-            ($tfm -ne 'netstandard2.1' -and $dependencies.Count -ne 1)) {
+        $expectedCount = if ($tfm -eq 'netstandard2.1') { 3 } else { 1 }
+        if ($cbor.Count -ne 1 -or $cbor[0].version -cne '10.0.15' -or $dependencies.Count -ne $expectedCount) {
             throw "Unexpected $tfm package dependencies."
         }
 
