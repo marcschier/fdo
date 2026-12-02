@@ -658,6 +658,12 @@ so they cannot supply or replace FDO response headers. A response at
 the limit passed; one byte over, malformed metadata, and a missing
 trailer terminator were rejected. Content encodings remain unsupported.
 
+The [repeated-header run][standard-http-repeated-headers] accepted
+repeated unrelated fields, such as `Set-Cookie` and `Via`, without
+forwarding them to the FDO session. Those fields still count toward
+the 16 KiB metadata limit. Repeated framing, content, authorization,
+message-type, and redirect fields remain errors, regardless of case.
+
 The [Standard HTTP session run][standard-http-session-api] qualified
 cancellation while a response content factory is still opening a stream.
 The session returns the caller's cancellation token and disposes any
@@ -1011,6 +1017,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-openssl-tls-core]: https://github.com/marcschier/fdo/actions/runs/46825103156
 [standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-http-chunk-metadata]: https://github.com/marcschier/fdo/actions/runs/46832327168
+[standard-http-repeated-headers]: https://github.com/marcschier/fdo/actions/runs/46839289627
 [standard-http-session-api]: https://github.com/marcschier/fdo/actions/runs/46825782500
 [standard-direct-http]: https://github.com/marcschier/fdo/actions/runs/46826820426
 [standard-bound-system-tls]: https://github.com/marcschier/fdo/actions/runs/46831229906
