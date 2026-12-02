@@ -36,8 +36,6 @@ internal static class StandardHttpCandidate
         HttpClient client, HttpRequestMessage request, CancellationToken token) =>
         client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
 
-    public static Task<Stream> OpenBodyAsync(HttpResponseMessage response) => response.Content.ReadAsStreamAsync();
-
     public static async Task<SslStream> OpenBoundHttp11Async(
         IPEndPoint endpoint, string targetHost, SslClientAuthenticationOptions options, CancellationToken token)
     {

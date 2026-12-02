@@ -547,7 +547,9 @@ internal sealed class FdoHttpClientSession
             // HTTP/1.1 with content and no Expect/Continue avoids the runtime's
             // retry path for an EOF after an ambiguously delivered request.
             request.Version = HttpVersion.Version11;
+#if !NETSTANDARD2_1
             request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+#endif
             request.Headers.ExpectContinue = false;
         }
 
@@ -844,7 +846,12 @@ internal sealed class FdoHttpClientSession
             throw TooLarge(response);
         }
 
+#if NETSTANDARD2_1
+        Stream stream = await FdoStandardHttpContent.OpenStreamAsync(response.Content, cancellationToken)
+            .ConfigureAwait(false);
+#else
         Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+#endif
         await using (stream.ConfigureAwait(false))
         {
             int initial = declaredLength is long length

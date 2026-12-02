@@ -16,6 +16,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
+using PortablePrimitives::Fdo.Transport.Http;
 
 namespace Fdo.StandardCryptoProbe;
 
@@ -65,7 +66,7 @@ public sealed class StandardHttpCandidateTests
         {
             await connection.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n"u8.ToArray(), deadline.Token);
             using HttpResponseMessage response = await sending;
-            Task<Stream> opening = StandardHttpCandidate.OpenBodyAsync(response);
+            Task<Stream> opening = FdoStandardHttpContent.OpenStreamAsync(response.Content, cancellation.Token);
             await Assert.That(opening.IsCompletedSuccessfully).IsTrue();
             await using Stream body = await opening.WaitAsync(deadline.Token);
             Task read = body.ReadAsync(new byte[1].AsMemory(), cancellation.Token).AsTask();
@@ -81,6 +82,42 @@ public sealed class StandardHttpCandidateTests
 
         await Assert.That(deadline.IsCancellationRequested).IsFalse();
         await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    [Test]
+    public async Task ResponseStreamOpeningReturnsCallerCancellationAndDisposesLateStream()
+    {
+        using var content = new PendingContent();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+        Task<Stream> opening = FdoStandardHttpContent.OpenStreamAsync(content, cancellation.Token);
+        await Assert.That(content.OpenCalls).IsEqualTo(1);
+        await Assert.That(opening.IsCompleted).IsFalse();
+        cancellation.Cancel();
+        try
+        {
+            _ = await opening.WaitAsync(deadline.Token);
+            throw new InvalidOperationException("The response stream opening did not cancel.");
+        }
+        catch (OperationCanceledException exception)
+        {
+            await Assert.That(exception.CancellationToken).IsEqualTo(cancellation.Token);
+        }
+
+        using var late = new DisposalObservedStream();
+        content.Opening.SetResult(late);
+        await late.Disposed.Task.WaitAsync(deadline.Token);
+    }
+
+    [Test]
+    public async Task PreCanceledResponseStreamDoesNotStartContentFactory()
+    {
+        using var content = new PendingContent();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await RequireFailureAsync<OperationCanceledException>(
+            FdoStandardHttpContent.OpenStreamAsync(content, cancellation.Token));
+        await Assert.That(content.OpenCalls).IsEqualTo(0);
     }
 
     [Test]
@@ -311,5 +348,42 @@ public sealed class StandardHttpCandidateTests
         }
 
         throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+    }
+
+    private sealed class PendingContent : HttpContent
+    {
+        public TaskCompletionSource<Stream> Opening { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int OpenCalls { get; private set; }
+
+        protected override Task<Stream> CreateContentReadStreamAsync()
+        {
+            OpenCalls++;
+            return Opening.Task;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("The stream-opening path must not buffer this fixture.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class DisposalObservedStream : MemoryStream
+    {
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                Disposed.TrySetResult();
+            }
+        }
     }
 }
