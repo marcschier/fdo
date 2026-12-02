@@ -13,15 +13,6 @@ internal static partial class FdoLinuxCertificatePath
     private const uint NoExplicitResponderTrust = 0x20;
     private const int CacheAgeSeconds = 4 * 24 * 60 * 60;
 
-    internal enum OcspVerdict
-    {
-        Invalid,
-        Unknown,
-        Stale,
-        Revoked,
-        Good,
-    }
-
     public static unsafe byte[] EncodeOcspRequest(ReadOnlySpan<byte> certificate, ReadOnlySpan<byte> issuer)
     {
         if (!FdoPlatform.IsLinux())
@@ -80,7 +71,7 @@ internal static partial class FdoLinuxCertificatePath
         }
     }
 
-    public static unsafe (OcspVerdict Verdict, bool Cacheable) VerifyOcsp(
+    public static unsafe (RevocationVerdict Verdict, bool Cacheable) VerifyOcsp(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth, ReadOnlySpan<byte> responseDer)
     {
         if (depth < 0 || depth >= path.Count || path[depth].Span.SequenceEqual(root.Span))
@@ -90,7 +81,7 @@ internal static partial class FdoLinuxCertificatePath
 
         if (Verify(path, root, revocationLists: null) != 0)
         {
-            return (OcspVerdict.Invalid, false);
+            return (RevocationVerdict.Invalid, false);
         }
 
         nint response = 0;
@@ -108,14 +99,14 @@ internal static partial class FdoLinuxCertificatePath
                 response = d2i_OCSP_RESPONSE(0, ref cursor, responseDer.Length);
                 if (response == 0 || cursor != start + responseDer.Length || OCSP_response_status(response) != 0)
                 {
-                    return (OcspVerdict.Invalid, false);
+                    return (RevocationVerdict.Invalid, false);
                 }
             }
 
             basic = OCSP_response_get1_basic(response);
             if (basic == 0)
             {
-                return (OcspVerdict.Invalid, false);
+                return (RevocationVerdict.Invalid, false);
             }
 
             store = X509_STORE_new();
@@ -146,22 +137,22 @@ internal static partial class FdoLinuxCertificatePath
                 OCSP_basic_verify(basic, signers, store, NoExplicitResponderTrust) != 1 ||
                 OCSP_resp_find_status(basic, id, out int status, 0, 0, out nint thisUpdate, out nint nextUpdate) != 1)
             {
-                return (OcspVerdict.Invalid, false);
+                return (RevocationVerdict.Invalid, false);
             }
 
             bool cacheable = thisUpdate != 0 && nextUpdate != 0 &&
                 OCSP_check_validity(thisUpdate, nextUpdate, 0, CacheAgeSeconds) == 1;
             if (status == 1)
             {
-                return (OcspVerdict.Revoked, cacheable);
+                return (RevocationVerdict.Revoked, cacheable);
             }
 
             if (thisUpdate == 0 || OCSP_check_validity(thisUpdate, nextUpdate, 0, -1) != 1)
             {
-                return (OcspVerdict.Stale, false);
+                return (RevocationVerdict.Stale, false);
             }
 
-            return status == 0 ? (OcspVerdict.Good, cacheable) : (OcspVerdict.Unknown, false);
+            return status == 0 ? (RevocationVerdict.Good, cacheable) : (RevocationVerdict.Unknown, false);
         }
         finally
         {

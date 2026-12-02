@@ -15,6 +15,17 @@ internal static partial class FdoLinuxCertificatePath
     private const string Library = "libcrypto.so.3";
     private const int SslServerPurpose = 2;
     private const uint CheckLeafCrl = 4;
+    private const int UnableToGetCrl = 3;
+    private const int CertificateRevoked = 23;
+
+    internal enum RevocationVerdict
+    {
+        Invalid,
+        Unknown,
+        Stale,
+        Revoked,
+        Good,
+    }
 
     public static int Verify(
         IReadOnlyList<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> root,
@@ -42,6 +53,17 @@ internal static partial class FdoLinuxCertificatePath
 
     public static int VerifyServer(byte[] leafDer, byte[] rootDer, byte[]? issuerDer, string dnsName) =>
         VerifyCore(issuerDer is null ? [leafDer] : [leafDer, issuerDer], 0, rootDer, null, dnsName);
+
+    internal static (RevocationVerdict Verdict, bool Cacheable) VerifyCrlForValidatedPath(
+        IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth, ReadOnlyMemory<byte> crl)
+    {
+        return VerifyCore(path, depth, root, [crl], null) switch
+        {
+            0 => (RevocationVerdict.Good, true),
+            CertificateRevoked => (RevocationVerdict.Revoked, true),
+            _ => (RevocationVerdict.Invalid, false),
+        };
+    }
 
     private static int VerifyCore(IReadOnlyList<ReadOnlyMemory<byte>> certificates, int start,
         ReadOnlyMemory<byte> root, IReadOnlyList<ReadOnlyMemory<byte>>? revocationLists, string? dnsName)
@@ -89,7 +111,10 @@ internal static partial class FdoLinuxCertificatePath
             {
                 foreach (ReadOnlyMemory<byte> crl in revocationLists)
                 {
-                    AddRevocationList(store, crl.Span);
+                    if (!TryAddRevocationList(store, crl.Span))
+                    {
+                        return UnableToGetCrl;
+                    }
                 }
             }
 
@@ -117,6 +142,11 @@ internal static partial class FdoLinuxCertificatePath
 
             if (result == 0 && error > 0)
             {
+                if (error == CertificateRevoked)
+                {
+                    RequireExactPath(context, certificates, start, root.Span);
+                }
+
                 return error;
             }
 
@@ -162,7 +192,7 @@ internal static partial class FdoLinuxCertificatePath
         }
     }
 
-    private static unsafe void AddRevocationList(nint store, ReadOnlySpan<byte> der)
+    private static unsafe bool TryAddRevocationList(nint store, ReadOnlySpan<byte> der)
     {
         fixed (byte* start = der)
         {
@@ -170,10 +200,17 @@ internal static partial class FdoLinuxCertificatePath
             nint crl = d2i_X509_CRL(0, ref end, der.Length);
             try
             {
-                if (crl == 0 || end != start + der.Length || X509_STORE_add_crl(store, crl) != 1)
+                if (crl == 0 || end != start + der.Length || X509_CRL_get0_nextUpdate(crl) == 0)
+                {
+                    return false;
+                }
+
+                if (X509_STORE_add_crl(store, crl) != 1)
                 {
                     throw new CryptographicException("OpenSSL could not add the supplied DER CRL.");
                 }
+
+                return true;
             }
             finally
             {
@@ -314,6 +351,10 @@ internal static partial class FdoLinuxCertificatePath
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern unsafe nint d2i_X509_CRL(nint destination, ref byte* data, nint length);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint X509_CRL_get0_nextUpdate(nint crl);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

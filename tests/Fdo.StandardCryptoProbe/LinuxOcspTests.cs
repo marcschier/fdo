@@ -15,7 +15,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LinuxChain = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath;
-using OcspStatus = PortablePrimitives::Fdo.Cryptography.FdoLinuxOcspStatus;
+using RevocationStatus = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationStatus;
 using RevocationLocations = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationLocations;
 
 namespace Fdo.StandardCryptoProbe;
@@ -190,19 +190,19 @@ public sealed class LinuxOcspTests
         using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
         using X509Certificate2 otherLeaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
         IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData];
-        using var status = new OcspStatus();
+        using var status = new RevocationStatus();
         byte[] anchor = issuer.RawData;
 
-        Task<LinuxChain.OcspVerdict> CheckAsync(X509RevocationMode mode) =>
-            status.CheckAsync(path, anchor, 0, mode, budget, deadline.Token);
+        Task<LinuxChain.RevocationVerdict> CheckAsync(X509RevocationMode mode) =>
+            status.CheckOcspAsync(path, anchor, 0, mode, budget, deadline.Token);
 
         await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(0);
-        var invalidPath = await status.CheckAsync(path, wrongAnchor.RawData, 0, X509RevocationMode.Online,
+        var invalidPath = await status.CheckOcspAsync(path, wrongAnchor.RawData, 0, X509RevocationMode.Online,
             budget, deadline.Token);
         await Assert.That((int)invalidPath).IsEqualTo(0);
         await Assert.That(listener.Pending()).IsFalse();
 
-        Task<LinuxChain.OcspVerdict> online = CheckAsync(X509RevocationMode.Online);
+        Task<LinuxChain.RevocationVerdict> online = CheckAsync(X509RevocationMode.Online);
         using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
         {
             await using var stream = new NetworkStream(peer);
@@ -229,7 +229,7 @@ public sealed class LinuxOcspTests
 
         await Assert.That((int)await online).IsEqualTo(onlineVerdict);
         await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(offlineVerdict);
-        var otherStatus = await status.CheckAsync([otherLeaf.RawData], anchor, 0, X509RevocationMode.Offline,
+        var otherStatus = await status.CheckOcspAsync([otherLeaf.RawData], anchor, 0, X509RevocationMode.Offline,
             budget, deadline.Token);
         await Assert.That((int)otherStatus).IsEqualTo(0);
         if (offlineVerdict != 0)

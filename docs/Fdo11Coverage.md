@@ -480,6 +480,14 @@ contacting the other endpoint. This is a conservative candidate policy:
 it does not qualify parity with the existing .NET redirect rules,
 the use of fetched evidence in the voucher policy, or offline caching.
 
+The [Linux OCSP cache run][standard-linux-ocsp-cache] fetched signed
+responses on .NET 8 x64 and ARM64. It checked the exact GET request and
+returned cached good or revoked status without a connection in `Offline`
+mode. A cache miss, a different leaf or an invalid path did not trigger an
+offline request. Unknown, expired and tampered responses did not become
+usable offline evidence. The cache is process-local; this does not
+qualify persistent caching or integration with the voucher policy.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -782,6 +790,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-voucher-ocsp]: https://github.com/marcschier/fdo/actions/runs/46817499502
 [standard-linux-revocation-requests]: https://github.com/marcschier/fdo/actions/runs/46818046227
 [standard-linux-revocation-retrieval]: https://github.com/marcschier/fdo/actions/runs/46818503977
+[standard-linux-ocsp-cache]: https://github.com/marcschier/fdo/actions/runs/46819001891
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599

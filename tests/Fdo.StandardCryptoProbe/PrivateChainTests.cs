@@ -25,6 +25,7 @@ using System.Threading.Tasks;
 using PortablePrimitives::Fdo.Cryptography;
 using PortablePrimitives::Fdo.StandardCryptoProbe;
 using TestOs = TUnit.Core.Enums.OS;
+using RevocationVerdict = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath.RevocationVerdict;
 
 namespace Fdo.StandardCryptoProbe;
 
@@ -168,31 +169,7 @@ public sealed class PrivateChainTests
 
         Task<uint> online = Task.Run(() => FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Online),
             deadline.Token);
-        using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
-        {
-            await using var stream = new NetworkStream(peer);
-            var request = new byte[4096];
-            int length = 0;
-            do
-            {
-                if (length == request.Length)
-                {
-                    throw new InvalidDataException("The fixture CRL request exceeded its header limit.");
-                }
-
-                await stream.ReadExactlyAsync(request.AsMemory(length, 1), deadline.Token);
-                length++;
-            }
-            while (length < 4 || !request.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8));
-
-            var crlUri = new Uri(uri);
-            await Assert.That(Encoding.ASCII.GetString(request, 0, length)
-                .StartsWith($"GET {crlUri.AbsolutePath} HTTP/", StringComparison.Ordinal)).IsTrue();
-            byte[] headers = Encoding.ASCII.GetBytes(FormattableString.Invariant(
-                $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-crl\r\nContent-Length: {crl.Length}\r\n\r\n"));
-            await stream.WriteAsync(headers, deadline.Token);
-            await stream.WriteAsync(crl, deadline.Token);
-        }
+        await ServeCrlAsync(listener, new Uri(uri), crl, deadline.Token);
 
         const uint revokedError = 0x80092010; // CRYPT_E_REVOKED
         uint expected = revoked ? revokedError : 0U;
@@ -274,6 +251,99 @@ public sealed class PrivateChainTests
 
             await Assert.That(rejected).IsTrue();
         }
+    }
+
+    [Test]
+    [Arguments("good-leaf", 0, 4)]
+    [Arguments("revoked-leaf", 0, 3)]
+    [Arguments("revoked-issuer", 1, 3)]
+    [Arguments("wrong-issuer", 0, 0)]
+    [Arguments("expired", 0, 0)]
+    [Arguments("tampered", 0, 0)]
+    [Arguments("trailing-data", 0, 0)]
+    [TUnit.Core.RunOn(TestOs.Linux)]
+    public async Task LinuxOnlineFetchesCrlForExactDepthAndOfflineReusesOnlyVerifiedEvidence(
+        string scenario, int depth, int expected)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using RSA rootKey = RSA.Create(2048);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 root = Authority("CRL cache root", rootKey, 1)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuerUri = new Uri($"http://{listener.LocalEndpoint}/issuer.crl");
+        var leafUri = new Uri($"http://{listener.LocalEndpoint}/leaf.crl");
+        CertificateRequest intermediate = Authority("CRL cache issuer", issuerKey, 0);
+        intermediate.CertificateExtensions.Add(
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([issuerUri.AbsoluteUri]));
+        using X509Certificate2 publicIssuer = intermediate.Create(root, now.AddHours(-12), now.AddHours(12), [1]);
+        using X509Certificate2 issuer = publicIssuer.CopyWithPrivateKey(issuerKey);
+        var issuance = new CertificateRequest("CN=CRL cache Device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        issuance.CertificateExtensions.Add(
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([leafUri.AbsoluteUri]));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+
+        X509Certificate2 signer = depth == 1 || scenario == "wrong-issuer" ? root : issuer;
+        X509Certificate2 target = depth == 1 ? issuer : leaf;
+        byte[] response = BuildVoucherCrl(signer, target, now,
+            scenario.StartsWith("revoked-", StringComparison.Ordinal), scenario == "expired");
+        if (scenario == "tampered")
+        {
+            response[^1] ^= 1;
+        }
+        else if (scenario == "trailing-data")
+        {
+            response = [.. response, 0];
+        }
+
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData, issuer.RawData];
+        byte[] anchor = root.RawData;
+        using var status = new FdoLinuxRevocationStatus();
+        Task<RevocationVerdict> CheckAsync(int position, X509RevocationMode mode) =>
+            status.CheckCrlAsync(path, anchor, position, mode, TimeSpan.FromSeconds(8), deadline.Token);
+
+        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline)).IsEqualTo(RevocationVerdict.Invalid);
+        await Assert.That(listener.Pending()).IsFalse();
+        Task<RevocationVerdict> online = CheckAsync(depth, X509RevocationMode.Online);
+        await ServeCrlAsync(listener, depth == 1 ? issuerUri : leafUri, response, deadline.Token);
+        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo((RevocationVerdict)expected);
+        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline)).IsEqualTo((RevocationVerdict)expected);
+        await Assert.That(await CheckAsync(1 - depth, X509RevocationMode.Offline))
+            .IsEqualTo(RevocationVerdict.Invalid);
+        await Assert.That(await status.CheckOcspAsync(path, anchor, depth, X509RevocationMode.Offline,
+            TimeSpan.FromSeconds(8), deadline.Token)).IsEqualTo(RevocationVerdict.Invalid);
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    private static async Task ServeCrlAsync(
+        TcpListener listener, Uri uri, byte[] crl, CancellationToken cancellationToken)
+    {
+        using Socket peer = await listener.AcceptSocketAsync(cancellationToken);
+        await using var stream = new NetworkStream(peer);
+        var request = new byte[4096];
+        int length = 0;
+        do
+        {
+            if (length == request.Length)
+            {
+                throw new InvalidDataException("The fixture CRL request exceeded its header limit.");
+            }
+
+            await stream.ReadExactlyAsync(request.AsMemory(length, 1), cancellationToken);
+            length++;
+        }
+        while (length < 4 || !request.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8));
+
+        await Assert.That(Encoding.ASCII.GetString(request, 0, length)
+            .StartsWith($"GET {uri.PathAndQuery} HTTP/", StringComparison.Ordinal)).IsTrue();
+        byte[] headers = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-crl\r\nContent-Length: {crl.Length}\r\n\r\n"));
+        await stream.WriteAsync(headers, cancellationToken);
+        await stream.WriteAsync(crl, cancellationToken);
     }
 
     private static byte[] BuildVoucherCrl(
