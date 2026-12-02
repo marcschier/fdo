@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
                       Aliases="PortablePrimitives" />
     <ProjectReference Include="..\Fdo.StandardRuntimeProbe\Fdo.StandardRuntimeProbe.csproj" />
+    <Compile Include="..\Shared\OcspFixture.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCbcTests.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
     <Compile Include="..\Fdo.Tests\Cryptography\FdoDhTestGroups.cs" />

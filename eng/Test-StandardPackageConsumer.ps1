@@ -61,6 +61,7 @@ if ($GoPeer) {
     $recovery = Join-Path $work 'Recovery'
     New-Item -Path $recovery -ItemType Directory | Out-Null
     Copy-Item -Path (Join-Path $repo 'tests/Fdo.RecoveryProbe/*.cs') -Destination $recovery
+    Copy-Item -LiteralPath (Join-Path $repo 'tests/Shared/OcspFixture.cs') -Destination $work
     Copy-Item -LiteralPath (Join-Path $repo 'samples/Shared/ManufacturingFixture.cs') -Destination $work
     Copy-Item -LiteralPath (Join-Path $repo 'samples/Fdo.HttpLoopback/Program.cs') `
         -Destination (Join-Path $work 'HttpLoopback.cs')

@@ -12,6 +12,7 @@ using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.RecoveryProbe;
 using Fdo.Serialization;
+using Fdo.TestFixtures;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -35,6 +36,11 @@ internal static class VoucherRevocationProbe
         {
             await CheckVoucherAsync(revoked: false).ConfigureAwait(false);
             await CheckVoucherAsync(revoked: true).ConfigureAwait(false);
+            if (OperatingSystem.IsLinux())
+            {
+                await CheckVoucherAsync(revoked: false, useOcsp: true).ConfigureAwait(false);
+                await CheckVoucherAsync(revoked: true, useOcsp: true).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -46,14 +52,14 @@ internal static class VoucherRevocationProbe
         }
     }
 
-    private static async Task CheckVoucherAsync(bool revoked)
+    private static async Task CheckVoucherAsync(bool revoked, bool useOcsp = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using RSA issuerKey = RSA.Create(2048);
         using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        var ca = new CertificateRequest($"CN=Packed FDO CRL issuer {Guid.NewGuid():N}", issuerKey,
+        var ca = new CertificateRequest($"CN=Packed FDO revocation issuer {Guid.NewGuid():N}", issuerKey,
             HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
         ca.CertificateExtensions.Add(new X509KeyUsageExtension(
@@ -61,36 +67,74 @@ internal static class VoucherRevocationProbe
         using X509Certificate2 issuer = ca.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
 
         string path = $"/{Guid.NewGuid():N}.crl";
-        int requests = 0;
+        const string ocspPath = "/ocsp";
+        int crlRequests = 0;
+        int ocspRequests = 0;
         byte[]? crl = null;
+        byte[]? ocsp = null;
         await using WebApplication app = HttpReplacementProbe.CreateClearHttpServer();
-        app.MapGet(path, () =>
+        app.MapGet(path, IResult () =>
         {
-            Interlocked.Increment(ref requests);
+            Interlocked.Increment(ref crlRequests);
+            if (useOcsp)
+            {
+                return Results.NotFound();
+            }
+
             return Results.Bytes(Volatile.Read(ref crl)
                 ?? throw new InvalidOperationException("The fixture CRL has not been issued."), "application/pkix-crl");
         });
+        if (useOcsp)
+        {
+            app.MapGet($"{ocspPath}/{{**request}}", (string request) =>
+            {
+                if (request.Length == 0 || Volatile.Read(ref crlRequests) != 1)
+                {
+                    throw new InvalidOperationException("The fixture expected an OCSP GET after the missing CRL.");
+                }
+
+                Interlocked.Increment(ref ocspRequests);
+                return Results.Bytes(Volatile.Read(ref ocsp)
+                    ?? throw new InvalidOperationException("The fixture OCSP response has not been signed."),
+                    "application/ocsp-response");
+            });
+        }
+
         await app.StartAsync(timeout.Token).ConfigureAwait(false);
-        var endpoint = new Uri(new Uri(app.Urls.Single()), path);
+        var address = new Uri(app.Urls.Single());
 
         var issuance = new CertificateRequest("CN=Packed FDO Device", deviceKey, HashAlgorithmName.SHA256);
         issuance.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         issuance.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         issuance.CertificateExtensions.Add(
-            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([endpoint.AbsoluteUri]));
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([new Uri(address, path).AbsoluteUri]));
+        if (useOcsp)
+        {
+            issuance.CertificateExtensions.Add(OcspFixture.CreateOcspAccess(new Uri(address, ocspPath)));
+        }
+
         byte[] serial = [1, 2, 3];
         using X509Certificate2 leaf = issuance.Create(issuer.SubjectName,
             X509SignatureGenerator.CreateForRSA(issuerKey, RSASignaturePadding.Pkcs1),
             now.AddHours(-2), now.AddHours(2), serial);
-        var list = new CertificateRevocationListBuilder();
-        if (revoked)
+        string verdict = revoked ? "revoked" : "good";
+        if (useOcsp)
         {
-            list.AddEntry(serial, revocationTime: now.AddMinutes(-20), reason: X509RevocationReason.KeyCompromise);
+            Volatile.Write(ref ocsp, OcspFixture.WriteResponse(leaf, issuer, issuer, now, verdict, includeSigner: false));
+        }
+        else
+        {
+            var list = new CertificateRevocationListBuilder();
+            if (revoked)
+            {
+                list.AddEntry(serial, revocationTime: now.AddMinutes(-20), reason: X509RevocationReason.KeyCompromise);
+            }
+
+            Volatile.Write(ref crl, list.Build(issuer, BigInteger.One, now.AddHours(1), HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30)));
         }
 
-        Volatile.Write(ref crl, list.Build(issuer, BigInteger.One, now.AddHours(1), HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30)));
-
+        string evidence = useOcsp ? "OCSP after an HTTP 404 CRL" : "CRL";
         DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-trust-");
         try
         {
@@ -104,21 +148,25 @@ internal static class VoucherRevocationProbe
             ReadOnlyMemory<byte> manufacturerPublicKey = new FdoPublicKeyCodec().Encode(manufacturerKey);
 
             if (!TryAdmit(X509RevocationMode.NoCheck) || TryAdmit(X509RevocationMode.Offline) ||
-                Volatile.Read(ref requests) != 0)
+                !SawRequests(0, 0))
             {
                 throw new InvalidOperationException("The packed Owner did not honor cold offline or NoCheck policy.");
             }
 
-            if (TryAdmit(X509RevocationMode.Online) == revoked || Volatile.Read(ref requests) != 1)
+            int expectedOcsp = useOcsp ? 1 : 0;
+            if (TryAdmit(X509RevocationMode.Online) == revoked || !SawRequests(1, expectedOcsp))
             {
-                throw new InvalidOperationException("The packed Owner did not check the signed CRL online.");
+                throw new InvalidOperationException($"The packed Owner did not check signed {evidence} online.");
             }
 
             if (TryAdmit(X509RevocationMode.Offline) == revoked || !TryAdmit(X509RevocationMode.NoCheck) ||
-                Volatile.Read(ref requests) != 1)
+                !SawRequests(1, expectedOcsp))
             {
                 throw new InvalidOperationException("The packed Owner did not preserve the cached revocation verdict.");
             }
+
+            bool SawRequests(int expectedCrl, int expectedOcsp) =>
+                Volatile.Read(ref crlRequests) == expectedCrl && Volatile.Read(ref ocspRequests) == expectedOcsp;
 
             bool TryAdmit(X509RevocationMode mode)
             {
@@ -142,7 +190,7 @@ internal static class VoucherRevocationProbe
         }
 
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
-        string verdict = revoked ? "revoked" : "good";
-        Console.WriteLine($"Packed Standard Owner verified {verdict} CRL status online and reused it offline.");
+        Console.WriteLine($"Packed Standard Owner verified {verdict} status from {evidence}; " +
+            "warm Offline preserved the admission decision without network access.");
     }
 }
