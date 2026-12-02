@@ -2,7 +2,9 @@
 
 #if NETSTANDARD2_1
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -88,7 +90,13 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         byte[] response;
         if (source == Source.Crl)
         {
-            response = await _crlDownloader.DownloadCrlAsync(location, budget, cancellationToken).ConfigureAwait(false);
+            byte[] encoded = await _crlDownloader.DownloadCrlAsync(location, budget, cancellationToken)
+                .ConfigureAwait(false);
+            if (!TryDecodeCrl(encoded, out response))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Verdict.Invalid;
+            }
         }
         else
         {
@@ -117,6 +125,63 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         _ocspDownloader.Dispose();
         _crlDownloader.Dispose();
     }
+
+    private static bool TryDecodeCrl(byte[] response, out byte[] der)
+    {
+        if (response.Length > 0 && response[0] == 0x30)
+        {
+            der = response;
+            return true;
+        }
+
+        der = [];
+        ReadOnlySpan<byte> begin = "-----BEGIN X509 CRL-----"u8;
+        ReadOnlySpan<byte> end = "-----END X509 CRL-----"u8;
+        int first = 0;
+        int last = response.Length;
+        while (first < last && IsPemSpace(response[first]))
+        {
+            first++;
+        }
+
+        while (last > first && IsPemSpace(response[last - 1]))
+        {
+            last--;
+        }
+
+        ReadOnlySpan<byte> pem = response.AsSpan(first, last - first);
+        if (pem.Length <= begin.Length + end.Length + 2 || !pem.StartsWith(begin) || !pem.EndsWith(end))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> body = pem.Slice(begin.Length, pem.Length - begin.Length - end.Length);
+        if ((!body.StartsWith("\n"u8) && !body.StartsWith("\r\n"u8)) || body[body.Length - 1] != (byte)'\n')
+        {
+            return false;
+        }
+
+        // The download owns this buffer. Compact into the space before unread bytes.
+        int length = 0;
+        foreach (byte value in body)
+        {
+            if (!IsPemSpace(value))
+            {
+                response[length++] = value;
+            }
+        }
+
+        Span<byte> compact = response.AsSpan(0, length);
+        if (length == 0 || Base64.DecodeFromUtf8InPlace(compact, out int decoded) != OperationStatus.Done)
+        {
+            return false;
+        }
+
+        der = compact.Slice(0, decoded).ToArray();
+        return true;
+    }
+
+    private static bool IsPemSpace(byte value) => value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';
 
     private Entry? ReadCache((Source, string) key)
     {

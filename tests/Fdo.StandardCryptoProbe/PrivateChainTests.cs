@@ -265,6 +265,14 @@ public sealed class PrivateChainTests
     [Arguments("future-revoked", 0, 0, 0)]
     [Arguments("tampered", 0, 0, 0)]
     [Arguments("trailing-data", 0, 0, 0)]
+    [Arguments("pem-good", 0, 4, 4)]
+    [Arguments("pem-crlf", 0, 4, 4)]
+    [Arguments("pem-revoked", 1, 3, 3)]
+    [Arguments("pem-wrong-label", 0, 0, 0)]
+    [Arguments("pem-invalid-base64", 0, 0, 0)]
+    [Arguments("pem-trailing-text", 0, 0, 0)]
+    [Arguments("pem-trailing-der", 0, 0, 0)]
+    [Arguments("pem-two-blocks", 0, 0, 0)]
     [TUnit.Core.RunOn(TestOs.Linux)]
     public async Task LinuxOnlineFetchesCrlForExactDepthAndOfflineReusesOnlyVerifiedEvidence(
         string scenario, int depth, int expectedOnline, int expectedOffline)
@@ -303,6 +311,21 @@ public sealed class PrivateChainTests
         else if (scenario == "trailing-data")
         {
             response = [.. response, 0];
+        }
+
+        if (scenario.StartsWith("pem-", StringComparison.Ordinal))
+        {
+            string pem = PemEncoding.WriteString("X509 CRL", response);
+            response = Encoding.ASCII.GetBytes(scenario switch
+            {
+                "pem-crlf" => " \r\n" + pem.Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n\t",
+                "pem-wrong-label" => PemEncoding.WriteString("CERTIFICATE", response),
+                "pem-invalid-base64" => "-----BEGIN X509 CRL-----\n!@#$\n-----END X509 CRL-----",
+                "pem-trailing-text" => pem + "\nextra",
+                "pem-trailing-der" => PemEncoding.WriteString("X509 CRL", [.. response, 0]),
+                "pem-two-blocks" => pem + "\n" + pem,
+                _ => pem,
+            });
         }
 
         IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData, issuer.RawData];
