@@ -235,49 +235,6 @@ internal static class HttpReplacementProbe
                 throw new InvalidOperationException("The packed HTTP replacement did not reach the expected state.");
             }
 
-            private static async Task RequireRejectedProofAsync(
-                HttpRequest request, FdoHttpServerSession binding, ProofRejection rejection)
-            {
-                if (request.ContentLength is not (>= 1 and <= 256))
-                {
-                    throw new InvalidOperationException("The fixture expected a bounded FDO Device proof.");
-                }
-
-                byte[] proof = new byte[(int)request.ContentLength.Value];
-                await request.Body.ReadExactlyAsync(proof, request.HttpContext.RequestAborted).ConfigureAwait(false);
-                // The fixture's tagged proof ends in the definite-length ECDSA signature byte string.
-                byte[] body = rejection == ProofRejection.Malformed ? [0xf6] : proof;
-                if (rejection == ProofRejection.InvalidSignature)
-                {
-                    proof[^1] ^= 1;
-                }
-
-                FdoHttpServerRequest original = HttpLoopback.Program.CreateRequest(request);
-                using var stream = new MemoryStream(body, writable: false);
-                try
-                {
-                    _ = await binding.ProcessAsync(new FdoHttpServerRequest
-                    {
-                        Method = original.Method,
-                        Target = original.Target,
-                        AuthorizationValues = original.AuthorizationValues,
-                        ContentTypeValues = original.ContentTypeValues,
-                        ContentLength = body.Length,
-                        Body = stream,
-                    }, request.HttpContext.RequestAborted).ConfigureAwait(false);
-                }
-                catch (CborContentException) when (rejection == ProofRejection.Malformed)
-                {
-                    return;
-                }
-                catch (CryptographicException) when (rejection == ProofRejection.InvalidSignature)
-                {
-                    return;
-                }
-
-                throw new InvalidOperationException("The packed Owner returned a response to a rejected Device proof.");
-            }
-
             bool completed = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? credential);
             if (completed == dropDone2 || (completed &&
                 (credential is null || !MatchesCommit(credential, commit))))
@@ -302,6 +259,49 @@ internal static class HttpReplacementProbe
                 ? $"{label} lost Done2 without replay or releasing a credential."
                 : $"{label} authenticated Done2 and matched the Owner commit.");
         }
+    }
+
+    private static async Task RequireRejectedProofAsync(
+        HttpRequest request, FdoHttpServerSession binding, ProofRejection rejection)
+    {
+        if (request.ContentLength is not (>= 1 and <= 256))
+        {
+            throw new InvalidOperationException("The fixture expected a bounded FDO Device proof.");
+        }
+
+        byte[] proof = new byte[(int)request.ContentLength.Value];
+        await request.Body.ReadExactlyAsync(proof, request.HttpContext.RequestAborted).ConfigureAwait(false);
+        // The fixture's tagged proof ends in the definite-length ECDSA signature byte string.
+        byte[] body = rejection == ProofRejection.Malformed ? [0xf6] : proof;
+        if (rejection == ProofRejection.InvalidSignature)
+        {
+            proof[^1] ^= 1;
+        }
+
+        FdoHttpServerRequest original = HttpLoopback.Program.CreateRequest(request);
+        using var stream = new MemoryStream(body, writable: false);
+        try
+        {
+            _ = await binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = original.Method,
+                Target = original.Target,
+                AuthorizationValues = original.AuthorizationValues,
+                ContentTypeValues = original.ContentTypeValues,
+                ContentLength = body.Length,
+                Body = stream,
+            }, request.HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (CborContentException) when (rejection == ProofRejection.Malformed)
+        {
+            return;
+        }
+        catch (CryptographicException) when (rejection == ProofRejection.InvalidSignature)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("The packed Owner returned a response to a rejected Device proof.");
     }
 
     private static async Task<(string Exchange, int Cipher)> ReadOfferAsync(HttpRequest request)
