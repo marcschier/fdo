@@ -462,6 +462,15 @@ response without a next-update time or older than the four-day cache window
 was not eligible for caching. This checks verification and cache admission
 criteria only; it does not fetch or cache responses.
 
+The [Linux revocation request run][standard-linux-revocation-requests]
+verified selection of HTTP CRL distribution points and OCSP responders
+without treating `caIssuers` as a revocation endpoint. The Standard
+encoder produces a nonce-free OCSP GET with one DER certificate
+identifier. Tests decoded the request and checked both issuer hashes
+and the exact certificate serial. They also checked that endpoint
+selection skips URLs with credentials or fragments and that the GET
+retains the responder authority and query. No request was sent.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -762,6 +771,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46815729420/job/143236757371
 [standard-linux-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46816562336
 [standard-linux-voucher-ocsp]: https://github.com/marcschier/fdo/actions/runs/46817499502
+[standard-linux-revocation-requests]: https://github.com/marcschier/fdo/actions/runs/46818046227
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
