@@ -241,7 +241,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
-      sha256: ${{ steps.build.outputs.sha256 }}
+      sha256-x64: ${{ steps.build.outputs.sha256-x64 }}
+      sha256-arm64: ${{ steps.build.outputs.sha256-arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -254,24 +255,36 @@ jobs:
         id: build
         env:
           GOOS: windows
-          GOARCH: amd64
         run: |
-          bash interop/build-go-peer-v11.sh "$RUNNER_TEMP/fdo-go-peer.exe"
-          digest=$(sha256sum "$RUNNER_TEMP/fdo-go-peer.exe")
-          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+          for architecture in x64 arm64; do
+            goarch="$architecture"
+            if [[ "$architecture" == x64 ]]; then goarch=amd64; fi
+            peer="$RUNNER_TEMP/fdo-go-peer-$architecture.exe"
+            GOARCH="$goarch" bash interop/build-go-peer-v11.sh "$peer"
+            digest=$(sha256sum "$peer")
+            echo "sha256-$architecture=${digest%% *}" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
         with:
           name: fdo-test-windows-go-peer
-          path: ${{ runner.temp }}/fdo-go-peer.exe
+          path: ${{ runner.temp }}/fdo-go-peer-*.exe
           if-no-files-found: error
           retention-days: 7
 
   standard-windows-dh-go-peer:
-    name: Verify the test-only Windows DH Owner with the upstream Go Device
+    name: Verify the test-only Windows DH Owner with the upstream Go Device (${{ matrix.architecture }})
     needs: standard-windows-dh-go-build
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,17 +303,30 @@ jobs:
       - name: Run both loopback FDO 1.1 DH exchanges without packing a library
         shell: pwsh
         env:
-          EXPECTED_GO_SHA256: ${{ needs.standard-windows-dh-go-build.outputs.sha256 }}
+          EXPECTED_GO_SHA256: ${{ needs.standard-windows-dh-go-build.outputs[format('sha256-{0}', matrix.architecture)] }}
+          FDO_WINDOWS_DH_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $peer = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fdo-windows-go-input/fdo-go-peer.exe')
+          $arch = $env:FDO_WINDOWS_DH_ARCHITECTURE
+          $peer = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "fdo-windows-go-input/fdo-go-peer-$arch.exe")
           $digest = (Get-FileHash -LiteralPath $peer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($env:EXPECTED_GO_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or $digest -cne $env:EXPECTED_GO_SHA256) {
             throw 'The downloaded Go probe differs from the pinned-source build.'
           }
+          $stream = $peer.OpenRead()
+          try {
+            $image = [Reflection.PortableExecutable.PEReader]::new(
+              $stream, [Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
+            try {
+              $machine = if ($arch -eq 'x64') { 'Amd64' } else { 'Arm64' }
+              if ($image.PEHeaders.CoffHeader.Machine.ToString() -cne $machine) {
+                throw "The Go peer is not a native Windows $arch executable."
+              }
+            } finally { $image.Dispose() }
+          } finally { $stream.Dispose() }
           $env:FDO_WINDOWS_GO_PEER = $peer.FullName
           $env:FDO_STANDARD_SYMCRYPT_PROVIDER = ./eng/Get-WindowsSymCryptProbe.ps1 `
-            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe')
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe') -Architecture $arch
           $source = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
           ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $source
           $output = Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer'

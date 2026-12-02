@@ -6,6 +6,9 @@ using System.Formats.Cbor;
 using System.IO;
 #endif
 using System.Linq;
+#if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
+using System.Runtime.InteropServices;
+#endif
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -33,9 +36,13 @@ internal static partial class Program
         using FileStream asset = File.OpenRead(assembly.Location);
         string actual = Convert.ToHexString(SHA256.HashData(asset));
 #if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
-        if (!OperatingSystem.IsWindows() || assembly.GetName().Name != "Fdo.WindowsDhPrototype")
+        string architecture = RuntimeInformation.ProcessArchitecture.ToString();
+        string? expectedArchitecture = Environment.GetEnvironmentVariable("FDO_WINDOWS_DH_ARCHITECTURE");
+        if (!OperatingSystem.IsWindows() || assembly.GetName().Name != "Fdo.WindowsDhPrototype" ||
+            !string.Equals(architecture, expectedArchitecture, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("The Windows peer requires the separate Standard DH prototype.");
+            throw new InvalidOperationException(
+                "The Windows peer requires the separate Standard DH prototype on the requested architecture.");
         }
 #endif
         if (Environment.Version.Major != 8 || !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
@@ -44,7 +51,7 @@ internal static partial class Program
         }
 
 #if FDO_WINDOWS_SYMCRYPT_WIRE_PEER
-        Console.WriteLine($"Loaded test-only Windows DH prototype: {actual}");
+        Console.WriteLine($"Loaded test-only Windows {architecture} DH prototype: {actual}");
 #else
         Console.WriteLine($"Loaded packed netstandard2.1/Fdo.dll: {actual}");
 #endif
