@@ -20,6 +20,12 @@ rendezvous instructions in this mode. Pass `--fdo11-to1` instead to query
 the same loopback server and check its untrusted HTTP redirect. This mode
 does not follow the redirect or start TO2.
 
+The `diagnose_standard_package` CI dispatch also restores the exact
+diagnostic archive in a standalone .NET 8 probe. It checks the loaded
+`netstandard2.1/Fdo.dll` hash inside the peer container before running
+the four reverse RSA-OAEP and finite-field DH replacement cases. The Go
+source and revision are unchanged.
+
 Pass `--fdo11-di-reverse` to run version-101 Device Initialize with the
 unmodified Go Device and .NET Manufacturer. The fixture verifies the Device's
 P-256 CSR and confirms voucher retention and `DI.Done` handoff. It then

@@ -97,7 +97,10 @@ at an approved IP and checks that losing `Done2` does not release a
 completed credential or replay `Done`. The Linux consumer also checks
 the `DHKEXid14` and `DHKEXid15` offers on the wire and completes
 replacement with RSA-PSS initial Owner keys.
-The diagnostic artifact cannot be used for staging or publication.
+A separate Linux .NET 8 job restores the same archive and runs the
+pinned upstream Go Device against the packed Owner for both RSA-OAEP
+sizes and both finite-field DH groups. The diagnostic artifact cannot
+be used for staging or publication.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.

@@ -722,6 +722,15 @@ exercises the packed Linux OpenSSL DH path with two FDO roles from the
 same library. It does not qualify an independent RSA-PSS peer or
 Windows DH.
 
+The [packed upstream peer run][standard-packed-go-peer] used the same
+diagnostic package as the Windows and Linux .NET 8 consumers. A separate
+.NET 8 probe verified the loaded Standard DLL by SHA-256 inside the
+network-isolated peer container. The unchanged Go Device at the pinned
+revision completed FDO 1.1 DI and protected replacement with the packed
+.NET Owner for `ASYMKEX2048`, `ASYMKEX3072`, `DHKEXid14`, and
+`DHKEXid15`. This qualifies those RSA2048RESTR and RSAPKCS exchanges on
+Linux x64; it does not qualify RSA-PSS with the independent peer.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -980,6 +989,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
+[standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
