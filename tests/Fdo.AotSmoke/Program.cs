@@ -33,6 +33,12 @@ internal sealed record RecordedRequest(
 internal static partial class Program
 {
     private const ushort MaxMessageSize = 8192;
+    private static readonly SmokeScenario DefaultEnrollment =
+        new("ecdh256-a128gcm", FdoPairedKeyExchangeSuite.Ecdh256, FdoPairedCipherSuite.A128Gcm, OwnerKeyKind.P256);
+
+#if NET8_0
+    internal static Task<string> RunStandardPackageScenarioAsync() => RunAsync(DefaultEnrollment);
+#endif
 
     public static async Task<int> Main(string[] args)
     {
@@ -77,7 +83,7 @@ internal static partial class Program
 
     private static readonly SmokeScenario[] Scenarios =
     [
-        new("ecdh256-a128gcm", FdoPairedKeyExchangeSuite.Ecdh256, FdoPairedCipherSuite.A128Gcm, OwnerKeyKind.P256),
+        DefaultEnrollment,
         new("ecdh256-ctr128", FdoPairedKeyExchangeSuite.Ecdh256, FdoPairedCipherSuite.AesCtr128HmacSha256, OwnerKeyKind.P256),
         new("ecdh384-ctr256", FdoPairedKeyExchangeSuite.Ecdh384, FdoPairedCipherSuite.AesCtr256HmacSha384, OwnerKeyKind.P384),
         new("ecdh256-cbc128", FdoPairedKeyExchangeSuite.Ecdh256, FdoPairedCipherSuite.AesCbc128HmacSha256, OwnerKeyKind.P256),
@@ -675,7 +681,11 @@ internal static partial class Program
             Require(enrollment.Certificate.Span.SequenceEqual(IssuedCertificate.RawData) &&
                 enrollment.CertificateSigningRequest.Span.SequenceEqual(CertificateSigningRequest),
                 "The enrollment certificate or request is unexpected.");
+#if NET8_0
+            using var certificate = new X509Certificate2(enrollment.Certificate.Span);
+#else
             using X509Certificate2 certificate = X509CertificateLoader.LoadCertificate(enrollment.Certificate.Span);
+#endif
             using var chain = new X509Chain();
             chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             chain.ChainPolicy.CustomTrustStore.Add(RootCertificate);

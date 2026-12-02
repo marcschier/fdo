@@ -33,8 +33,9 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
         ReadOnlySpan<byte> sessionKey,
         int maxEncodedBytes = ushort.MaxValue,
         int maxDepth = 32,
-        int maxItems = ushort.MaxValue)
-        : this(role, suite, sessionKey, maxEncodedBytes, maxDepth, maxItems, MaximumIvs)
+        int maxItems = ushort.MaxValue,
+        bool ownerSendsFirst = false)
+        : this(role, suite, sessionKey, maxEncodedBytes, maxDepth, maxItems, MaximumIvs, ownerSendsFirst)
     {
     }
 
@@ -45,12 +46,13 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
         int maxEncodedBytes,
         int maxDepth,
         int maxItems,
-        int maxIvs)
+        int maxIvs,
+        bool ownerSendsFirst = false)
     {
         _expectSend = role switch
         {
-            FdoTo2PairedRole.Device => true,
-            FdoTo2PairedRole.Owner => false,
+            FdoTo2PairedRole.Device => !ownerSendsFirst,
+            FdoTo2PairedRole.Owner => ownerSendsFirst,
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         };
         if (!FdoTo2CipherSuites.IsAesCbc(suite))
@@ -64,7 +66,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
             throw new ArgumentException("The session key length does not match the selected suite.", nameof(sessionKey));
         }
 
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxIvs);
+        FdoGuard.ThrowIfNegativeOrZero(maxIvs);
         if (!FdoAesCbc.IsSupported)
         {
             throw new PlatformNotSupportedException("AES-CBC is not available on this platform.");
@@ -86,7 +88,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             bool completed = false;
             try
             {
@@ -95,7 +97,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
                     throw new InvalidOperationException("The paired TO2 channel is awaiting a message.");
                 }
 
-                byte[] iv = RandomNumberGenerator.GetBytes(FdoAesCbc.BlockSize);
+                byte[] iv = FdoRandom.GetBytes(FdoAesCbc.BlockSize);
                 ReserveIv(iv);
                 ReadOnlyMemory<byte> result = _codec.Encrypt(
                     _suite, _verificationKey, _encryptionKey, iv, encodedPlaintext);
@@ -118,7 +120,7 @@ internal sealed class FdoTo2PairedCbcEtmChannel : IFdoTo2PairedChannel
     {
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_closed, this);
+            FdoGuard.ThrowIfDisposed(_closed, this);
             byte[]? plaintext = null;
             bool completed = false;
             try

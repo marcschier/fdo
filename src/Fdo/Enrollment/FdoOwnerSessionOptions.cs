@@ -80,6 +80,31 @@ public enum FdoPairedCipherSuite
 /// <summary>Message types supported by the paired FDO 2.0 TO2 Owner.</summary>
 public enum FdoTo2MessageType : ushort
 {
+    /// <summary>FDO 1.1 Device hello and suite selection.</summary>
+    HelloDevice11 = 60,
+    /// <summary>FDO 1.1 Owner proof and voucher header.</summary>
+    ProveOVHdr11 = 61,
+    /// <summary>FDO 1.1 request for the next voucher entry.</summary>
+    GetOVNextEntry11 = 62,
+    /// <summary>FDO 1.1 voucher entry response.</summary>
+    OVNextEntry11 = 63,
+    /// <summary>FDO 1.1 Device attestation and key exchange.</summary>
+    ProveDevice11 = 64,
+    /// <summary>FDO 1.1 protected credential setup.</summary>
+    SetupDevice11 = 65,
+    /// <summary>FDO 1.1 Device ServiceInfo readiness.</summary>
+    DeviceServiceInfoReady11 = 66,
+    /// <summary>FDO 1.1 Owner ServiceInfo readiness.</summary>
+    OwnerServiceInfoReady11 = 67,
+    /// <summary>FDO 1.1 Device ServiceInfo.</summary>
+    DeviceServiceInfo11 = 68,
+    /// <summary>FDO 1.1 Owner ServiceInfo.</summary>
+    OwnerServiceInfo11 = 69,
+    /// <summary>FDO 1.1 Device completion.</summary>
+    Done11 = 70,
+    /// <summary>FDO 1.1 Owner acknowledgment.</summary>
+    Done2 = 71,
+
     /// <summary>Device version and capability probe.</summary>
     HelloDeviceProbe = 80,
 

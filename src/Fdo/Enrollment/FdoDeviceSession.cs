@@ -56,16 +56,21 @@ public sealed class FdoDeviceSession : IDisposable
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceSession(FdoDeviceSessionOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
-        ArgumentNullException.ThrowIfNull(options.Metadata);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Os);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Architecture);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Version);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Device);
-        ArgumentNullException.ThrowIfNull(options.Metadata.Separator);
-        ArgumentNullException.ThrowIfNull(options.Metadata.BinaryFormats);
-        ArgumentNullException.ThrowIfNull(options.EnrollmentHandler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
+        FdoGuard.ThrowIfNull(options.Metadata);
+        FdoGuard.ThrowIfNull(options.Metadata.Os);
+        FdoGuard.ThrowIfNull(options.Metadata.Architecture);
+        FdoGuard.ThrowIfNull(options.Metadata.Version);
+        FdoGuard.ThrowIfNull(options.Metadata.Device);
+        FdoGuard.ThrowIfNull(options.Metadata.Separator);
+        FdoGuard.ThrowIfNull(options.Metadata.BinaryFormats);
+        FdoGuard.ThrowIfNull(options.EnrollmentHandler);
+        if (options.RendezvousResult is { ProtocolVersion: not 200 })
+        {
+            throw new NotSupportedException("The selected TO2 role requires an FDO 2.0 rendezvous result.");
+        }
+
         if (options.AllowRendezvousBypass == (options.RendezvousResult is not null) ||
             (!options.AllowCredentialReuse && options.ReplacementHandler is null) ||
             !options.UseProvisionalPairedProfile)
@@ -305,9 +310,9 @@ public sealed class FdoDeviceSession : IDisposable
         IFdoDeviceTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         int previous = Interlocked.CompareExchange(ref _state, Running, Ready);
-        ObjectDisposedException.ThrowIf(previous == Disposed, this);
+        FdoGuard.ThrowIfDisposed(previous == Disposed, this);
         if (previous != Ready)
         {
             throw new InvalidOperationException("The Device session has already been started.");
@@ -378,7 +383,7 @@ public sealed class FdoDeviceSession : IDisposable
         ReadOnlyMemory<byte> probe = initial.EncodeProbe(new FdoTo2InitialCodec.Probe(
             new byte[] { capabilities }, Array.Empty<string>(), device.Guid,
             device.MaxMessageSize, new long[] { (long)FdoHashAlgorithm.Sha256 },
-            RandomNumberGenerator.GetBytes(16)));
+            FdoRandom.GetBytes(16)));
         ReadOnlyMemory<byte> ack = await ExchangeAsync(
             transport, FdoMessageTypes.TO2HelloDeviceProbe, probe,
             FdoMessageTypes.TO2HelloDeviceAck20, ushort.MaxValue, device.MaxMessageSize, cancellationToken)
@@ -397,7 +402,7 @@ public sealed class FdoDeviceSession : IDisposable
 
         using IFdoPairedKeyExchange deviceExchange =
             FdoPairedProtocol.CreateDeviceExchange(device.Exchange, device.ProvisionedAsymOwnerKey);
-        byte[] ownerNonce = RandomNumberGenerator.GetBytes(16);
+        byte[] ownerNonce = FdoRandom.GetBytes(16);
         ReadOnlyMemory<byte> deviceProof = new FdoTo2DeviceProofCodec().Sign(
             probe, ack, device.Exchange, device.Cipher,
             deviceExchange.ExportParameter(), ownerNonce, device.AttestationKey);
@@ -599,7 +604,7 @@ public sealed class FdoDeviceSession : IDisposable
     {
         var info = new FdoTo2ServiceInfoCodec();
         var serviceInfo = new FdoServiceInfoCodec();
-        byte[] setupNonce = RandomNumberGenerator.GetBytes(16);
+        byte[] setupNonce = FdoRandom.GetBytes(16);
         ReadOnlyMemory<byte> ready = info.EncodeDeviceReady(device.MaxOwnerServiceInfoSize, setupNonce);
         byte[] receivedSetup = await ExchangeProtectedAsync(
             transport, FdoMessageTypes.TO2DeviceServiceInfoRdy20, ready,
@@ -922,7 +927,7 @@ public sealed class FdoDeviceSession : IDisposable
         FdoOwnerResponse response = await transport.SendAsync(
             200, (FdoTo2MessageType)requestType, requestBody.ToArray(), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(response);
+        FdoGuard.ThrowIfNull(response);
         if (channel is not null && response.ProtocolVersion == 200 &&
             response.MessageType == FdoTo2MessageType.Error)
         {

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.0-preview (unreleased)
+
+- Add opt-in FDO 1.1 Device Initialize, voucher transfer and signed return,
+  TO0 registration, TO1 discovery, and protected TO2 reuse and replacement.
+  FDO 2.0 remains the default.
+- Add version-101 TCP and TLS bindings, bounded authenticated ServiceInfo
+  with host-defined handlers, and phase-aware Error reporting.
+- Add RSA Owner certificate-chain validation and RSA-PSS ownership over
+  supported finite-field DH. RSA-PSS keys are not used for OAEP.
+- Add opt-in FDO 1.1 DH14/15 on Windows x64 and ARM64 in the Standard asset
+  using host-provisioned SymCrypt. No native DLL is bundled or downloaded.
+- Decode compressed P-256 and P-384 COSE EC2 Owner keys in FDO 1.1
+  without rewriting the signed voucher bytes.
+- Qualify replacement recovery across process restarts. A completed
+  credential is available for resale only with a persisted authenticated
+  Done2. Hosts still own durable storage and recovery policy.
+- Separate release qualification, GitHub Packages staging, and NuGet.org
+  promotion. The release requires all three signed assemblies and proof
+  that .NET 8 loads the exact packed Standard assembly.
+
+See the [FDO 1.1 coverage matrix](docs/Fdo11Coverage.md) for verified paths
+and remaining release blockers. The Standard asset is not enabled. This
+entry describes unreleased changes.
+
 ## 0.1.0-preview
 
 - Add paired FDO 2.0 Device Initialize, voucher transfer, and direct and

@@ -6,17 +6,538 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      diagnose_standard:
+        description: Diagnose the Standard production compile and run isolated .NET 8 tests
+        type: boolean
+        default: false
+      diagnose_standard_package:
+        description: Pack a diagnostic-only Standard candidate and run isolated Linux and Windows .NET 8 consumers
+        type: boolean
+        default: false
+      diagnose_epid:
+        description: Run the pinned EPID 1.1 verifier's SDK-format vectors without building Fdo
+        type: boolean
+        default: false
+      qualify_release_candidate:
+        description: Require all three assets and run the standalone .NET 8 package consumer
+        type: boolean
+        default: false
+      preflight_release_version:
+        description: Check only whether this exact release version is available
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ inputs.preflight_release_version && '-release-preflight' || inputs.diagnose_standard_package && '-standard-package-diagnostics' || inputs.diagnose_standard && '-standard-diagnostics' || '' }}
   cancel-in-progress: true
 
 jobs:
+  release-preflight:
+    name: Check release version availability
+    if: github.event_name == 'workflow_dispatch' && inputs.preflight_release_version
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/release-version.yml
+    with:
+      version: ${{ inputs.preflight_release_version }}
+
+  standard-diagnostics:
+    name: .NET Standard compile diagnostics (no packaging)
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
+      - name: Report errors against the Standard reference contract
+        run: >-
+          dotnet build src/Fdo/Fdo.csproj -c Release
+          -p:TargetFrameworks=netstandard2.1
+          -p:IsAotCompatible=false
+          -p:EnablePackageValidation=false
+          -p:IsPackable=false
+
+  standard-crypto-diagnostics:
+    name: .NET Standard crypto probe (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - name: Run crypto and transport probes compiled against Standard on .NET 8
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'fdo-standard-crypto.txt'
+          $env:FDO_STANDARD_CRYPTO_REPORT = $report
+          $properties = @()
+          if (!$IsMacOS) {
+            $properties += '-p:FdoRunStandardEcdhTests=true'
+          }
+          if ($IsLinux) {
+            $properties += '-p:FdoUseCheckedInDh=true'
+          }
+          if ($IsWindows) {
+            $dhSource = Join-Path $env:RUNNER_TEMP 'FdoDhKeyExchange.Probe.cs'
+            # The runner image installs its checksum-verified OpenSSL under Program Files.
+            $openssl = Get-Item -LiteralPath (Join-Path $env:ProgramFiles 'OpenSSL/bin/libcrypto-3-x64.dll')
+            $binaryVersion = $openssl.VersionInfo.ProductVersion
+            if ($binaryVersion -notmatch '^3\.') {
+              throw "Expected the runner's OpenSSL 3 binary; got '$binaryVersion'."
+            }
+            Write-Host "Windows DH provider: $($openssl.FullName), $binaryVersion"
+            Get-FileHash -LiteralPath $openssl.FullName -Algorithm SHA256 | Format-List
+            $env:FDO_STANDARD_DH_PROVIDER = $openssl.FullName
+            $ssl = Get-Item -LiteralPath (Join-Path $openssl.DirectoryName 'libssl-3-x64.dll')
+            if ($ssl.VersionInfo.ProductVersion -ne $binaryVersion) {
+              throw 'The runner libssl and libcrypto versions do not match.'
+            }
+            Write-Host "Windows TLS provider: $($ssl.FullName), $binaryVersion"
+            Get-FileHash -LiteralPath $ssl.FullName -Algorithm SHA256 | Format-List
+            $env:FDO_STANDARD_TLS_PROVIDER = $ssl.FullName
+            $env:FDO_STANDARD_TLS_TEST_SERVER = (Get-Item -LiteralPath `
+              (Join-Path $openssl.DirectoryName 'openssl.exe')).FullName
+            $tlsSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTls.Probe.cs'
+            $chainSource = Join-Path $env:RUNNER_TEMP 'WindowsOpenSslTlsChain.Probe.cs'
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Tls -OutputPath $tlsSource `
+              -WindowsOpenSslLibrary $openssl.FullName -WindowsOpenSslTlsLibrary $ssl.FullName
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive TlsChain -OutputPath $chainSource `
+              -WindowsOpenSslLibrary $openssl.FullName
+            $properties += "-p:FdoWindowsTlsProbeSource=$tlsSource"
+            $properties += "-p:FdoWindowsTlsChainProbeSource=$chainSource"
+            ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource `
+              -WindowsOpenSslLibrary $openssl.FullName
+            $properties += "-p:FdoPortableDhProbeSource=$dhSource"
+            $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+              -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-dh-probe')
+            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+            $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
+            $properties += '-p:FdoWindowsSymCryptProbe=true'
+          }
+          dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath $report -ErrorAction Stop
+          Get-Content -LiteralPath "$report.bc" -ErrorAction Stop
+          if (!$IsMacOS) {
+            Get-Content -LiteralPath "$report.ecdh" -ErrorAction Stop
+          }
+          if ($IsWindows) {
+            Get-Content -LiteralPath "$report.dh14", "$report.dh15" -ErrorAction Stop
+          }
+          if ($IsWindows -or $IsLinux) {
+            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f net11.0 `
+              -p:FdoNativeTransportProbe=true @properties `
+              --treenode-filter '/*/*/*/*OverStandardNativeTls'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ($IsWindows) {
+            dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Check the hosted OpenSSL DH provider
+        if: runner.os != 'Windows'
+        shell: pwsh
+        run: |
+          if ($IsMacOS) {
+            $prefix = brew --prefix openssl@3
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $openssl = Join-Path $prefix 'bin/openssl'
+          } else {
+            $openssl = (Get-Command openssl -CommandType Application | Select-Object -First 1).Source
+          }
+          ./eng/Test-OpenSslDhCandidate.ps1 -OpenSsl $openssl `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-openssl-dh')
+          exit 0
+
+  standard-dh-arm64-diagnostic:
+    name: Verify the test-only Windows ARM64 DH prototype
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - name: Run both DH groups in the separate Standard prototype
+        shell: pwsh
+        run: |
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-arm64-probe') -Architecture arm64
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
+          dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  epid-diagnostics:
+    name: Historical EPID framing and Intel SDK vectors
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_epid
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check historical FDO negotiation layouts without running the verifier
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/epid-verification-service-v1.1.9.tar.gz"
+          curl --fail --silent --show-error --location --proto-redir '=https' --max-time 60 \
+            'https://github.com/fido-device-onboard/release-fidoiot/releases/download/v1.1.9/epid-verification-service-v1.1.9.tar.gz' \
+            --output "$archive"
+          python3 eng/Test-EpidNegotiationArchive.py "$archive" "$RUNNER_TEMP/epid-sdk-fixture"
+      - name: Compare the historical X.509 and SDK group public keys
+        shell: pwsh
+        run: ./eng/Test-EpidGroupCertificate.ps1 -FixtureDirectory (Join-Path $env:RUNNER_TEMP 'epid-sdk-fixture')
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Intel-EPID-SDK/epid-sdk
+          ref: ceb0a9e77b01b5e9c67619aeddae7b42dad71134 # v8.0.0
+          path: epid-sdk
+          persist-credentials: false
+      - name: Build and verify the upstream EPID 1.1 vector cases
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'epid-sdk-build'
+          $results = Join-Path $build 'verification.xml'
+          # GCC now warns about the mismatched array bounds in the archived IPP declaration.
+          cmake -S epid-sdk -B $build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            -DCMAKE_C_FLAGS=-Wno-error=array-parameter
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --target verifier_test verifier epid_util --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tests = @(
+            'VerifyAcceptsSigWithBaseNameAllRl'
+            'VerifyRejectsSigWithMismatchedMsg'
+            'VerifyRejectsFromGroupRlSingleEntry'
+            'VerifyRejectsSigFromPrivRlSingleEntry'
+            'VerifyRejectsSigFromSigRlSingleEntry'
+          )
+          $filter = ($tests | ForEach-Object { "Epid11VerifierTest.$_" }) -join ':'
+          & (Join-Path $build 'epid/verifier/verifier_test') "--gtest_filter=$filter" "--gtest_output=xml:$results"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -LiteralPath $results -Raw
+          $ran = @($report.SelectNodes('//testcase[@classname="Epid11VerifierTest"][@status="run"]'))
+          if ($ran.Count -ne $tests.Count -or (Compare-Object $tests @($ran.name))) {
+            throw 'Not all named EPID 1.1 SDK cases ran.'
+          }
+      - name: Check that the SDK admits the historical group and raw list
+        shell: bash
+        run: |
+          build="$RUNNER_TEMP/epid-sdk-build"
+          fixture="$RUNNER_TEMP/epid-sdk-fixture"
+          cc -std=c99 -Wall -Wextra -Werror -Iepid-sdk/epid/defs/include -Iepid-sdk/epid/verifier/include \
+            -Iepid-sdk/epid/util/include eng/Test-EpidHistoricalInputs.c "$build/epid/verifier/libverifier.a" \
+            "$build/epid/util/libepid_util.a" \
+            "$build/epid/internal/common/libcommon.a" "$build/epid/internal/ippmath/libipp_math.a" \
+            "$build/ext/ipp-crypto/libipp-crypto.a" -lm -o "$build/historical-inputs"
+          "$build/historical-inputs" "$fixture/pubkey" "$fixture/sigrl" "$fixture/sigrl.signed" \
+            "$fixture/pubkey.crt.bin" epid-sdk/example/data/cacert.bin epid-sdk/example/data/pubkey.bin
+
+  standard-windows-dh-go-build:
+    name: Build the pinned upstream Go Device for the Windows DH probe
+    needs: [standard-diagnostic-package, release-artifact]
+    if: >-
+      !cancelled() &&
+      ((needs.standard-diagnostic-package.result == 'success' && needs.release-artifact.result == 'skipped') ||
+       (needs.release-artifact.result == 'success' && needs.standard-diagnostic-package.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256-x64: ${{ steps.build.outputs.sha256-x64 }}
+      sha256-arm64: ${{ steps.build.outputs.sha256-arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Cross-build the pinned peer with its unused TPM CLI hook disabled
+        id: build
+        env:
+          GOOS: windows
+        run: |
+          for architecture in x64 arm64; do
+            goarch="$architecture"
+            if [[ "$architecture" == x64 ]]; then goarch=amd64; fi
+            peer="$RUNNER_TEMP/fdo-go-peer-$architecture.exe"
+            GOARCH="$goarch" bash interop/build-go-peer-v11.sh "$peer"
+            digest=$(sha256sum "$peer")
+            echo "sha256-$architecture=${digest%% *}" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: fdo-test-windows-go-peer
+          path: ${{ runner.temp }}/fdo-go-peer-*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  standard-windows-dh-go-peer:
+    name: Verify the packed Windows DH Owner with the upstream Go Device (${{ matrix.architecture }})
+    needs: [standard-windows-dh-go-build, standard-diagnostic-package, release-artifact]
+    if: >-
+      !cancelled() && needs.standard-windows-dh-go-build.result == 'success' &&
+      ((needs.standard-diagnostic-package.result == 'success' && needs.release-artifact.result == 'skipped') ||
+       (needs.release-artifact.result == 'success' && needs.standard-diagnostic-package.result == 'skipped'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.standard-windows-dh-go-build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/fdo-windows-go-input
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact-id || needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/packed-standard
+          digest-mismatch: error
+      - name: Run both loopback FDO 1.1 DH exchanges with the exact packed DLL
+        shell: pwsh
+        env:
+          EXPECTED_GO_SHA256: ${{ needs.standard-windows-dh-go-build.outputs[format('sha256-{0}', matrix.architecture)] }}
+          EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 || needs.standard-diagnostic-package.outputs.package-sha256 }}
+          FDO_WINDOWS_DH_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = $env:FDO_WINDOWS_DH_ARCHITECTURE
+          $peer = Get-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "fdo-windows-go-input/fdo-go-peer-$arch.exe")
+          $digest = (Get-FileHash -LiteralPath $peer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($env:EXPECTED_GO_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or $digest -cne $env:EXPECTED_GO_SHA256) {
+            throw 'The downloaded Go probe differs from the pinned-source build.'
+          }
+          $stream = $peer.OpenRead()
+          try {
+            $image = [Reflection.PortableExecutable.PEReader]::new(
+              $stream, [Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)
+            try {
+              $machine = if ($arch -eq 'x64') { 'Amd64' } else { 'Arm64' }
+              if ($image.PEHeaders.CoffHeader.Machine.ToString() -cne $machine) {
+                throw "The Go peer is not a native Windows $arch executable."
+              }
+            } finally { $image.Dispose() }
+          } finally { $stream.Dispose() }
+          $env:FDO_WINDOWS_GO_PEER = $peer.FullName
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-go-probe') -Architecture $arch
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
+          $packages = @(Get-ChildItem -LiteralPath bin/packed-standard -File -Filter 'Fdo.*.nupkg')
+          if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
+              (Get-FileHash -LiteralPath $packages[0].FullName).Hash.ToLowerInvariant() -cne
+                $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded Fdo package differs from the Linux-tested package.'
+          }
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $packages[0].FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-windows-dh-peer') -GoPeer
+
+  standard-diagnostic-package:
+    name: Build and verify the diagnostic Standard package on Linux .NET 8
+    if: >-
+      github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') &&
+      !inputs.preflight_release_version && inputs.diagnose_standard_package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      package-sha256: ${{ steps.pack.outputs.sha256 }}
+      package-version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.404
+            11.0.100
+      - name: Pack a non-release version and test only its restored Standard asset
+        id: pack
+        shell: pwsh
+        run: |
+          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages -p:FdoEnableStandardDiagnostic=true
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $packages = @(Get-ChildItem -LiteralPath bin/diagnostic-packages -File -Filter 'Fdo.*.nupkg')
+          $pattern = '^Fdo\.(?<version>[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40}))\.nupkg$'
+          if ($packages.Count -ne 1 -or $packages[0].Name -cnotmatch $pattern -or
+              !$env:GITHUB_SHA.StartsWith($Matches.commit, [StringComparison]::Ordinal)) {
+            throw 'Expected a single diagnostic package with the source commit suffix, not a release version.'
+          }
+          $package = $packages[0]
+          $version = $Matches.version
+          ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$digest" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          "version=$version" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: fdo-standard-diagnostic-package
+          path: |
+            bin/diagnostic-packages/Fdo.*.nupkg
+            bin/diagnostic-packages/Fdo.*.snupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  standard-diagnostic-consumer-windows:
+    name: Verify the same diagnostic Standard package on Windows ${{ matrix.architecture }} .NET 8
+    needs: standard-diagnostic-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/diagnostic-packages
+          digest-mismatch: error
+      - name: Restore and run against the exact Linux diagnostic package
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
+          DIAGNOSTIC_PACKAGE_VERSION: ${{ needs.standard-diagnostic-package.outputs.package-version }}
+          FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST: '1'
+          FDO_PACKAGE_CONSUMER_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          $version = $env:DIAGNOSTIC_PACKAGE_VERSION
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40})$' -or
+              !$env:GITHUB_SHA.StartsWith($Matches.commit, [StringComparison]::Ordinal)) {
+            throw 'The Linux job did not supply a diagnostic version for this commit.'
+          }
+          $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded diagnostic package differs from the Linux-tested package.'
+          }
+          ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard `
+            -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-packed') `
+            -Architecture $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
+
+  packed-standard-go-peer:
+    name: Verify the packed Standard FDO 1.1 roles with the upstream Go peer
+    needs: [standard-diagnostic-package, release-artifact]
+    if: >-
+      !cancelled() &&
+      ((needs.standard-diagnostic-package.result == 'success' && needs.release-artifact.result == 'skipped') ||
+       (needs.release-artifact.result == 'success' && needs.standard-diagnostic-package.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact-id || needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/packed-standard
+          digest-mismatch: error
+      - name: Run the upstream FDO 1.1 matrix with the exact packed DLL
+        shell: pwsh
+        env:
+          EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 || needs.standard-diagnostic-package.outputs.package-sha256 }}
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath bin/packed-standard -File -Filter 'Fdo.*.nupkg')
+          if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Expected one Fdo package and its SHA-256 from the Linux packing job.'
+          }
+          $package = $packages[0]
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded Fdo package differs from the Linux-tested package.'
+          }
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-packed-standard-go-peer') -GoPeer
+
   managed:
     name: Managed (${{ matrix.os }})
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_standard_package
+        && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -52,8 +573,15 @@ jobs:
       - name: Run managed tests and samples on both frameworks
         shell: pwsh
         run: |
+          $testOptions = @()
+          if ($IsMacOS) {
+            # Keep loopback fixtures' deadlines independent of the full suite's concurrency.
+            $testOptions += '--maximum-parallel-tests', '4'
+          }
           foreach ($tfm in 'net10.0', 'net11.0') {
-            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f $tfm --no-build
+            dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release -f $tfm --no-build @testOptions
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            dotnet run --project tests/Fdo.RecoveryProbe -c Release -f $tfm --no-build
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             foreach ($sample in 'Fdo.InProcess', 'Fdo.HttpLoopback') {
               dotnet run --project "samples/$sample" -c Release -f $tfm --no-build
@@ -69,6 +597,10 @@ jobs:
           ./eng/Test-Package.ps1 -Directory bin/packages
   native:
     name: NativeAOT (${{ matrix.rid }}, ${{ matrix.tfm }})
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_standard_package
+        && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -104,16 +636,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./eng/Invoke-NativeSmoke.ps1 -Directory $output -Rid $env:RID
 
-  publish-github:
-    name: Publish to GitHub Packages
+  release-artifact:
+    name: Qualify release artifact
     needs: [managed, native]
-    if: github.repository == 'marcschier/fdo' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.repository == 'marcschier/fdo' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && !inputs.diagnose_standard_package
+        && inputs.qualify_release_candidate))
     runs-on: ubuntu-latest
-    environment: release
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
-      packages: write
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      package-sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,36 +659,103 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
+            8.0.x
             10.0.404
             11.0.100
-      - name: Pack and verify the tagged version
+      - name: Pack and verify the candidate
+        id: pack
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
-          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?$') {
-            throw 'Invalid release tag.'
+          $version = $null
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z]+(?:[.-][0-9a-z]+)*)?$') {
+              throw 'Invalid release tag.'
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE) { throw 'The tagged commit must be in main.' }
+            $version = $tag.Substring(1)
           }
-          git merge-base --is-ancestor HEAD origin/main
-          if ($LASTEXITCODE) { throw 'The tagged commit must be in main.' }
           dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./eng/Test-Package.ps1 -Directory bin/packages
-          $expected = "Fdo.$($env:TAG.Substring(1)).nupkg"
-          if (!(Test-Path -LiteralPath "bin/packages/$expected" -PathType Leaf)) {
-            throw "Release tag does not match package version: $expected"
+          ./eng/Test-Package.ps1 -Directory bin/packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard
+          $package = Get-ChildItem -LiteralPath bin/packages -File -Filter 'Fdo.*.nupkg'
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
+          $packageDigest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$packageDigest" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          $files = Get-ChildItem -LiteralPath bin/packages -File -Filter '*.*nupkg' | Sort-Object Name
+          $hashes = foreach ($file in $files) {
+            $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $($file.Name)"
           }
+          $hashes | Set-Content -LiteralPath bin/packages/SHA256SUMS -Encoding ascii
+          $hashes | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
         with:
           name: fdo-packages
-          path: bin/packages/*.*nupkg
+          path: |
+            bin/packages/*.*nupkg
+            bin/packages/SHA256SUMS
           if-no-files-found: error
-      - name: Push to GitHub Packages
-        shell: bash
+
+  release-consumer-windows:
+    name: Verify the packed Standard asset on Windows ${{ matrix.architecture }} .NET 8
+    needs: release-artifact
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x64
+          - os: windows-11-arm
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-artifact.outputs.artifact-id }}
+          path: bin/release-candidate
+          digest-mismatch: error
+      - name: Restore and run against the exact Linux-qualified package
+        shell: pwsh
+        timeout-minutes: 5
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          EXPECTED_PACKAGE_SHA256: ${{ needs.release-artifact.outputs.package-sha256 }}
+          FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST: '1'
+          FDO_PACKAGE_CONSUMER_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
-          dotnet nuget push "bin/packages/Fdo.${TAG#v}.nupkg" \
-            --source https://nuget.pkg.github.com/marcschier/index.json \
-            --api-key "$GH_TOKEN" --no-symbols --skip-duplicate
+          $packages = @(Get-ChildItem -LiteralPath bin/release-candidate -File -Filter 'Fdo.*.nupkg')
+          if ($packages.Count -ne 1 -or $env:EXPECTED_PACKAGE_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Expected one qualified Fdo package and its SHA-256 from the Linux job.'
+          }
+          $package = $packages[0]
+          $actual = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded Fdo package differs from the Linux-qualified package.'
+          }
+
+          ./eng/Test-Package.ps1 -Directory bin/release-candidate -ExpectedCommit $env:GITHUB_SHA `
+            -RequireStandard -VerifyStrongNames:($env:FDO_PACKAGE_CONSUMER_ARCHITECTURE -ceq 'x64')
+          $symcrypt = ./eng/Get-WindowsSymCryptProbe.ps1 `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-packed') `
+            -Architecture $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE
+          $env:FDO_STANDARD_SYMCRYPT_PROVIDER = $symcrypt.Path
+          $env:FDO_STANDARD_SYMCRYPT_SHA256 = $symcrypt.Sha256
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-consumer')
+          "Verified $($package.Name) on Windows $env:FDO_PACKAGE_CONSUMER_ARCHITECTURE .NET 8 ($actual)." |
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

@@ -44,7 +44,7 @@ internal static class FdoCapabilityFields
         int additionalItems,
         long additionalEncodedBytes)
     {
-        ArgumentNullException.ThrowIfNull(vendorCapabilities);
+        FdoGuard.ThrowIfNull(vendorCapabilities);
         if (capabilityFlags.Length > maxEncodedBytes)
         {
             throw new CborContentException("The capability fields exceed the encoded byte limit.");

@@ -5,8 +5,17 @@ set -euo pipefail
 
 export HOME=/scratch TMPDIR=/scratch
 cd /scratch
+probe=(timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/ "$@")
+if [[ ${1:-} == --fdo11-*-reverse ]]; then
+    exec "${probe[@]}"
+fi
+
+peer_options=(-reuse-cred)
+if [[ ${1:-} == --fdo11-replace || ${1:-} == --fdo11-replace-* ]]; then
+    peer_options=()
+fi
 /inputs/fdo-go-peer server -db /scratch/peer.db -http 127.0.0.1:8080 \
-    -ext-http rvserver.local:8080 -reuse-cred >peer.log 2>&1 &
+    -ext-http rvserver.local:8080 "${peer_options[@]}" >peer.log 2>&1 &
 peer=$!
 trap 'kill "$peer" 2>/dev/null || true; wait "$peer" 2>/dev/null || true' EXIT
 for ((attempt=0; attempt<80; attempt++)); do
@@ -26,4 +35,4 @@ if [[ ${ready:-false} != true ]]; then
     exit 2
 fi
 
-timeout --kill-after=5s 45s dotnet /inputs/probe/Fdo.PeerProbe.dll http://127.0.0.1:8080/
+"${probe[@]}"

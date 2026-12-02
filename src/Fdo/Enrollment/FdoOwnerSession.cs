@@ -106,10 +106,10 @@ public sealed class FdoOwnerSession : IDisposable
     /// <param name="options">The configuration for this operation.</param>
     public FdoOwnerSession(FdoOwnerSessionOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.EncodedVoucherEntries);
-        ArgumentNullException.ThrowIfNull(options.OwnerSigningKey);
-        ArgumentNullException.ThrowIfNull(options.EnrollmentHandler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.EncodedVoucherEntries);
+        FdoGuard.ThrowIfNull(options.OwnerSigningKey);
+        FdoGuard.ThrowIfNull(options.EnrollmentHandler);
         if ((!options.AllowRendezvousBypass && !options.AllowRendezvous) ||
             (!options.AllowCredentialReuse && options.Replacement is null) ||
             !options.UseProvisionalPairedProfile)
@@ -175,8 +175,8 @@ public sealed class FdoOwnerSession : IDisposable
         _serverKeygenHandler = options.ServerKeygenHandler;
         if (options.Replacement is FdoOwnerReplacementOptions replacement)
         {
-            ArgumentNullException.ThrowIfNull(replacement.Owner2SigningKey);
-            ArgumentNullException.ThrowIfNull(replacement.Handler);
+            FdoGuard.ThrowIfNull(replacement.Owner2SigningKey);
+            FdoGuard.ThrowIfNull(replacement.Handler);
             _replacementSigningKey = replacement.Owner2SigningKey;
             _replacementHandler = replacement.Handler;
             _replacementRendezvous = CopyBounded(replacement.EncodedRendezvousInfo);
@@ -185,9 +185,9 @@ public sealed class FdoOwnerSession : IDisposable
         _maxDeviceServiceInfoSize = options.MaxDeviceServiceInfoSize;
         if (options.UseDelegatedOwnerProof)
         {
-            ArgumentNullException.ThrowIfNull(options.DelegateSigningKey);
-            ArgumentNullException.ThrowIfNull(options.DelegateCertificateChain);
-            ArgumentNullException.ThrowIfNull(options.DelegateTimeProvider);
+            FdoGuard.ThrowIfNull(options.DelegateSigningKey);
+            FdoGuard.ThrowIfNull(options.DelegateCertificateChain);
+            FdoGuard.ThrowIfNull(options.DelegateTimeProvider);
             var chain = new ReadOnlyMemory<byte>[options.DelegateCertificateChain.Count];
             for (int i = 0; i < chain.Length; i++)
             {
@@ -448,7 +448,7 @@ public sealed class FdoOwnerSession : IDisposable
 
         _deviceMessageLimit = probe.MaxDeviceMessageSize;
         _probe = body;
-        _doneNonce = RandomNumberGenerator.GetBytes(16);
+        _doneNonce = FdoRandom.GetBytes(16);
         string exchangeName = FdoKeyExchangeSuites.GetName(_exchange);
         string[] exchanges = _additionalExchange is { } additional
             ? [exchangeName, FdoKeyExchangeSuites.GetName(additional)] : [exchangeName];
@@ -538,7 +538,7 @@ public sealed class FdoOwnerSession : IDisposable
             byte[] guid;
             do
             {
-                guid = RandomNumberGenerator.GetBytes(16);
+                guid = FdoRandom.GetBytes(16);
             }
             while (CryptographicOperations.FixedTimeEquals(guid, authenticated.Voucher.Guid.Span));
             signed = setup.SignReplacement(
@@ -688,7 +688,7 @@ public sealed class FdoOwnerSession : IDisposable
 
         using FdoServerKeygenCredential credential = await _serverKeygenHandler
             .AuthorizeAndIssueAsync(enrollment, cancellationToken).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(credential);
+        FdoGuard.ThrowIfNull(credential);
         cancellationToken.ThrowIfCancellationRequested();
         byte[] certificate = credential.Certificate.ToArray();
         Entry entry = new FdoCsrServerKeygenCodec(_ownerServiceInfoLimit)
@@ -729,7 +729,7 @@ public sealed class FdoOwnerSession : IDisposable
             FdoCsrAttributes attributes = await _csrAttributesHandler
                 .GetCsrAttributesAsync(request, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            ArgumentNullException.ThrowIfNull(attributes);
+            FdoGuard.ThrowIfNull(attributes);
             entry = new FdoCsrBase64TextCodec(_ownerServiceInfoLimit).EncodeCsrAttributes(attributes);
             _csrAttributes = attributes;
         }
@@ -758,7 +758,7 @@ public sealed class FdoOwnerSession : IDisposable
                 RunId, authenticated.DeviceProof.Guid, authenticated.DeviceCertificate, format);
             FdoCaCertificates certificates = await handler.GetCaCertificatesAsync(request, cancellationToken)
                 .ConfigureAwait(false);
-            ArgumentNullException.ThrowIfNull(certificates);
+            FdoGuard.ThrowIfNull(certificates);
             entry = new FdoCsrBase64TextCodec(_ownerServiceInfoLimit).EncodeCaCertificates(certificates);
         }
 
@@ -927,7 +927,7 @@ public sealed class FdoOwnerSession : IDisposable
 
     private void RequireUsable()
     {
-        ObjectDisposedException.ThrowIf(_phase == Phase.Disposed, this);
+        FdoGuard.ThrowIfDisposed(_phase == Phase.Disposed, this);
         if (_phase == Phase.Failed)
         {
             throw new InvalidOperationException("The Owner session has failed.");
@@ -971,7 +971,7 @@ public sealed class FdoOwnerSession : IDisposable
                 throw new PlatformNotSupportedException($"The configured TO2 cipher suite {suite} is not available.");
             }
 
-            if (offers.AsSpan(0, i).Contains((long)suite))
+            if (offers.AsSpan(0, i).IndexOf((long)suite) >= 0)
             {
                 throw new ArgumentException("TO2 cipher offers cannot contain duplicates.", nameof(options));
             }

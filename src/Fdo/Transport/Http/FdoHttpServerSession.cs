@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Cbor;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -14,6 +15,7 @@ using System.Threading.Tasks;
 using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 
 namespace Fdo.Transport.Http;
 
@@ -71,38 +73,42 @@ public sealed class FdoHttpServerRequest
 
 /// <summary>A detached HTTP response for one paired FDO request.</summary>
 /// <remarks>
-/// The host sends <see cref="StatusCode"/>, <see cref="Authorization"/> as
-/// Authorization and, when the body is not empty, <see cref="MessageType"/>
+/// The host sends <see cref="StatusCode"/>, <see cref="Authorization"/> if present
+/// and, when the body is not empty, <see cref="MessageType"/>
 /// as Message-Type and the body as application/cbor. The authorization value
-/// is a bearer secret. Status 500 carries a protected TO2 Error or an
-/// authenticated TO0 permission rejection; status 200
-/// with an empty body accepts a terminal FDO Error. Both end the binding, so
-/// the host sends them once and does not confirm handoff.
+/// is a bearer secret. Status 500 carries a terminal Error; status 200
+/// with an empty body accepts a terminal FDO Error. Send either once without
+/// confirming handoff. Retire the binding only if <see cref="EndsBinding"/> is true.
 /// </remarks>
 public sealed class FdoHttpServerResponse
 {
     private readonly byte[] _encodedBody;
 
     internal FdoHttpServerResponse(
-        ushort messageType, string authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200)
+        ushort messageType, string? authorization, ReadOnlyMemory<byte> encodedBody, int statusCode = 200,
+        bool unauthenticatedRejection = false)
     {
         MessageType = messageType;
         Authorization = authorization;
         StatusCode = statusCode;
+        EndsBinding = IsTerminal && !unauthenticatedRejection;
         _encodedBody = encodedBody.ToArray();
     }
 
     /// <summary>The HTTP status code: 200, or 500 for an FDO Error body.</summary>
     public int StatusCode { get; }
 
-    /// <summary>Whether this response ended the binding and must not be confirmed.</summary>
+    /// <summary>Whether this response is an Error or acknowledgment and must not be confirmed.</summary>
     public bool IsTerminal => MessageType == FdoMessageTypes.Error;
+
+    /// <summary>Whether this Error or acknowledgment ended the active binding.</summary>
+    public bool EndsBinding { get; }
 
     /// <summary>The numeric FDO response type.</summary>
     public ushort MessageType { get; }
 
-    /// <summary>The session's bearer authorization value.</summary>
-    public string Authorization { get; }
+    /// <summary>The session's bearer authorization value, or null if no session token was allocated.</summary>
+    public string? Authorization { get; }
 
     /// <summary>The exact encoded FDO response body.</summary>
     public ReadOnlyMemory<byte> EncodedBody => (byte[])_encodedBody.Clone();
@@ -123,12 +129,14 @@ public sealed class FdoHttpServerResponse
 public sealed class FdoHttpServerSession : IDisposable
 {
     private readonly FdoProtocolKind _protocol;
+    private readonly FdoProtocolVersion _version;
     private readonly string _routePrefix;
     private readonly int _maxRequestBytes;
     private readonly Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> _process;
-    private readonly Action _confirm;
+    private readonly Action? _confirm;
     private readonly Action _disposeRole;
     private readonly FdoRendezvousServerSession? _rendezvous;
+    private readonly bool _acceptFinalTo2Error;
     private string? _authorization;
     private ushort _pendingResponseType;
     private int _busy;
@@ -141,11 +149,13 @@ public sealed class FdoHttpServerSession : IDisposable
         string pathPrefix,
         int maxRequestBytes,
         Func<ushort, ReadOnlyMemory<byte>, IPAddress?, CancellationToken, ValueTask<ServerMessage>> process,
-        Action confirm,
+        Action? confirm,
         Action disposeRole,
-        FdoRendezvousServerSession? rendezvous = null)
+        FdoRendezvousServerSession? rendezvous = null,
+        ushort protocolVersion = 200,
+        bool acceptFinalTo2Error = false)
     {
-        ArgumentNullException.ThrowIfNull(pathPrefix);
+        FdoGuard.ThrowIfNull(pathPrefix);
         if (maxRequestBytes is <= 0 or > ushort.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(maxRequestBytes));
@@ -167,12 +177,14 @@ public sealed class FdoHttpServerSession : IDisposable
         }
 
         _protocol = protocol;
-        _routePrefix = pathPrefix + "/fdo/200/msg/";
+        _version = protocolVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20;
+        _routePrefix = pathPrefix + "/fdo/" + protocolVersion.ToString(CultureInfo.InvariantCulture) + "/msg/";
         _maxRequestBytes = maxRequestBytes;
         _process = process;
         _confirm = confirm;
         _disposeRole = disposeRole;
         _rendezvous = rendezvous;
+        _acceptFinalTo2Error = acceptFinalTo2Error;
     }
 
     /// <summary>Creates a binding that owns one Owner TO2 session.</summary>
@@ -182,7 +194,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForOwner(
         FdoOwnerSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        FdoGuard.ThrowIfNull(owner);
         return new FdoHttpServerSession(
             FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) =>
@@ -194,6 +206,67 @@ public sealed class FdoHttpServerSession : IDisposable
             owner.ConfirmResponseSent, owner.Dispose);
     }
 
+    /// <summary>Creates a version-101 HTTP binding that owns one credential reuse session.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    public static FdoHttpServerSession ForFdo11OwnerReuse(
+        Fdo11OwnerReuseSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "") =>
+        ForFdo11OwnerReuse(owner, maxRequestBytes, pathPrefix, acceptFinalError: false);
+
+    /// <summary>Creates a version-101 HTTP reuse binding with optional protected Done2 Error handling.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    /// <param name="acceptFinalError">
+    /// Retain the protected channel for one Error naming Done2. The host must dispose the binding at its deadline.
+    /// </param>
+    public static FdoHttpServerSession ForFdo11OwnerReuse(
+        Fdo11OwnerReuseSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
+    {
+        FdoGuard.ThrowIfNull(owner);
+        return new FdoHttpServerSession(
+            FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
+            (type, body, _, cancellationToken) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ValueTask<ServerMessage>(FromOwnerResponse(owner.Process(
+                    101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, acceptFinalError)));
+            },
+            confirm: null, owner.Dispose, protocolVersion: 101, acceptFinalTo2Error: acceptFinalError);
+    }
+
+    /// <summary>Creates a version-101 HTTP binding that owns one credential replacement session.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    public static FdoHttpServerSession ForFdo11OwnerReplacement(
+        Fdo11OwnerReplacementSession owner, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "") =>
+        ForFdo11OwnerReplacement(owner, maxRequestBytes, pathPrefix, acceptFinalError: false);
+
+    /// <summary>Creates a version-101 HTTP replacement binding with optional protected Done2 Error handling.</summary>
+    /// <param name="owner">The Owner session for this exchange.</param>
+    /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
+    /// <param name="pathPrefix">The optional escaped prefix of the raw HTTP request target.</param>
+    /// <param name="acceptFinalError">
+    /// Retain the protected channel for one Error naming Done2. The host must dispose the binding at its deadline.
+    /// </param>
+    public static FdoHttpServerSession ForFdo11OwnerReplacement(
+        Fdo11OwnerReplacementSession owner, int maxRequestBytes, string pathPrefix, bool acceptFinalError)
+    {
+        FdoGuard.ThrowIfNull(owner);
+        return new FdoHttpServerSession(
+            FdoProtocolKind.TransferOwnership2, pathPrefix, maxRequestBytes,
+            async (type, body, _, cancellationToken) => FromOwnerResponse(await owner.ProcessAsync(
+                101, (FdoTo2MessageType)type, body, (ushort)maxRequestBytes, ushort.MaxValue, cancellationToken,
+                acceptFinalError)
+                .ConfigureAwait(false)),
+            confirm: null, owner.Dispose, protocolVersion: 101, acceptFinalTo2Error: acceptFinalError);
+    }
+
+    private static ServerMessage FromOwnerResponse(FdoOwnerResponse response) =>
+        new(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
+
     /// <summary>Creates a binding that owns one manufacturer DI session.</summary>
     /// <param name="manufacturer">The Manufacturer session bound to the exchange.</param>
     /// <param name="maxRequestBytes">The maximum encoded request body size, in bytes.</param>
@@ -201,16 +274,17 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForManufacturer(
         FdoManufacturerInitializeSession manufacturer, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(manufacturer);
+        FdoGuard.ThrowIfNull(manufacturer);
         return new FdoHttpServerSession(
             FdoProtocolKind.DeviceInitialize, pathPrefix, maxRequestBytes,
             async (type, body, _, cancellationToken) =>
             {
                 FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
-                    200, (FdoDeviceInitializeMessageType)type, body, cancellationToken).ConfigureAwait(false);
+                    manufacturer.WireVersion, (FdoDeviceInitializeMessageType)type, body, cancellationToken)
+                    .ConfigureAwait(false);
                 return new ServerMessage(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
             },
-            manufacturer.ConfirmResponseSent, manufacturer.Dispose);
+            manufacturer.ConfirmResponseSent, manufacturer.Dispose, protocolVersion: manufacturer.WireVersion);
     }
 
     /// <summary>Creates a binding that owns one TO0 or TO1 Rendezvous Server session.</summary>
@@ -220,7 +294,7 @@ public sealed class FdoHttpServerSession : IDisposable
     public static FdoHttpServerSession ForRendezvous(
         FdoRendezvousServerSession server, int maxRequestBytes = ushort.MaxValue, string pathPrefix = "")
     {
-        ArgumentNullException.ThrowIfNull(server);
+        FdoGuard.ThrowIfNull(server);
         FdoProtocolKind protocol = server.Protocol == FdoRendezvousProtocol.OwnerRegistration
             ? FdoProtocolKind.TransferOwnership0 : FdoProtocolKind.TransferOwnership1;
         return new FdoHttpServerSession(
@@ -228,10 +302,11 @@ public sealed class FdoHttpServerSession : IDisposable
             async (type, body, observedSource, cancellationToken) =>
             {
                 FdoRendezvousResponse response = await server.ProcessAsync(
-                    200, (FdoRendezvousMessageType)type, body, observedSource, cancellationToken).ConfigureAwait(false);
+                    server.WireVersion, (FdoRendezvousMessageType)type, body, observedSource, cancellationToken)
+                    .ConfigureAwait(false);
                 return new ServerMessage(response.ProtocolVersion, (ushort)response.MessageType, response.EncodedBody);
             },
-            server.ConfirmResponseSent, server.Dispose, server);
+            server.ConfirmResponseSent, server.Dispose, server, protocolVersion: server.WireVersion);
     }
 
     /// <summary>Whether the final response handoff has been confirmed.</summary>
@@ -241,16 +316,22 @@ public sealed class FdoHttpServerSession : IDisposable
     /// Processes a request and returns its response without confirming handoff.
     /// A failure after a request is admitted ends this binding.
     /// </summary>
+    /// <remarks>
+    /// After handing off the final version-101 DI, TO0 or TO1 response, or TO2 Done2 if configured,
+    /// a host can retain the binding briefly to accept an Error naming that response.
+    /// This does not undo durable writes.
+    /// </remarks>
     /// <param name="request">The request data for this exchange.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <exception cref="InvalidOperationException">
     /// Confirm the previous response handoff before another request. The HTTP server session is already processing a
     /// request. The paired role returned an invalid FDO response.
     /// </exception>
+    /// <exception cref="FdoTransportException">The request failed HTTP authorization or validation.</exception>
     public async ValueTask<FdoHttpServerResponse> ProcessAsync(
         FdoHttpServerRequest request, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        FdoGuard.ThrowIfNull(request);
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             throw new InvalidOperationException("The HTTP server session is already processing a request.");
@@ -260,21 +341,49 @@ public sealed class FdoHttpServerSession : IDisposable
         bool completed = false;
         try
         {
-            RequireUsable(allowCompleted: _rendezvous?.CanRepeatLastRedirectPage == true);
+            bool finalError = _complete && _version == FdoProtocolVersion.V11 &&
+                (_protocol != FdoProtocolKind.TransferOwnership2 || _acceptFinalTo2Error) &&
+                string.Equals(request.Target, _routePrefix + "255", StringComparison.Ordinal);
+            RequireUsable(allowCompleted: finalError || _rendezvous?.CanRepeatLastRedirectPage == true);
             if (_awaitingHandoff)
             {
                 throw new InvalidOperationException("Confirm the previous response handoff before another request.");
             }
 
             ushort messageType = ValidateRequest(request);
-            ValidateAuthorization(request.AuthorizationValues);
+            if (!HasValidAuthorization(request.AuthorizationValues))
+            {
+                if (_version == FdoProtocolVersion.V11 && _authorization is not null &&
+                    FdoMessageTypes.AllowsTokenlessFdo11TokenError(messageType))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+                        FdoErrorCodes.InvalidToken, (byte)messageType, FdoErrorCodes.NewCorrelationId());
+                    return new FdoHttpServerResponse(
+                        FdoMessageTypes.Error, null, error, 500, unauthenticatedRejection: true);
+                }
+
+                throw new FdoTransportException(
+                    FdoTransportFailure.Authorization,
+                    "The HTTP request has missing, repeated, or incorrect authorization.");
+            }
+
             admitted = true;
             cancellationToken.ThrowIfCancellationRequested();
             ReadOnlyMemory<byte> body = await ReadBodyAsync(request, cancellationToken).ConfigureAwait(false);
+            if (messageType == FdoMessageTypes.Error && _version == FdoProtocolVersion.V11 &&
+                _protocol != FdoProtocolKind.TransferOwnership2)
+            {
+                FdoHttpServerResponse acknowledgement = AcknowledgeFdo11Error(body);
+                completed = true;
+                DisposeCore();
+                return acknowledgement;
+            }
+
             ServerMessage response = await _process(messageType, body, request.ObservedSource, cancellationToken)
                 .ConfigureAwait(false);
             if (response.Type == FdoMessageTypes.Error &&
-                (_protocol == FdoProtocolKind.TransferOwnership2 ||
+                (_version == FdoProtocolVersion.V11 || _protocol == FdoProtocolKind.TransferOwnership2 ||
                  (_protocol == FdoProtocolKind.TransferOwnership0 && messageType == FdoMessageTypes.TO0OwnerSign)))
             {
                 FdoHttpServerResponse terminal = CreateTerminalResponse(messageType, response);
@@ -284,13 +393,13 @@ public sealed class FdoHttpServerSession : IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (response.Version != 200 || !FdoMessageTypes.IsResponse(_protocol, response.Type) ||
+            if (response.Version != _version.Value || !FdoMessageTypes.IsResponse(_protocol, response.Type, _version) ||
                 response.Body.IsEmpty || response.Body.Length > ushort.MaxValue)
             {
                 throw new InvalidOperationException("The paired role returned an invalid FDO response.");
             }
 
-            _authorization ??= "Bearer " + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            _authorization ??= "Bearer " + Convert.ToBase64String(FdoRandom.GetBytes(32));
             var result = new FdoHttpServerResponse(response.Type, _authorization, response.Body);
             _pendingResponseType = response.Type;
             _awaitingHandoff = true;
@@ -335,7 +444,7 @@ public sealed class FdoHttpServerSession : IDisposable
             bool confirmed = false;
             try
             {
-                _confirm();
+                _confirm?.Invoke();
                 confirmed = true;
             }
             finally
@@ -348,6 +457,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
             _awaitingHandoff = false;
             if (_pendingResponseType is FdoMessageTypes.DIDone or FdoMessageTypes.TO0AcceptOwner or FdoMessageTypes.TO2DoneAck20 ||
+                (_version == FdoProtocolVersion.V11 && _pendingResponseType == (ushort)FdoTo2MessageType.Done2) ||
                 (_pendingResponseType == FdoMessageTypes.TO1RVRedirect && _rendezvous?.FinalResponseHandoffConfirmed == true))
             {
                 Volatile.Write(ref _complete, true);
@@ -380,11 +490,14 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private FdoHttpServerResponse CreateTerminalResponse(ushort requestType, ServerMessage response)
     {
-        // A TO2 Error POST gets an empty 200. A role-generated Error response
-        // to an authenticated request carries the Error body with status 500.
-        string authorization = _authorization
-            ?? throw new InvalidOperationException("The paired role returned an FDO Error before a session existed.");
-        if (response.Version != 200)
+        // A version-101 Error can reject the initial request before a token exists.
+        string? authorization = _authorization;
+        if (authorization is null && (_version != FdoProtocolVersion.V11 || requestType == FdoMessageTypes.Error))
+        {
+            throw new InvalidOperationException("The paired role returned an FDO Error before a session existed.");
+        }
+
+        if (response.Version != _version.Value)
         {
             throw new InvalidOperationException("The paired role returned an invalid FDO Error.");
         }
@@ -407,13 +520,37 @@ public sealed class FdoHttpServerSession : IDisposable
         return new FdoHttpServerResponse(FdoMessageTypes.Error, authorization, response.Body, 500);
     }
 
+    private bool AcceptsErrorRequest => _authorization is not null &&
+        (_version == FdoProtocolVersion.V11 || _protocol == FdoProtocolKind.TransferOwnership2);
+
+    private FdoHttpServerResponse AcknowledgeFdo11Error(ReadOnlyMemory<byte> body)
+    {
+        FdoErrorMessageCodec.ErrorMessage error;
+        try
+        {
+            error = new FdoErrorMessageCodec(_maxRequestBytes).DecodeFdo11(body);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            throw new FdoTransportException(
+                FdoTransportFailure.InvalidRequest, "The FDO 1.1 Error body is invalid.", innerException: exception);
+        }
+
+        if (error.PreviousMessageId != _pendingResponseType)
+        {
+            throw InvalidRequest("The FDO 1.1 Error does not identify the preceding response.");
+        }
+
+        return new FdoHttpServerResponse(FdoMessageTypes.Error, _authorization, ReadOnlyMemory<byte>.Empty);
+    }
+
     private ushort ValidateRequest(FdoHttpServerRequest request)
     {
-        ArgumentNullException.ThrowIfNull(request.Method);
-        ArgumentNullException.ThrowIfNull(request.Target);
-        ArgumentNullException.ThrowIfNull(request.AuthorizationValues);
-        ArgumentNullException.ThrowIfNull(request.ContentTypeValues);
-        ArgumentNullException.ThrowIfNull(request.Body);
+        FdoGuard.ThrowIfNull(request.Method);
+        FdoGuard.ThrowIfNull(request.Target);
+        FdoGuard.ThrowIfNull(request.AuthorizationValues);
+        FdoGuard.ThrowIfNull(request.ContentTypeValues);
+        FdoGuard.ThrowIfNull(request.Body);
         if (!string.Equals(request.Method, "POST", StringComparison.Ordinal) ||
             !request.Target.StartsWith(_routePrefix, StringComparison.Ordinal))
         {
@@ -424,9 +561,8 @@ public sealed class FdoHttpServerSession : IDisposable
         if (suffix.Length is < 1 or > 5 ||
             !ushort.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out ushort type) ||
             !suffix.SequenceEqual(type.ToString(CultureInfo.InvariantCulture)) ||
-            !(FdoMessageTypes.IsRequest(_protocol, type) ||
-              (type == FdoMessageTypes.Error && _protocol == FdoProtocolKind.TransferOwnership2 &&
-               _authorization is not null)))
+            !(FdoMessageTypes.IsRequest(_protocol, type, _version) ||
+              (type == FdoMessageTypes.Error && AcceptsErrorRequest)))
         {
             throw InvalidRequest("The HTTP route has an invalid FDO version or request type.");
         }
@@ -446,26 +582,18 @@ public sealed class FdoHttpServerSession : IDisposable
         return type;
     }
 
-    private void ValidateAuthorization(IReadOnlyList<string> values)
+    private bool HasValidAuthorization(IReadOnlyList<string> values)
     {
         if (_authorization is null)
         {
-            if (values.Count == 0)
-            {
-                return;
-            }
+            return values.Count == 0;
         }
-        else if (values.Count == 1 && values[0] is string supplied &&
+
+        return values.Count == 1 && values[0] is string supplied &&
             supplied.Length == _authorization.Length &&
             CryptographicOperations.FixedTimeEquals(
                 MemoryMarshal.AsBytes(supplied.AsSpan()),
-                MemoryMarshal.AsBytes(_authorization.AsSpan())))
-        {
-            return;
-        }
-
-        throw new FdoTransportException(
-            FdoTransportFailure.Authorization, "The HTTP request has missing, repeated, or incorrect authorization.");
+                MemoryMarshal.AsBytes(_authorization.AsSpan()));
     }
 
     private async ValueTask<ReadOnlyMemory<byte>> ReadBodyAsync(
@@ -511,7 +639,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private void RequireUsable(bool allowCompleted)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FdoGuard.ThrowIfDisposed(_disposed, this);
         if (_complete && !allowCompleted)
         {
             throw new InvalidOperationException("The HTTP server session has completed.");
@@ -533,7 +661,7 @@ public sealed class FdoHttpServerSession : IDisposable
 
     private FdoTransportException TooLarge() =>
         new(FdoTransportFailure.RequestTooLarge,
-            string.Create(CultureInfo.InvariantCulture, $"The request body exceeds the {_maxRequestBytes}-byte limit."));
+            FormattableString.Invariant($"The request body exceeds the {_maxRequestBytes}-byte limit."));
 
     private readonly record struct ServerMessage(ushort Version, ushort Type, ReadOnlyMemory<byte> Body);
 }

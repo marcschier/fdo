@@ -1,12 +1,20 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if FDO_STANDARD_CRYPTO_PROBE
+extern alias PortablePrimitives;
+#endif
+
 using System;
 using System.Buffers.Binary;
 using System.Linq;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+#if FDO_STANDARD_CRYPTO_PROBE
+using PortablePrimitives::Fdo.Cryptography;
+#else
 using Fdo.Cryptography;
+#endif
 
 namespace Fdo.Tests.Cryptography;
 

@@ -49,10 +49,13 @@ public enum FdoTransportFailure
 
     /// <summary>The Rendezvous Server redirected the initial TO1 request.</summary>
     RendezvousRedirect = 7,
+
+    /// <summary>The peer ended the exchange with an FDO Error for the preceding message.</summary>
+    PeerError = 8,
 }
 
 /// <summary>
-/// Raised when an FDO HTTP exchange fails below the message layer.
+/// Raised when an FDO transport exchange fails or the peer ends it with an Error message.
 /// </summary>
 [SuppressMessage("Roslynator", "RCS1194", Justification = "A transport failure classification is required.")]
 public sealed class FdoTransportException : Exception
@@ -84,6 +87,13 @@ public sealed class FdoTransportException : Exception
         RedirectLocation = redirectLocation;
     }
 
+    internal FdoTransportException(ushort peerErrorCode, byte previousMessageId, HttpStatusCode? statusCode = null)
+        : this(FdoTransportFailure.PeerError, "The peer ended the FDO 1.1 exchange with an Error.", statusCode)
+    {
+        PeerErrorCode = peerErrorCode;
+        PreviousMessageId = previousMessageId;
+    }
+
     /// <summary>
     /// The failure category.
     /// </summary>
@@ -93,6 +103,13 @@ public sealed class FdoTransportException : Exception
     /// The HTTP status code, when the server responded.
     /// </summary>
     public HttpStatusCode? StatusCode { get; }
+
+    /// <summary>The code from a correlated clear FDO Error, when available.</summary>
+    /// <remarks>The code does not authenticate the peer.</remarks>
+    public ushort? PeerErrorCode { get; }
+
+    /// <summary>The message identified by the correlated clear FDO Error, when available.</summary>
+    public byte? PreviousMessageId { get; }
 
     /// <summary>
     /// The untrusted absolute redirect target, when a paired TO1 Hello request

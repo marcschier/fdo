@@ -171,7 +171,8 @@ public sealed class FdoHttpClientTests
         bool rejected = false;
         try
         {
-            using HttpResponseMessage response = await client.SendAsync(request, CancellationToken.None);
+            using HttpResponseMessage response = await client.SendAsync(request,
+                FdoHttpClientSession.DefaultMaxResponseBytes, CancellationToken.None);
         }
         catch (ArgumentException)
         {

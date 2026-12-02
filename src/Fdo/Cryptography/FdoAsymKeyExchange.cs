@@ -63,7 +63,7 @@ internal sealed class FdoAsymKeyExchange : IFdoPairedKeyExchange
     /// </exception>
     public static FdoAsymKeyExchange Create(FdoAsymSuite suite, FdoAsymParty party, RSA ownerKey)
     {
-        ArgumentNullException.ThrowIfNull(ownerKey);
+        FdoGuard.ThrowIfNull(ownerKey);
         if (party is not (FdoAsymParty.Device or FdoAsymParty.Owner))
         {
             throw new ArgumentOutOfRangeException(nameof(party));
@@ -81,7 +81,7 @@ internal sealed class FdoAsymKeyExchange : IFdoPairedKeyExchange
         }
 
         int ciphertextLength = keyBits / 8;
-        byte[] random = RandomNumberGenerator.GetBytes(randomLength);
+        byte[] random = FdoRandom.GetBytes(randomLength);
         if (party == FdoAsymParty.Owner)
         {
             return new FdoAsymKeyExchange(party, randomLength, ciphertextLength, random, ownerKey, null);
@@ -200,7 +200,7 @@ internal sealed class FdoAsymKeyExchange : IFdoPairedKeyExchange
 
     private void ThrowIfUnavailable()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        FdoGuard.ThrowIfDisposed(_disposed, this);
         if (_attempted)
         {
             throw new InvalidOperationException("The ASYMKEX exchange has already been consumed.");

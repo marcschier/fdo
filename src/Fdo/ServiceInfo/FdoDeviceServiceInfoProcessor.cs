@@ -47,7 +47,7 @@ internal sealed class FdoDeviceServiceInfoProcessor
         int maxDepth = 32,
         int maxItems = ushort.MaxValue)
     {
-        ArgumentNullException.ThrowIfNull(modules);
+        FdoGuard.ThrowIfNull(modules);
         _codec = new FdoServiceInfoCodec(maxEncodedBytes, maxDepth, maxItems);
         _maxEncodedBytes = maxEncodedBytes;
         _maxItems = maxItems;
@@ -170,7 +170,7 @@ internal sealed class FdoDeviceServiceInfoProcessor
         ref long encodedEntriesSize,
         bool rejectActiveKeys = false)
     {
-        ArgumentNullException.ThrowIfNull(produced);
+        FdoGuard.ThrowIfNull(produced);
         ReadOnlyMemory<byte> encoded = _codec.Encode(produced);
         IReadOnlyList<Entry> snapshot = _codec.Decode(encoded);
         foreach (Entry entry in snapshot)

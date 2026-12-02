@@ -18,7 +18,8 @@ public enum FdoDeviceHmacAlgorithm
     HmacSha384 = 1,
 }
 
-/// <summary>Device metadata advertised by the paired devmod inventory.</summary>
+/// <summary>Device metadata advertised by the devmod inventory.</summary>
+/// <remarks>The optional properties are advertised by FDO 1.1 sessions only.</remarks>
 /// <param name="Os">The operating system reported by the Device.</param>
 /// <param name="Architecture">The Device architecture reported in ServiceInfo.</param>
 /// <param name="Version">The Device software version reported in ServiceInfo.</param>
@@ -31,7 +32,32 @@ public sealed record FdoDeviceMetadata(
     string Version,
     string Device,
     string Separator,
-    string BinaryFormats);
+    string BinaryFormats)
+{
+    /// <summary>A text serial number. Do not set both serial number properties.</summary>
+    public string? SerialNumber { get; init; }
+
+    /// <summary>A binary serial number. Do not set both serial number properties.</summary>
+    public ReadOnlyMemory<byte>? BinarySerialNumber { get; init; }
+
+    /// <summary>The separator between path segments, distinct from <see cref="Separator"/>.</summary>
+    public string? PathSeparator { get; init; }
+
+    /// <summary>The newline sequence used by the Device.</summary>
+    public string? Newline { get; init; }
+
+    /// <summary>The suggested temporary directory, including its terminating path separator.</summary>
+    public string? TemporaryDirectory { get; init; }
+
+    /// <summary>The suggested installation directory, including its terminating path separator.</summary>
+    public string? InstallationDirectory { get; init; }
+
+    /// <summary>The Device's programming environments, separated by <see cref="Separator"/>.</summary>
+    public string? ProgrammingEnvironments { get; init; }
+
+    /// <summary>The advertised Manufacturer Usage Description URL. The library does not fetch it.</summary>
+    public string? MudUrl { get; init; }
+}
 
 /// <summary>
 /// Configuration for one paired Device run, optionally accepting a Delegate

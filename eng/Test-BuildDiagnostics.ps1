@@ -10,9 +10,11 @@ $reports = 0
 foreach ($entry in $solution.SelectNodes('//Project[@Path]')) {
     $projectPath = Join-Path $root $entry.Path
     [xml]$project = Get-Content -Raw -LiteralPath $projectPath
-    $targets = $project.SelectNodes('/Project/PropertyGroup/TargetFramework | /Project/PropertyGroup/TargetFrameworks')
-    if ($targets.Count -ne 1 -or $targets[0].InnerText -notmatch '^net\d+\.\d+(;net\d+\.\d+)*$') {
-        throw "Expected a literal framework declaration for $($entry.Path)."
+    $targets = $project.SelectNodes(
+        '/Project/PropertyGroup[not(@Condition)]/*[(self::TargetFramework or self::TargetFrameworks) and not(@Condition)]'
+    )
+    if ($targets.Count -ne 1 -or $targets[0].InnerText -notmatch '^net(?:standard)?\d+\.\d+(;net(?:standard)?\d+\.\d+)*$') {
+        throw "Expected a literal default framework declaration for $($entry.Path)."
     }
 
     foreach ($tfm in $targets[0].InnerText.Split(';')) {

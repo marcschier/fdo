@@ -13,6 +13,25 @@ namespace Fdo.Tests.Cryptography;
 public sealed class FdoKeyDerivationTests
 {
     [Test]
+    [Arguments(3, "3698248708070B965F5C25A2B6A8D361E4EF9A415351C302AF3A597DADC566B7")]
+    [Arguments(-17760706,
+        "750FCC4AB26D6C5E9BE71F9D4AC44FE6DA5DEFF55A3643D12DCDDD2CAFA0E0A849257433B280D98457E4D0DC4063B566F" +
+        "919E952B7AA53C3AF24D9BF7C0E6C6227702F50B359A7DDC3D32514A639E5BC203B1A9F2B27BA9AC90932CC10EC0685")]
+    public async Task Fdo11SuiteSelectsTheSpecifiedKdfHashAndOutputWidth(int suite, string expected)
+    {
+        byte[] secret = Convert.FromHexString("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F");
+        byte[] material = FdoKeyDerivation.DeriveFdo11(suite, secret, Convert.FromHexString("A1020304"));
+        try
+        {
+            await Assert.That(Convert.ToHexString(material)).IsEqualTo(expected);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(material);
+        }
+    }
+
+    [Test]
     [Arguments(
         "D6840F6B42F6EDAFD13116E0E12565202FEF8E9ECE7DCE03812464D04B9442DE",
         16,

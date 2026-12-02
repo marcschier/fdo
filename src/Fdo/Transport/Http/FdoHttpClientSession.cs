@@ -81,6 +81,7 @@ internal sealed class FdoHttpClientSession
     private readonly FdoCborCodec _codec;
     private readonly Uri _baseAddress;
     private string? _authorization;
+    private ushort? _lastPairedResponseType;
     private int _busy;
     private volatile bool _terminated;
 
@@ -102,9 +103,9 @@ internal sealed class FdoHttpClientSession
         FdoProtocolVersion version,
         int maxResponseBytes = DefaultMaxResponseBytes)
     {
-        ArgumentNullException.ThrowIfNull(httpClient);
-        ArgumentNullException.ThrowIfNull(baseAddress);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxResponseBytes);
+        FdoGuard.ThrowIfNull(httpClient);
+        FdoGuard.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNegativeOrZero(maxResponseBytes);
 
         if (!baseAddress.IsAbsoluteUri || !IsHttpScheme(baseAddress))
         {
@@ -116,7 +117,8 @@ internal sealed class FdoHttpClientSession
             throw new ArgumentException("The base address must not have a query or fragment.", nameof(baseAddress));
         }
 
-        if (!Enum.IsDefined(protocol))
+        if (protocol is not (FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0 or
+            FdoProtocolKind.TransferOwnership1 or FdoProtocolKind.TransferOwnership2))
         {
             throw new ArgumentOutOfRangeException(nameof(protocol), protocol, "Unknown FDO sub-protocol.");
         }
@@ -245,7 +247,7 @@ internal sealed class FdoHttpClientSession
         bool paired,
         CancellationToken cancellationToken)
     {
-        if (!FdoMessageTypes.IsRequest(Protocol, messageType))
+        if (!FdoMessageTypes.IsRequest(Protocol, messageType, Version))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(messageType),
@@ -253,7 +255,8 @@ internal sealed class FdoHttpClientSession
                 "The message type is not a request of this FDO sub-protocol.");
         }
 
-        if (!paired && FdoMessageTypes.RequiresUnavailableTo2Protection(Protocol, messageType))
+        if (!paired && (FdoMessageTypes.RequiresUnavailableTo2Protection(Protocol, messageType) ||
+            (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2)))
         {
             throw new NotSupportedException($"FDO message type {messageType} requires unavailable TO2 session protection.");
         }
@@ -263,9 +266,14 @@ internal sealed class FdoHttpClientSession
             throw new ArgumentException("An FDO message body must not be empty.", nameof(body));
         }
 
-        if (paired && (Version != FdoProtocolVersion.V20 || body.Length > ushort.MaxValue))
+        if (paired && (body.Length > ushort.MaxValue ||
+            (Version != FdoProtocolVersion.V20 &&
+             !(Version == FdoProtocolVersion.V11 &&
+               Protocol is FdoProtocolKind.DeviceInitialize or FdoProtocolKind.TransferOwnership0 or
+                   FdoProtocolKind.TransferOwnership1 or FdoProtocolKind.TransferOwnership2))))
         {
-            throw new ArgumentException("A paired FDO 2.0 body must fit in uint16.", nameof(body));
+            throw new ArgumentException(
+                "The selected paired version is not supported or the body exceeds uint16.", nameof(body));
         }
 
         body = ValidateOutboundBody(body, nameof(body));
@@ -274,7 +282,7 @@ internal sealed class FdoHttpClientSession
         try
         {
             Uri requestUri = GetMessageUri(messageType);
-            using HttpRequestMessage request = CreateRequest(requestUri, body, paired);
+            using HttpRequestMessage request = CreateRequest(requestUri, body, paired, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             FdoHttpResponse result = await ReadResponseAsync(
@@ -286,18 +294,30 @@ internal sealed class FdoHttpClientSession
 
             if (paired && result.Kind != FdoHttpResponseKind.Message)
             {
-                if (result.Kind == FdoHttpResponseKind.Error &&
-                    Protocol == FdoProtocolKind.TransferOwnership2 && _authorization is not null)
+                if (result.Kind == FdoHttpResponseKind.Error)
                 {
-                    // The Device role authenticates this Error on its live
-                    // channel. The HTTP session has ended either way.
-                    return result;
+                    if (Protocol == FdoProtocolKind.TransferOwnership2 &&
+                        (Version == FdoProtocolVersion.V11 || _authorization is not null))
+                    {
+                        // The Device role decides whether the Error requires protection.
+                        return result;
+                    }
+
+                    if (Version == FdoProtocolVersion.V11)
+                    {
+                        throw ReadClearFdo11Error(result.Body, messageType, response.StatusCode);
+                    }
                 }
 
                 throw new FdoTransportException(
                     FdoTransportFailure.UnexpectedStatus,
                     "The paired HTTP role does not process FDO Error messages.",
                     response.StatusCode);
+            }
+
+            if (paired)
+            {
+                _lastPairedResponseType = result.MessageType;
             }
 
             completed = true;
@@ -324,25 +344,56 @@ internal sealed class FdoHttpClientSession
         }
     }
 
+    private FdoTransportException ReadClearFdo11Error(
+        ReadOnlyMemory<byte> body, ushort previousMessageType, HttpStatusCode status)
+    {
+        FdoErrorMessageCodec.ErrorMessage error;
+        try
+        {
+            error = new FdoErrorMessageCodec(MaxResponseBytes).DecodeFdo11(body);
+        }
+        catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+        {
+            return new FdoTransportException(
+                FdoTransportFailure.InvalidResponse, "The FDO 1.1 HTTP Error body is invalid.", status, exception);
+        }
+
+        return error.PreviousMessageId == previousMessageType
+            ? new FdoTransportException(error.ErrorCode, error.PreviousMessageId, status)
+            : new FdoTransportException(
+                FdoTransportFailure.InvalidResponse,
+                "The FDO 1.1 HTTP Error names the wrong preceding message.", status);
+    }
+
     /// <summary>
     /// Reports a problem found in a server response by sending an FDO Error
     /// message (§5.1.1) and terminates the session. The server answers with
-    /// an empty body, which is not read.
+    /// an empty body. The version-101 path validates that acknowledgment.
     /// </summary>
     /// <param name="errorMessage">The CBOR ErrorMessage body.</param>
     /// <param name="cancellationToken">Cancels the exchange.</param>
-    /// <exception cref="NotSupportedException">FDO 2.0 Error sending is not implemented.</exception>
+    /// <exception cref="NotSupportedException">This operation does not send protected TO2 Errors.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session is terminated or another exchange is in progress. §5.1.1
     /// forbids an Error in answer to an Error.
     /// </exception>
     /// <exception cref="FdoTransportException">The server rejected the request.</exception>
     /// <exception cref="ArgumentException">An FDO Error message body must not be empty.</exception>
-    public async Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default)
+    public Task SendErrorAsync(ReadOnlyMemory<byte> errorMessage, CancellationToken cancellationToken = default) =>
+        SendClearErrorAsync(errorMessage, beforeTo2KeyExchange: false, cancellationToken);
+
+    private async Task SendClearErrorAsync(
+        ReadOnlyMemory<byte> errorMessage, bool beforeTo2KeyExchange, CancellationToken cancellationToken)
     {
         if (Version == FdoProtocolVersion.V20)
         {
             throw new NotSupportedException("FDO 2.0 Error handling and phase-specific protection are not implemented.");
+        }
+
+        if (Version == FdoProtocolVersion.V11 && Protocol == FdoProtocolKind.TransferOwnership2 &&
+            !beforeTo2KeyExchange)
+        {
+            throw new NotSupportedException("This operation only sends unprotected FDO Error messages.");
         }
 
         if (errorMessage.IsEmpty)
@@ -351,11 +402,33 @@ internal sealed class FdoHttpClientSession
         }
 
         errorMessage = ValidateOutboundBody(errorMessage, nameof(errorMessage));
+        byte? previous = null;
+        if (Version == FdoProtocolVersion.V11)
+        {
+            try
+            {
+                previous = new FdoErrorMessageCodec().DecodeFdo11(errorMessage).PreviousMessageId;
+            }
+            catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+            {
+                throw new ArgumentException("The FDO 1.1 Error body is invalid.", nameof(errorMessage), exception);
+            }
+        }
+
         EnterExchange();
         try
         {
+            if (beforeTo2KeyExchange &&
+                (Protocol != FdoProtocolKind.TransferOwnership2 || Version != FdoProtocolVersion.V11 ||
+                 _authorization is null || _lastPairedResponseType != previous ||
+                 previous is not ((byte)FdoTo2MessageType.ProveOVHdr11 or (byte)FdoTo2MessageType.OVNextEntry11)))
+            {
+                throw new InvalidOperationException("A clear TO2 Error requires an active FDO 1.1 voucher exchange.");
+            }
+
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
-            using HttpRequestMessage request = CreateRequest(requestUri, errorMessage);
+            using HttpRequestMessage request = CreateRequest(
+                requestUri, errorMessage, paired: Version == FdoProtocolVersion.V11, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             if (!response.IsSuccessStatusCode)
@@ -363,6 +436,14 @@ internal sealed class FdoHttpClientSession
                 throw new FdoTransportException(
                     FdoTransportFailure.UnexpectedStatus,
                     "The server rejected the FDO Error message.",
+                    response.StatusCode);
+            }
+
+            if (Version == FdoProtocolVersion.V11 &&
+                !(await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false)).IsEmpty)
+            {
+                throw new FdoTransportException(
+                    FdoTransportFailure.InvalidResponse, "The FDO 1.1 Error acknowledgment must be empty.",
                     response.StatusCode);
             }
         }
@@ -380,14 +461,15 @@ internal sealed class FdoHttpClientSession
     {
         // Sends one sealed TO2 Error in the active session and ends it. The
         // Owner accepts it with an empty HTTP 200; nothing is retried.
-        if (Protocol != FdoProtocolKind.TransferOwnership2 || Version != FdoProtocolVersion.V20)
+        if (Protocol != FdoProtocolKind.TransferOwnership2 ||
+            (Version != FdoProtocolVersion.V20 && Version != FdoProtocolVersion.V11))
         {
-            throw new InvalidOperationException("Only a paired FDO 2.0 TO2 session sends a protected Error.");
+            throw new InvalidOperationException("Only an FDO 1.1 or 2.0 TO2 session sends a protected Error.");
         }
 
         if (body.IsEmpty || body.Length > ushort.MaxValue)
         {
-            throw new ArgumentException("A paired FDO 2.0 Error body must be nonempty and fit in uint16.", nameof(body));
+            throw new ArgumentException("A protected FDO Error body must be nonempty and fit in uint16.", nameof(body));
         }
 
         EnterExchange();
@@ -399,7 +481,7 @@ internal sealed class FdoHttpClientSession
             }
 
             Uri requestUri = GetMessageUri(FdoMessageTypes.Error);
-            using HttpRequestMessage request = CreateRequest(requestUri, body, paired: true);
+            using HttpRequestMessage request = CreateRequest(requestUri, body, paired: true, cancellationToken);
             using HttpResponseMessage response = await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
             EnsureNotRedirectedAutomatically(response, requestUri);
             if (response.StatusCode != HttpStatusCode.OK)
@@ -453,9 +535,10 @@ internal sealed class FdoHttpClientSession
 
     private void ExitExchange() => Volatile.Write(ref _busy, 0);
 
-    private HttpRequestMessage CreateRequest(Uri requestUri, ReadOnlyMemory<byte> body, bool paired = false)
+    private HttpRequestMessage CreateRequest(
+        Uri requestUri, ReadOnlyMemory<byte> body, bool paired, CancellationToken cancellationToken)
     {
-        HttpContent content = paired ? new SingleUseContent(body) : new ReadOnlyMemoryContent(body);
+        HttpContent content = paired ? new SingleUseContent(body, cancellationToken) : CreateBufferedContent(body);
         content.Headers.ContentType = new MediaTypeHeaderValue(CborMediaType);
 
         var request = new HttpRequestMessage(HttpMethod.Post, requestUri) { Content = content };
@@ -464,7 +547,9 @@ internal sealed class FdoHttpClientSession
             // HTTP/1.1 with content and no Expect/Continue avoids the runtime's
             // retry path for an EOF after an ambiguously delivered request.
             request.Version = HttpVersion.Version11;
+#if !NETSTANDARD2_1
             request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+#endif
             request.Headers.ExpectContinue = false;
         }
 
@@ -476,14 +561,31 @@ internal sealed class FdoHttpClientSession
         return request;
     }
 
+#if NETSTANDARD2_1
+    private static ByteArrayContent CreateBufferedContent(ReadOnlyMemory<byte> body) => new(body.ToArray());
+#else
+    private static ReadOnlyMemoryContent CreateBufferedContent(ReadOnlyMemory<byte> body) => new(body);
+#endif
+
     private async Task<HttpResponseMessage> SendCoreAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         try
         {
             return await _httpClient
-                .SendAsync(request, cancellationToken)
+                .SendAsync(request, MaxResponseBytes, cancellationToken)
                 .ConfigureAwait(false);
         }
+#if NETSTANDARD2_1
+        catch (FdoBoundedHttpResponse.BodyLimitException ex)
+        {
+            throw TooLarge(ex.StatusCode);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new FdoTransportException(
+                FdoTransportFailure.InvalidResponse, "The FDO HTTP response has invalid framing.", innerException: ex);
+        }
+#endif
         catch (HttpRequestException ex)
         {
             throw new FdoTransportException(FdoTransportFailure.Network, "The FDO HTTP request failed.", innerException: ex);
@@ -519,7 +621,7 @@ internal sealed class FdoHttpClientSession
                 return await ReadMessageAsync(response, paired, cancellationToken).ConfigureAwait(false);
 
             case HttpStatusCode.InternalServerError:
-                return await ReadErrorAsync(response, cancellationToken).ConfigureAwait(false);
+                return await ReadErrorAsync(requestType, response, paired, cancellationToken).ConfigureAwait(false);
 
             case HttpStatusCode.Found:
             case HttpStatusCode.TemporaryRedirect:
@@ -574,7 +676,7 @@ internal sealed class FdoHttpClientSession
                 response.StatusCode);
         }
 
-        if (!FdoMessageTypes.IsResponse(Protocol, type))
+        if (!FdoMessageTypes.IsResponse(Protocol, type, Version))
         {
             throw new FdoTransportException(
                 FdoTransportFailure.InvalidResponse,
@@ -594,10 +696,26 @@ internal sealed class FdoHttpClientSession
         return FdoHttpResponse.Message(CreateStreamMessage(type, body, response.StatusCode));
     }
 
-    private async Task<FdoHttpResponse> ReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private async Task<FdoHttpResponse> ReadErrorAsync(
+        ushort requestType, HttpResponseMessage response, bool paired, CancellationToken cancellationToken)
     {
         // An Error terminates the run whether or not its body is usable.
         _terminated = true;
+
+        bool missingActiveToken = false;
+        if (Version == FdoProtocolVersion.V11 && _authorization is not null)
+        {
+            string? token = ReadAuthorization(response);
+            if (!string.Equals(token, _authorization, StringComparison.Ordinal))
+            {
+                missingActiveToken = token is null && paired &&
+                    FdoMessageTypes.AllowsTokenlessFdo11TokenError(requestType);
+                if (!missingActiveToken)
+                {
+                    throw MissingErrorToken(response.StatusCode);
+                }
+            }
+        }
 
         ushort? messageType = ReadMessageType(response);
         if (messageType is ushort type && type != FdoMessageTypes.Error)
@@ -609,6 +727,20 @@ internal sealed class FdoHttpClientSession
         }
 
         ReadOnlyMemory<byte> body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        if (missingActiveToken)
+        {
+            if (messageType == FdoMessageTypes.Error)
+            {
+                FdoTransportException error = ReadClearFdo11Error(body, requestType, response.StatusCode);
+                if (error.PeerErrorCode == FdoErrorCodes.InvalidToken)
+                {
+                    throw error;
+                }
+            }
+
+            throw MissingErrorToken(response.StatusCode);
+        }
+
         if (body.IsEmpty)
         {
             throw new FdoTransportException(
@@ -619,6 +751,9 @@ internal sealed class FdoHttpClientSession
 
         return FdoHttpResponse.Error(CreateStreamMessage(FdoMessageTypes.Error, body, response.StatusCode));
     }
+
+    private static FdoTransportException MissingErrorToken(HttpStatusCode status) =>
+        new(FdoTransportFailure.Authorization, "The HTTP Error does not carry the active session token.", status);
 
     private FdoCborCodec.StreamMessage CreateStreamMessage(ushort messageType, ReadOnlyMemory<byte> body, HttpStatusCode status)
     {
@@ -719,10 +854,15 @@ internal sealed class FdoHttpClientSession
         long? declaredLength = response.Content.Headers.ContentLength;
         if (declaredLength > MaxResponseBytes)
         {
-            throw TooLarge(response);
+            throw TooLarge(response.StatusCode);
         }
 
+#if NETSTANDARD2_1
+        Stream stream = await FdoStandardHttpContent.OpenStreamAsync(response.Content, cancellationToken)
+            .ConfigureAwait(false);
+#else
         Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+#endif
         await using (stream.ConfigureAwait(false))
         {
             int initial = declaredLength is long length
@@ -740,7 +880,7 @@ internal sealed class FdoHttpClientSession
                         byte[] probe = new byte[1];
                         if (await stream.ReadAsync(probe, cancellationToken).ConfigureAwait(false) != 0)
                         {
-                            throw TooLarge(response);
+                            throw TooLarge(response.StatusCode);
                         }
 
                         break;
@@ -763,10 +903,10 @@ internal sealed class FdoHttpClientSession
         }
     }
 
-    private FdoTransportException TooLarge(HttpResponseMessage response) => new(
+    private FdoTransportException TooLarge(HttpStatusCode status) => new(
         FdoTransportFailure.ResponseTooLarge,
-        string.Create(CultureInfo.InvariantCulture, $"The response body exceeds the {MaxResponseBytes}-byte limit."),
-        response.StatusCode);
+        FormattableString.Invariant($"The response body exceeds the {MaxResponseBytes}-byte limit."),
+        status);
 
     private abstract class PairedTransport(FdoHttpClientSession session) : IFdoHttpPeer
     {
@@ -775,9 +915,9 @@ internal sealed class FdoHttpClientSession
         protected async ValueTask<FdoHttpResponse> SendPairedAsync(
             ushort version, ushort messageType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
-            if (version != FdoProtocolVersion.V20.Value)
+            if (version != session.Version.Value)
             {
-                throw new InvalidOperationException("The paired HTTP transport requires FDO version 200.");
+                throw new InvalidOperationException("The request does not match the paired HTTP version.");
             }
 
             return await session.SendPairedAsync(messageType, body, cancellationToken).ConfigureAwait(false);
@@ -785,7 +925,7 @@ internal sealed class FdoHttpClientSession
     }
 
     private sealed class DeviceTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoDeviceTransport, IFdoDeviceErrorTransport
+        : PairedTransport(session), IFdoDeviceTransport, IFdoDeviceErrorTransport, IFdo11ClearErrorTransport
     {
         private readonly FdoHttpClientSession _session = session;
 
@@ -797,7 +937,7 @@ internal sealed class FdoHttpClientSession
         {
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            return new FdoOwnerResponse(200, (FdoTo2MessageType)response.MessageType, response.Body);
+            return new FdoOwnerResponse(protocolVersion, (FdoTo2MessageType)response.MessageType, response.Body);
         }
 
         public async ValueTask SendErrorAsync(
@@ -805,18 +945,23 @@ internal sealed class FdoHttpClientSession
             ReadOnlyMemory<byte> encodedBody,
             CancellationToken cancellationToken)
         {
-            if (protocolVersion != FdoProtocolVersion.V20.Value)
+            if (protocolVersion != _session.Version.Value)
             {
-                throw new InvalidOperationException("The paired HTTP transport requires FDO version 200.");
+                throw new InvalidOperationException("The protected Error must match the HTTP session version.");
             }
 
             await _session.SendPairedErrorAsync(encodedBody, cancellationToken).ConfigureAwait(false);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendClearErrorAsync(body, beforeTo2KeyExchange: true, cancellationToken));
     }
 
     private sealed class InitializeTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoDeviceInitializeTransport
+        : PairedTransport(session), IFdoDeviceInitializeTransport, IFdo11ClearErrorTransport
     {
+        private readonly FdoHttpClientSession _session = session;
+
         public async ValueTask<FdoDeviceInitializeResponse> SendAsync(
             ushort protocolVersion,
             FdoDeviceInitializeMessageType messageType,
@@ -826,13 +971,18 @@ internal sealed class FdoHttpClientSession
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
             return new FdoDeviceInitializeResponse(
-                200, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
+                protocolVersion, (FdoDeviceInitializeMessageType)response.MessageType, response.Body);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendErrorAsync(body, cancellationToken));
     }
 
     private sealed class RendezvousTransport(FdoHttpClientSession session)
-        : PairedTransport(session), IFdoRendezvousTransport
+        : PairedTransport(session), IFdoRendezvousTransport, IFdo11ClearErrorTransport
     {
+        private readonly FdoHttpClientSession _session = session;
+
         public async ValueTask<FdoRendezvousResponse> SendAsync(
             ushort protocolVersion,
             FdoRendezvousMessageType messageType,
@@ -841,25 +991,35 @@ internal sealed class FdoHttpClientSession
         {
             FdoHttpResponse response = await SendPairedAsync(
                 protocolVersion, (ushort)messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            return new FdoRendezvousResponse(200, (FdoRendezvousMessageType)response.MessageType, response.Body);
+            return new FdoRendezvousResponse(
+                protocolVersion, (FdoRendezvousMessageType)response.MessageType, response.Body);
         }
+
+        public ValueTask SendClearErrorAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken) =>
+            new(_session.SendErrorAsync(body, cancellationToken));
     }
 
-    private sealed class SingleUseContent(ReadOnlyMemory<byte> body) : HttpContent
+    private sealed class SingleUseContent(ReadOnlyMemory<byte> body, CancellationToken callerToken) : HttpContent
     {
         private int _serialized;
 
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            SerializeToStreamAsync(stream, context, CancellationToken.None);
+            SerializeOnceAsync(stream, callerToken);
 
-        protected override async Task SerializeToStreamAsync(
-            Stream stream, TransportContext? context, CancellationToken cancellationToken)
+#if !NETSTANDARD2_1
+        protected override Task SerializeToStreamAsync(
+            Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            SerializeOnceAsync(stream, cancellationToken);
+#endif
+
+        private async Task SerializeOnceAsync(Stream stream, CancellationToken cancellationToken)
         {
             if (Interlocked.Exchange(ref _serialized, 1) != 0)
             {
                 throw new InvalidOperationException("An FDO request body cannot be sent twice.");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);
         }
 

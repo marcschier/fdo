@@ -1,21 +1,48 @@
 # FDO qualification and support
 
-Use this page to choose an FDO 2.0 role, transport, and platform for a paired
-integration. Each result names the code that ran and the behavior it
-verified. The library does not yet support the complete Base Profile, and
-the tests do not establish interoperability with another implementation.
+Use this page to choose a protocol version, role, transport, and platform.
 Your application still owns authorization, destination admission, durable
-storage, and recovery.
+storage, and recovery. Qualification applies to the paths that ran, not
+the complete Base Profile or FIDO certification.
 
-Start with [role and transport coverage](#role-and-transport-coverage) for
-the current behavior. The [requirements audit](FdoBaseProfileAudit.md)
+| Version | Evidence and limits |
+|---|---|
+| FDO 2.0 (200, default) | The published `0.1.0-preview` contains .NET 10 and 11 assets. The paired managed and NativeAOT evidence below covers selected paths. An adapted Go fixture covers one onboarding path; it is not evidence for the unchanged Go example. |
+| FDO 1.1 (101, development only) | The [FDO 1.1 coverage matrix](Fdo11Coverage.md) separates paired paths from unchanged Go peer results and records open requirements. Version-101 code is not in the published `0.1.0-preview`. |
+
+Development commit `c74ca3e` passed the [managed and NativeAOT matrix][dual-version-ci]
+on Linux, Windows, and macOS with .NET 10 and 11. The unchanged Go peer
+does not accept compressed EC2, which has separate managed fixtures.
+
+At the same commit, the [diagnostic package matrix][standard-packed-matrix]
+verified that standalone .NET 8 apps on Linux x64 and Windows x64 and ARM64
+loaded the same signed `netstandard2.1` assembly from the package. The
+run also passed the pinned Go peer jobs, including Windows DH14/15.
+The diagnostic package cannot be staged, and no Standard asset has been
+published. The [release guide](FdoRelease.md#publication-gates) describes
+the checks the release package must pass.
+
+For FDO 2.0, start with [role and transport coverage](#role-and-transport-coverage).
+The [FDO 2.0 requirements audit](FdoBaseProfileAudit.md)
 records the gaps at `770f9d6`. Treat limits in a checkpoint row as limits
 of that checkpoint, not of later rows. Checkpoint IDs refer to the
 development history before the first squash and are not in `main`'s history.
 
+## FDO 1.1 evidence
+
+The [FDO 1.1 matrix](Fdo11Coverage.md) lists the evidence for each
+exchange. Unchanged Go peers exercise certificate-backed DI, TO0 and TO1,
+and protected TO2 replacement through authenticated Done2. The Go Device
+also completes credential reuse with the .NET Owner; the opposite pairing
+reaches protected ServiceInfo but does not complete. These fixtures do
+not qualify EPID or every cipher and key format. Paired .NET runs cover
+additional paths, including TCP and TLS. The local process-restart
+fixture verifies that only persisted, authenticated Done2 permits
+recovery for resale; it does not test distributed storage or power loss.
+
 ## Managed test evidence
 
-Counts are per target framework (TFM).
+These checkpoints cover FDO 2.0. Counts are per target framework (TFM).
 
 | Area | Verified checkpoint and scope |
 |---|---|
@@ -51,9 +78,18 @@ Clean `c78c88f` passed all 1,616 unfiltered managed tests per target on
 Linux x64 with .NET 10 and 11, with no failures or skips. This refreshes
 Linux managed evidence only.
 
+The [packed Standard enrollment run][standard-packed-csr] restored the
+same diagnostic `netstandard2.1/Fdo.dll` in standalone Windows and
+Linux .NET 8 apps. Both completed the paired FDO 2.0 flow from DI and
+voucher transfer through TO0, TO1, and protected TO2 `fdo.csr` simple
+enrollment with ECDH256/A128GCM. The Owner issued and committed the
+certificate once; the Device validated it and installed it only after
+authenticating `DoneAck`. This covers an ECDSA P-256 CSR in paired roles,
+not independent peer or FDO 2.0 conformance.
+
 ## NativeAOT test evidence
 
-Hosted [validation of `16c99ea`][infrastructure-ci] ran the NativeAOT
+For FDO 2.0, hosted [validation of `16c99ea`][infrastructure-ci] ran the NativeAOT
 smoke executable on Linux x64, Windows x64, and macOS 15 arm64 with
 dynamic code disabled on .NET 10.0.15 and 11.0.0. On each target Linux
 completed nine paired scenarios; Windows and macOS each completed six
@@ -108,9 +144,12 @@ platform or cipher matrix. Windows compiled the smoke but did not run it.
 
 ## Role and transport coverage
 
+This table describes FDO 2.0. Use the [version selector](FdoHosting.md#choose-a-protocol-version)
+to find the corresponding FDO 1.1 roles and bindings.
+
 | Role | Verified paired paths | Limits |
 |---|---|---|
-| Device | DI over HTTP; TO1 and TO2 over HTTP and HTTPS with a configured root on Linux; credential reuse and replacement; host-authorized Delegate proof and redirect. | The host provisions Device credentials and admits the selected destination. A signed `to1d` remains untrusted until TO2. The HTTP runner doesn't pin the resolved IP address, set the TLS server name independently of the URI, or follow redirects. |
+| Device | DI over HTTP; TO1 and TO2 over HTTP and HTTPS with a configured root on Linux; credential reuse and replacement; host-authorized Delegate proof and redirect. | The host provisions Device credentials and admits the selected destination. A signed `to1d` remains untrusted until TO2. The version-200 TO2 HTTP runner does not bind a resolved IP or follow redirects; the TLS name comes from the URI. |
 | Owner | Voucher transfer, TO0 registration, TO2 authenticated Device enrollment and credential replacement. The selected `fdo.csr` exchanges include simple enrollment, re-enrollment, format 281 CA distribution, attributes and server key generation. | The host authorizes issuance, commits the voucher and enrollment separately, and reconciles uncertain effects. An Owner commit is not evidence that the Device activated a new credential. Delegated TO2 does not support ASYMKEX or disable. |
 | Rendezvous | Direct and delegated TO0/TO1, with exact signed bytes, per-record expiry and host-authorized atomic updates. A delegated blob may contain up to three ordered addresses. Explicit delegated batch lookup supports up to eight blobs with null preferences. TO0 Error 104 is limited to authenticated submissions that lack Redirect permission. | Non-null `RVPref` is not implemented. HTTP hosts supply the observed TO0 submitter IP for the actual `OwnerSign` request; the library does not use forwarded headers. |
 
@@ -121,6 +160,9 @@ does not replace [offline Delegate status](FdoOfflineDelegateRevocation.md).
 Configure each policy separately.
 
 ## Platform and interoperability limits
+
+These limits apply to the FDO 2.0 paths below. See the
+[FDO 1.1 coverage matrix](Fdo11Coverage.md) for version 101.
 
 - A separate check on clean `8ae2855` matched three
   [known-answer vectors in the Go candidate][go-ecdh-vectors] on Windows
@@ -187,16 +229,45 @@ Configure each policy separately.
   `/32` with `ProveToRV`; the session distinguishes the requests by phase.
   The Device caches the complete result before starting TO2.
 
-## What blocks the remaining work
+## What blocks the release
+
+**FDO 1.1 EPID10/11 blocks `0.2.0-preview`.** Both variants need an
+approved provider, independently verifiable FDO 1.1 TO1 and TO2 proofs,
+and trusted issuer and current revocation material. Archived Intel SDK
+vectors establish verifier behavior for the SDK's own EPID 1.1 inputs,
+not FDO proof interoperability for either variant.
+
+The diagnostic package exercised the Standard crypto and transport on
+the qualified .NET 8 platforms, including private HTTPS. Standard
+FDO 1.1 DH14/15 uses distro OpenSSL on Linux and
+[host-provisioned SymCrypt](FdoHosting.md) on Windows. The Windows
+OpenSSL and Bouncy Castle experiments did not become production
+dependencies. FDO 1.1 also sends the
+[terminal TO2 Error](FdoHosting.md#fdo-11-error-handling) for the approved
+signature-rejection case, not for malformed proofs. The package consumer
+checks this distinction for an invalid signature, malformed CBOR, and a
+wrong-sized contribution. Its Linux revocation checks distinguish a
+signed expired revoking CRL from an invalidly signed CRL, including
+what happens when a good OCSP response is available. See the
+[FDO 1.1 coverage matrix](Fdo11Coverage.md) for the limits of these checks.
+
+After EPID qualifies, repeat the standalone .NET 8 and peer checks with
+the exact three-asset release package. Diagnostic results do not qualify
+that package.
+
+### Remaining FDO 2.0 limits
 
 | Area | Decision or evidence needed |
 |---|---|
 | Rendezvous | Non-null `RVPref` needs a decision on who supplies the signed value. Automatic DNS expansion and Device certificate-hash instructions need explicit host destination and TLS trust rules. |
 | Version and Errors | Client selection, no-common-version handling, vendor negotiation, and mixed-version voucher versus session AAD need explicit protocol rules. Other earlier-phase Errors still need a disclosure policy and validated framing. Do not retry an alternate version or encoding on rejection. |
 | Delegated dispositions and trust | `DispDisable` needs host authorization and durable Device deactivation and recovery semantics. NOM and CA Owner need separate trust and identity rules. The offline status interface does not itself authenticate CRL or OCSP evidence. |
-| Platform and interoperability | Windows and macOS lack a verified exact-width DH provider. macOS CCM is unsupported. The configured Go fixture completes one paired onboarding path; this does not establish Base Profile conformance. |
+| Platform and interoperability | FDO 2.0 exact-width DH is Linux-only. macOS CCM is unsupported. The configured Go fixture exercises a specific wire exchange, not Base Profile conformance. |
 | Delivery | The preview is for evaluation. A local package or a published preview does not qualify additional protocol or platform behavior. |
 
 [go]: https://github.com/fido-device-onboard/go-fdo/pull/285
 [go-ecdh-vectors]: https://github.com/bkgoodman/go-fdo/blob/930d18f414353903e8e9b847cb2cf3d37e0497ce/kex/ecdh_kat_test.go
 [infrastructure-ci]: https://github.com/marcschier/fdo/actions/runs/45825454836
+[dual-version-ci]: https://github.com/marcschier/fdo/actions/runs/46900419114
+[standard-packed-matrix]: https://github.com/marcschier/fdo/actions/runs/46900403876
+[standard-packed-csr]: https://github.com/marcschier/fdo/actions/runs/46856575934

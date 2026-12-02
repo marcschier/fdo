@@ -122,7 +122,7 @@ internal sealed class FdoCoseEncryptThenMacCodec
     /// <param name="plaintextLength">The plaintext length in bytes.</param>
     public static long GetEncodedLength(FdoCoseAeadAlgorithm suite, int plaintextLength)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(plaintextLength);
+        FdoGuard.ThrowIfNegative(plaintextLength);
         FdoTo2CipherSuites.EncryptThenMacParameters parameters = GetParameters(suite);
         int innerProtectedLength = EncodeProtectedAlgorithm((int)suite).Length;
         int outerProtectedLength = EncodeProtectedAlgorithm(parameters.CoseMacAlgorithm).Length;
@@ -261,7 +261,7 @@ internal sealed class FdoCoseEncryptThenMacCodec
         ReadOnlySpan<byte> encryptionKey,
         AuthenticatedMessage message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         if (encryptionKey.Length != GetParameters(suite).EncryptionKeySize)
         {
             throw new ArgumentException("The encryption key length does not match the suite.", nameof(encryptionKey));
@@ -326,9 +326,11 @@ internal sealed class FdoCoseEncryptThenMacCodec
         writer.WriteByteString(payload);
         writer.WriteEndArray();
         byte[] macInput = writer.Encode();
-        return parameters.Hash == HashAlgorithmName.SHA384
-            ? HMACSHA384.HashData(verificationKey, macInput)
-            : HMACSHA256.HashData(verificationKey, macInput);
+        bool sha384 = parameters.Hash == HashAlgorithmName.SHA384;
+        var tag = new byte[sha384 ? FdoHashValue.Sha384SizeInBytes : FdoHashValue.Sha256SizeInBytes];
+        _ = FdoHashValue.ComputeHmacBytes(
+            sha384 ? FdoHashAlgorithm.HmacSha384 : FdoHashAlgorithm.HmacSha256, verificationKey, macInput, tag);
+        return tag;
     }
 
     private static byte[] EncodeProtectedAlgorithm(int algorithm)

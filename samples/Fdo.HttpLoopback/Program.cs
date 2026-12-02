@@ -19,7 +19,9 @@ namespace Fdo.HttpLoopback;
 
 internal static class Program
 {
-    private static async Task Main()
+    private static Task Main() => RunAsync();
+
+    internal static async Task RunAsync()
     {
         using var fixture = new ManufacturingFixture();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -38,9 +40,9 @@ internal static class Program
         await gate.WaitAsync(timeout.Token).ConfigureAwait(false);
         gate.Release();
 
-        if (!manufacturer.DoneHandoffConfirmed)
+        if (credential.ProtocolVersion != 200 || !manufacturer.DoneHandoffConfirmed)
         {
-            throw new InvalidOperationException("The HTTP server did not confirm the response handoff.");
+            throw new InvalidOperationException("The default FDO 2.0 HTTP initialization did not complete.");
         }
 
         fixture.Transfer(credential);
@@ -48,7 +50,7 @@ internal static class Program
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
     }
 
-    private static async Task ProcessAsync(
+    internal static async Task ProcessAsync(
         HttpContext context,
         FdoHttpServerSession binding,
         SemaphoreSlim gate)
@@ -57,16 +59,8 @@ internal static class Program
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            HttpRequest request = context.Request;
-            FdoHttpServerResponse response = await binding.ProcessAsync(new FdoHttpServerRequest
-            {
-                Method = request.Method,
-                Target = request.HttpContext.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget,
-                AuthorizationValues = request.Headers.Authorization.Select(value => value ?? string.Empty).ToArray(),
-                ContentTypeValues = request.Headers.ContentType.Select(value => value ?? string.Empty).ToArray(),
-                ContentLength = request.ContentLength,
-                Body = request.Body
-            }, cancellationToken).ConfigureAwait(false);
+            FdoHttpServerResponse response = await binding.ProcessAsync(
+                CreateRequest(context.Request), cancellationToken).ConfigureAwait(false);
             HttpResponse http = context.Response;
             http.StatusCode = response.StatusCode;
             ReadOnlyMemory<byte> body = response.EncodedBody;
@@ -74,7 +68,11 @@ internal static class Program
             if (!body.IsEmpty)
             {
                 http.ContentType = "application/cbor";
-                http.Headers.Authorization = response.Authorization;
+                if (response.Authorization is string authorization)
+                {
+                    http.Headers.Authorization = authorization;
+                }
+
                 http.Headers["Message-Type"] = response.MessageType.ToString(CultureInfo.InvariantCulture);
                 await http.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
             }
@@ -95,4 +93,14 @@ internal static class Program
             gate.Release();
         }
     }
+
+    internal static FdoHttpServerRequest CreateRequest(HttpRequest request) => new()
+    {
+        Method = request.Method,
+        Target = request.HttpContext.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget,
+        AuthorizationValues = request.Headers.Authorization.Select(value => value ?? string.Empty).ToArray(),
+        ContentTypeValues = request.Headers.ContentType.Select(value => value ?? string.Empty).ToArray(),
+        ContentLength = request.ContentLength,
+        Body = request.Body
+    };
 }

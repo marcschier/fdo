@@ -41,7 +41,7 @@ internal sealed class FdoTo2InitialCodec
 
     public ReadOnlyMemory<byte> EncodeProbe(Probe message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         byte[] guid = CopyIdentifier(message.Guid, nameof(message));
         byte[] sugar = CopyIdentifier(message.Sugar, nameof(message));
         long[] hashes = CopyNumbers(message.HashTypes, "hash types", out long hashBytes);
@@ -65,8 +65,8 @@ internal sealed class FdoTo2InitialCodec
 
     public ReadOnlyMemory<byte> EncodeAcknowledgement(Acknowledgement message)
     {
-        ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(message.HashPrev);
+        FdoGuard.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message.HashPrev);
         byte[] guid = CopyIdentifier(message.Guid, nameof(message));
         byte[] nonce = CopyIdentifier(message.NonceTo2ProveDv, nameof(message));
         string[] exchanges = CopyNames(message.KeyExchangeSuites, out long exchangeBytes);
@@ -160,7 +160,7 @@ internal sealed class FdoTo2InitialCodec
     /// <exception cref="CryptographicException">The Device proof hash does not match the acknowledgement.</exception>
     public void VerifyAcknowledgementHash(ReadOnlyMemory<byte> sentAcknowledgement, FdoHashValue hashPrev2)
     {
-        ArgumentNullException.ThrowIfNull(hashPrev2);
+        FdoGuard.ThrowIfNull(hashPrev2);
         ReadOnlyMemory<byte> copy = _cbor.ValidateAndCopy(sentAcknowledgement);
         Acknowledgement acknowledgement = ReadAcknowledgement(copy);
         RequireFdo20(acknowledgement.CapabilityFlags);
@@ -238,7 +238,7 @@ internal sealed class FdoTo2InitialCodec
 
     private long[] CopyNumbers(IReadOnlyList<long> values, string field, out long encodedBytes)
     {
-        ArgumentNullException.ThrowIfNull(values);
+        FdoGuard.ThrowIfNull(values);
         int count = CheckListCount(values.Count, field);
         var copy = new long[count];
         encodedBytes = 0;
@@ -254,7 +254,7 @@ internal sealed class FdoTo2InitialCodec
 
     private string[] CopyNames(IReadOnlyList<string> values, out long encodedBytes)
     {
-        ArgumentNullException.ThrowIfNull(values);
+        FdoGuard.ThrowIfNull(values);
         int count = CheckListCount(values.Count, "key exchange suites");
         var copy = new string[count];
         encodedBytes = 0;

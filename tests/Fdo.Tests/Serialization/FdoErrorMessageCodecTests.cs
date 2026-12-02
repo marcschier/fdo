@@ -22,7 +22,7 @@ public sealed class FdoErrorMessageCodecTests
         await Assert.That(decoded.ErrorCode).IsEqualTo((ushort)1);
         await Assert.That(decoded.PreviousMessageId).IsEqualTo((byte)21);
         await Assert.That(decoded.UntrustedDescription).IsEqualTo("FDO message 21 failed.");
-        await Assert.That(decoded.CorrelationId).IsEqualTo(42UL);
+        await Assert.That(decoded.CorrelationId).IsEqualTo((ulong?)42);
     }
 
     [Test]
@@ -34,10 +34,10 @@ public sealed class FdoErrorMessageCodecTests
 
         await Assert.That(low.ErrorCode).IsEqualTo((ushort)0);
         await Assert.That(low.PreviousMessageId).IsEqualTo((byte)0);
-        await Assert.That(low.CorrelationId).IsEqualTo(0UL);
+        await Assert.That(low.CorrelationId).IsEqualTo((ulong?)0);
         await Assert.That(high.ErrorCode).IsEqualTo(ushort.MaxValue);
         await Assert.That(high.PreviousMessageId).IsEqualTo((byte)254);
-        await Assert.That(high.CorrelationId).IsEqualTo(ulong.MaxValue);
+        await Assert.That(high.CorrelationId).IsEqualTo((ulong?)ulong.MaxValue);
     }
 
     [Test]
@@ -73,6 +73,49 @@ public sealed class FdoErrorMessageCodecTests
         var codec = new FdoErrorMessageCodec();
 
         await Assert.That(Throws<NotSupportedException>(() => codec.Decode(Convert.FromHexString(hex)))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("C100")]
+    [Arguments("C11BFFFFFFFFFFFFFFFF")]
+    [Arguments("C074313937302D30312D30315430303A30303A30305A")]
+    public async Task Fdo11RetainsTaggedTimestampWithoutChangingModernDecoding(string timestamp)
+    {
+        var codec = new FdoErrorMessageCodec();
+        byte[] body = Convert.FromHexString("85011560" + timestamp + "182A");
+        FdoErrorMessageCodec.ErrorMessage decoded = codec.DecodeFdo11(body);
+        await Assert.That(Throws<NotSupportedException>(() => codec.Decode(body))).IsTrue();
+        Array.Fill(body, (byte)0);
+
+        await Assert.That(Convert.ToHexString(decoded.EncodedTimestamp!.Value.Span)).IsEqualTo(timestamp);
+        await Assert.That(decoded.CorrelationId).IsEqualTo((ulong?)42);
+    }
+
+    [Test]
+    public async Task Fdo11AcceptsAnAbsentDiagnosticIdWithoutRelaxingPreviousMessageValidation()
+    {
+        var codec = new FdoErrorMessageCodec();
+        byte[] noDiagnostics = Convert.FromHexString("85011560F6F6");
+        FdoErrorMessageCodec.ErrorMessage decoded = codec.DecodeFdo11(noDiagnostics);
+
+        await Assert.That(decoded.PreviousMessageId).IsEqualTo((byte)21);
+        await Assert.That(decoded.CorrelationId).IsNull();
+        await Assert.That(decoded.EncodedTimestamp).IsNull();
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.DecodeFdo11(Convert.FromHexString("850118FF60F6F6")))).IsTrue();
+        await Assert.That(Throws<NotSupportedException>(() => codec.Decode(noDiagnostics))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("00")]
+    [Arguments("C000")]
+    [Arguments("C120")]
+    [Arguments("C200")]
+    public async Task Fdo11RejectsInvalidTimestampEncodings(string timestamp)
+    {
+        var codec = new FdoErrorMessageCodec();
+        await Assert.That(Throws<CborContentException>(() =>
+            codec.DecodeFdo11(Convert.FromHexString("85011560" + timestamp + "00")))).IsTrue();
     }
 
     [Test]

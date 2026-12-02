@@ -96,7 +96,7 @@ public sealed class FdoRendezvousRegistrationRecord
     public FdoRendezvousRegistrationRecord(
         FdoRendezvousRegistration registration, Guid authenticatedIdentity, IPAddress? delegateSource)
     {
-        ArgumentNullException.ThrowIfNull(registration);
+        FdoGuard.ThrowIfNull(registration);
         if (authenticatedIdentity == Guid.Empty)
         {
             throw new ArgumentException("An authenticated identity must not be empty.", nameof(authenticatedIdentity));
@@ -106,7 +106,7 @@ public sealed class FdoRendezvousRegistrationRecord
 
         Registration = registration;
         AuthenticatedIdentity = authenticatedIdentity;
-        DeviceId = new Guid(registration.DeviceGuid.Span, bigEndian: true);
+        DeviceId = FdoDeviceGuid.Read(registration.DeviceGuid.Span);
     }
 
     internal static byte[] NormalizeSource(IPAddress source)
@@ -149,7 +149,7 @@ public sealed class FdoRendezvousRegistrationMutation
     public FdoRendezvousRegistrationMutation(
         FdoRendezvousRegistrationRecord record, Guid? expectedRevision, Guid? authorizedReplacementOf = null)
     {
-        ArgumentNullException.ThrowIfNull(record);
+        FdoGuard.ThrowIfNull(record);
         if (expectedRevision == Guid.Empty || expectedRevision == record.Registration.RegistrationId)
         {
             throw new ArgumentException("The expected revision must be a different, nonempty ID.", nameof(expectedRevision));
@@ -183,7 +183,7 @@ public sealed class FdoRendezvousRegistrationSnapshot
     /// <param name="records">The ordered registration snapshot.</param>
     public FdoRendezvousRegistrationSnapshot(Guid? revision, IReadOnlyList<FdoRendezvousRegistrationRecord> records)
     {
-        ArgumentNullException.ThrowIfNull(records);
+        FdoGuard.ThrowIfNull(records);
         if (revision == Guid.Empty || (revision is null && records.Count != 0))
         {
             throw new ArgumentException("A snapshot with records must have a nonempty revision.", nameof(revision));

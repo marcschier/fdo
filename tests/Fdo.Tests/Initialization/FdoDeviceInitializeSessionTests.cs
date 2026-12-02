@@ -3,7 +3,15 @@
 using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Globalization;
+#endif
 using System.IO;
+#if FDO_NATIVE_TRANSPORT_PROBE
+using System.Linq;
+#endif
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -17,6 +25,7 @@ using Fdo.Ownership;
 using Fdo.Serialization;
 using Fdo.Tests.Recovery;
 using Fdo.Tests.Transport;
+using Fdo.Transport;
 using Fdo.Transport.Http;
 
 namespace Fdo.Tests.Initialization;
@@ -24,10 +33,340 @@ namespace Fdo.Tests.Initialization;
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoDeviceInitializeSessionTests
 {
+#if FDO_NATIVE_TRANSPORT_PROBE
+    [Test]
+    [Arguments(101)]
+    [Arguments(200)]
+    public async Task InitializesOverStandardNativeTls(int version)
+    {
+        const string host = "standard-fdo-di.invalid";
+        const int limit = 8192;
+        using var fixture = new Fixture(protocolVersion: (ushort)version);
+        using var listener = new LoopbackHttpServer();
+        var address = new UriBuilder(Uri.UriSchemeHttps, host, listener.Address.Port, "manufacturing/").Uri;
+        fixture.AuthorizedHttpAddress = address;
+        using X509Certificate2 root = StandardNativeHttpProbe.CreateRoot();
+        using X509Certificate2 server = StandardNativeHttpProbe.CreateServerCertificate(root, host);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer, limit, "/manufacturing");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var hosts = new List<string?>();
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, serverCertificate: server, onHost: hosts.Add, offerHttp11Alpn: true);
+        using var http = new FdoHttpClient(new StandardNativeHttpProbe.Handler(address, root.RawData, limit));
+        var httpSession = new FdoHttpClientSession(http, address, FdoProtocolKind.DeviceInitialize,
+            version == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20, limit);
+        Task<FdoDeviceInitializeCredential> installing = fixture.Device.RunAsync(
+            httpSession.CreateInitializeTransport(), timeout.Token).AsTask();
+
+        await Task.WhenAll(serving, installing);
+        IReadOnlyList<RecordedRequest> requests = await serving;
+        FdoDeviceInitializeCredential installed = await installing;
+        FdoManufacturerInitializeVoucher retained = fixture.HostVoucher
+            ?? throw new InvalidOperationException("The Manufacturer did not persist a voucher.");
+        await Assert.That(requests.Count).IsEqualTo(2);
+        string prefix = $"/manufacturing/fdo/{version.ToString(CultureInfo.InvariantCulture)}/msg/";
+        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo(prefix + "10");
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo(prefix + "12");
+        await Assert.That(requests[0].Authorization).IsNull();
+        await Assert.That(requests[1].Authorization!.StartsWith("Bearer ", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(hosts.SequenceEqual(new[] { address.Authority, address.Authority })).IsTrue();
+        await Assert.That(installed.ProtocolVersion).IsEqualTo((ushort)version);
+        await Assert.That(installed.DeviceGuid.Span.SequenceEqual(retained.DeviceGuid.Span)).IsTrue();
+        await Assert.That(fixture.HostInstalled == installed).IsTrue();
+        await Assert.That(fixture.Events.IndexOf("persist") < fixture.Events.IndexOf("install")).IsTrue();
+        byte[] expected = HMACSHA256.HashData(fixture.Secret, fixture.LastHmacInput!);
+        FdoHashValue persisted = FdoHashValue.Decode(retained.EncodedVoucherHeaderHmac);
+        await Assert.That(persisted.Encode().Span.SequenceEqual(
+            new FdoHashValue(FdoHashAlgorithm.HmacSha256, expected).Encode().Span)).IsTrue();
+        await Assert.That(binding.IsComplete && fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Device.DoneReceived).IsTrue();
+        await Assert.That(listener.HasPendingConnection).IsFalse();
+    }
+
+#endif
+
+    [Test]
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task Fdo11CertificateBackedDiPersistsVoucherBeforeInstallingCredential(int keySize)
+    {
+        using var fixture = new Fixture(
+            deviceCurve: keySize, manufacturerCurve: keySize, protocolVersion: 101);
+        FdoDeviceInitializeCredential credential = await fixture.RunAsync();
+        FdoManufacturerInitializeVoucher persisted = fixture.HostVoucher!;
+        FdoManufacturerInitializeRequest request = fixture.ManufacturerRequest!;
+        Fdo11VoucherCodec.Voucher voucher = Fdo11VoucherCodec.Decode(persisted.EncodedVoucher, 0, 0);
+
+        await Assert.That(credential.ProtocolVersion).IsEqualTo((ushort)101);
+        await Assert.That(request.ProtocolVersion).IsEqualTo((ushort)101);
+        await Assert.That(request.CapabilityFlags.IsEmpty).IsTrue();
+        await Assert.That(credential.DeviceGuid.Span.SequenceEqual(voucher.Header.DeviceGuid.Span)).IsTrue();
+        await Assert.That(fixture.LastHmacInput!.AsSpan().SequenceEqual(voucher.Header.Contents.Span)).IsTrue();
+        await Assert.That(fixture.Events.IndexOf("persist") < fixture.Events.IndexOf("install")).IsTrue();
+        Fdo11VoucherCodec.VerifyCertificateChainHash(voucher);
+    }
+
+    [Test]
+    [Arguments(256, false)]
+    [Arguments(384, false)]
+    [Arguments(256, true)]
+    [Arguments(384, true)]
+    public async Task Fdo11InstallsTheHashOfTheExactNonSpkiInitialOwnerKey(int keySize, bool cose)
+    {
+        using var fixture = new Fixture(
+            deviceCurve: keySize, manufacturerCurve: keySize, protocolVersion: 101);
+        var request = new CertificateRequest("CN=FDO initial Owner", fixture.ManufacturerKey,
+            keySize == 256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-1), now.AddHours(1));
+        IReadOnlyList<ReadOnlyMemory<byte>> ownerChain = [certificate.RawData];
+        fixture.InitialOwnerCertificates = cose ? null : ownerChain;
+        fixture.UseCoseOwnerKey = cose;
+
+        FdoDeviceInitializeCredential installed = await fixture.RunAsync();
+
+        Fdo11VoucherCodec.Voucher retained = Fdo11VoucherCodec.Decode(fixture.HostVoucher!.EncodedVoucher, 0, 0);
+        var keys = new FdoPublicKeyCodec();
+        ReadOnlyMemory<byte> exactKey = cose
+            ? keys.EncodeFdo11CoseKey(fixture.ManufacturerKey) : keys.EncodeCertificateChain(ownerChain);
+        var digest = keySize == 256 ? FdoHashAlgorithm.Sha256 : FdoHashAlgorithm.Sha384;
+        ReadOnlyMemory<byte> expectedHash = FdoHashValue.ComputeDigest(digest, exactKey.Span).Encode();
+        ReadOnlyMemory<byte> spkiHash = FdoHashValue.ComputeDigest(
+            digest, keys.Encode(fixture.ManufacturerKey).Span).Encode();
+        await Assert.That(retained.Header.ManufacturerKey.Span.SequenceEqual(exactKey.Span)).IsTrue();
+        await Assert.That(installed.EncodedManufacturerKeyHash.Span.SequenceEqual(expectedHash.Span)).IsTrue();
+        await Assert.That(installed.EncodedManufacturerKeyHash.Span.SequenceEqual(spkiHash.Span)).IsFalse();
+        Fdo11VoucherCodec.VerifyCertificateChainHash(retained);
+    }
+
+    [Test]
+    public async Task Fdo11DeviceDoesNotInstallWhenDoneUsesTheWrongVersion()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        fixture.RewriteDone = response =>
+            new FdoDeviceInitializeResponse(200, response.MessageType, response.EncodedBody);
+
+        await CatchAsync<CborContentException>(() => fixture.RunAsync());
+
+        await Assert.That(fixture.HostVoucher).IsNotNull();
+        await Assert.That(fixture.Device.DoneReceived).IsFalse();
+        await Assert.That(fixture.HostInstalled).IsNull();
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task InitializesOverHttpWithHostAuthorizationAndSeparateHandoff(bool hasManufacturingInfo)
+    public async Task Fdo11ManufacturerReturnsTerminalErrorForMalformedRequest(bool afterAppStart)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        string? token = null;
+        if (afterAppStart)
+        {
+            ReadOnlyMemory<byte> start = new FdoDeviceInitializeCodec().EncodeFdo11AppStart(null);
+            FdoHttpServerResponse credentials = await SendAsync(binding, 10, start, null);
+            token = credentials.Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+            binding.ConfirmResponseSent();
+        }
+
+        byte previous = afterAppStart ? (byte)12 : (byte)10;
+        byte[] malformed = [0x80];
+        FdoHttpServerResponse response = await SendAsync(binding, previous, malformed, token);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(response.EncodedBody);
+
+        await Assert.That(response.MessageType).IsEqualTo((ushort)255);
+        await Assert.That(response.StatusCode).IsEqualTo(500);
+        await Assert.That(response.Authorization).IsEqualTo(token);
+        await Assert.That(response.IsTerminal).IsTrue();
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo(previous);
+        await Assert.That(fixture.Manufacturer.PreparationStarted).IsEqualTo(afterAppStart);
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsFalse();
+        await CatchAsync<ObjectDisposedException>(() =>
+            SendAsync(binding, previous, malformed, token));
+
+        static async Task<FdoHttpServerResponse> SendAsync(
+            FdoHttpServerSession binding, byte type, ReadOnlyMemory<byte> body, string? authorization)
+        {
+            await using var stream = new MemoryStream(body.ToArray(), writable: false);
+            return await binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = type == 10 ? "/fdo/101/msg/10" : "/fdo/101/msg/12",
+                ContentTypeValues = ["application/cbor"],
+                AuthorizationValues = authorization is null ? [] : [authorization],
+                ContentLength = body.Length,
+                Body = stream,
+            });
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fdo11InvalidTokenDoesNotReadTheBodyRevealTheTokenOrEndTheSession(bool omitToken)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        await using var start = new MemoryStream(new FdoDeviceInitializeCodec().EncodeFdo11AppStart(null).ToArray());
+        FdoHttpServerResponse hello = await binding.ProcessAsync(new FdoHttpServerRequest
+        {
+            Method = "POST",
+            Target = "/fdo/101/msg/10",
+            ContentTypeValues = ["application/cbor"],
+            ContentLength = start.Length,
+            Body = start,
+        });
+        binding.ConfirmResponseSent();
+        string token = hello.Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+        await using var unread = new MemoryStream();
+
+        FdoHttpServerResponse rejected = await PostHmacAsync(unread, omitToken ? [] : ["Bearer wrong"]);
+
+        await Assert.That(rejected.StatusCode).IsEqualTo(500);
+        await Assert.That(rejected.MessageType).IsEqualTo(FdoMessageTypes.Error);
+        await Assert.That(rejected.Authorization).IsNull();
+        await Assert.That(rejected.IsTerminal && !rejected.EndsBinding).IsTrue();
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(rejected.EncodedBody);
+        await Assert.That(error.ErrorCode).IsEqualTo(FdoErrorCodes.InvalidToken);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)FdoMessageTypes.DISetHmac);
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+
+        await using var malformed = new MemoryStream([0x80], writable: false);
+        FdoHttpServerResponse reply = await PostHmacAsync(malformed, [token]);
+        await Assert.That(reply.Authorization).IsEqualTo(token);
+        await Assert.That(reply.EndsBinding).IsTrue();
+        FdoErrorMessageCodec.ErrorMessage admitted = new FdoErrorMessageCodec().DecodeFdo11(reply.EncodedBody);
+        await Assert.That(admitted.ErrorCode).IsEqualTo(FdoErrorCodes.MessageBodyError);
+
+        ValueTask<FdoHttpServerResponse> PostHmacAsync(MemoryStream body, string[] authorization) =>
+            binding.ProcessAsync(new FdoHttpServerRequest
+            {
+                Method = "POST",
+                Target = "/fdo/101/msg/12",
+                ContentTypeValues = ["application/cbor"],
+                AuthorizationValues = authorization,
+                ContentLength = body.Length,
+                Body = body,
+            });
+    }
+
+    [Test]
+    public async Task Fdo11DeviceReportsMalformedSetCredentialsBeforeStaging()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new LoopbackHttpServer();
+        fixture.AuthorizedHttpAddress = listener.Address;
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+                response.MessageType == 11 ? new byte[] { 0x80 } : response.EncodedBody);
+
+        await CatchAsync<CborContentException>(() =>
+            FdoHttp.RunDeviceInitializeAsync(fixture.Device, listener.Address, 8192, timeout.Token).AsTask());
+        IReadOnlyList<RecordedRequest> requests = await serving;
+
+        await Assert.That(requests.Count).IsEqualTo(2);
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        await Assert.That(requests[1].Authorization).IsNotNull();
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(requests[1].Body);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)11);
+        await Assert.That(fixture.Device.StagingStarted).IsFalse();
+        await Assert.That(fixture.Manufacturer.VoucherPersistenceStarted).IsFalse();
+    }
+
+    [Test]
+    public async Task Fdo11MalformedDoneReportsOneErrorWithoutInstallingOrUndoingThePersistedVoucher()
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new LoopbackHttpServer();
+        fixture.AuthorizedHttpAddress = listener.Address;
+        using var binding = FdoHttpServerSession.ForManufacturer(fixture.Manufacturer);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task<IReadOnlyList<RecordedRequest>> serving = listener.ServeSessionAsync(
+            binding, timeout.Token, transformResponse: response =>
+                response.MessageType == 13 ? new byte[] { 0x81, 0x00 } : response.EncodedBody, acceptFinalError: true);
+
+        await CatchAsync<CborContentException>(() =>
+            FdoHttp.RunDeviceInitializeAsync(fixture.Device, listener.Address, 8192, timeout.Token).AsTask());
+        IReadOnlyList<RecordedRequest> requests = await serving;
+
+        await Assert.That(requests.Count).IsEqualTo(3);
+        RecordedRequest report = requests[2];
+        await Assert.That(report.Uri!.AbsolutePath).IsEqualTo("/fdo/101/msg/255");
+        string token = requests[1].Authorization ?? throw new InvalidOperationException("DI did not allocate a token.");
+        await Assert.That(report.Authorization).IsEqualTo(token);
+        FdoErrorMessageCodec.ErrorMessage error = new FdoErrorMessageCodec().DecodeFdo11(report.Body);
+        await Assert.That(error.ErrorCode).IsEqualTo((ushort)100);
+        await Assert.That(error.PreviousMessageId).IsEqualTo((byte)13);
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Manufacturer.PersistedVoucher).IsNotNull();
+        await Assert.That(fixture.Device.CredentialStaged).IsTrue();
+        await Assert.That(fixture.Device.DoneReceived).IsFalse();
+        await Assert.That(fixture.Device.InstallationStarted).IsFalse();
+
+        await using var body = new MemoryStream(report.Body, writable: false);
+        await CatchAsync<ObjectDisposedException>(() => binding.ProcessAsync(new FdoHttpServerRequest
+        {
+            Method = "POST",
+            Target = "/fdo/101/msg/255",
+            ContentTypeValues = ["application/cbor"],
+            AuthorizationValues = [token],
+            ContentLength = report.Body.Length,
+            Body = body,
+        }).AsTask());
+    }
+
+    [Test]
+    [Arguments(13)]
+    [Arguments(11)]
+    public async Task Fdo11StreamChecksThePrecedingMessageInAnErrorAfterDone(int previous)
+    {
+        using var fixture = new Fixture(protocolVersion: 101);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, timeout.Token);
+        await using NetworkStream stream = client.GetStream();
+        using TcpClient server = await listener.AcceptTcpClientAsync(timeout.Token);
+        await using NetworkStream peer = server.GetStream();
+        Task serving = Fdo11Stream.ServeManufacturerAsync(
+            fixture.Manufacturer, peer, TimeSpan.FromSeconds(10), timeout.Token).AsTask();
+        var codec = new FdoDeviceInitializeCodec();
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.DIAppStart,
+            null, codec.EncodeFdo11AppStart(null), timeout.Token);
+        var credentials = await Fdo11StreamFraming.ReadAsync(stream, timeout.Token);
+        await Assert.That(credentials?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.DISetCredentials);
+        FdoHashValue hmac = FdoHashValue.ComputeHmac(FdoHashAlgorithm.HmacSha256, new byte[32], [1]);
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.DISetHmac,
+            null, codec.EncodeSetHmac(hmac), timeout.Token);
+        var done = await Fdo11StreamFraming.ReadAsync(stream, timeout.Token);
+        await Assert.That(done?.MessageType).IsEqualTo((ushort?)FdoMessageTypes.DIDone);
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.MessageBodyError, (byte)previous, 1);
+        await Fdo11StreamFraming.WriteAsync(stream, FdoMessageTypes.Error, null, error, timeout.Token);
+
+        FdoTransportException rejected = await CatchAsync<FdoTransportException>(() => serving);
+        bool correlated = previous == FdoMessageTypes.DIDone;
+        await Assert.That(rejected.Failure)
+            .IsEqualTo(correlated ? FdoTransportFailure.PeerError : FdoTransportFailure.InvalidRequest);
+        await Assert.That(rejected.PreviousMessageId).IsEqualTo(correlated ? (byte?)previous : null);
+        await Assert.That(fixture.Manufacturer.DoneHandoffConfirmed).IsTrue();
+        await Assert.That(fixture.Manufacturer.PersistedVoucher).IsNotNull();
+        server.Client.Shutdown(SocketShutdown.Send);
+        await Assert.That(await Fdo11StreamFraming.ReadAsync(stream, timeout.Token)).IsNull();
+    }
+
+    [Test]
+    [Arguments(false, 200)]
+    [Arguments(true, 200)]
+    [Arguments(false, 101)]
+    [Arguments(true, 101)]
+    public async Task InitializesOverHttpWithHostAuthorizationAndSeparateHandoff(bool hasManufacturingInfo, int version)
     {
         byte[] encodedInfo = Convert.FromHexString("6673657269616C");
         ReadOnlyMemory<byte>? manufacturingInfo = null;
@@ -36,7 +375,7 @@ public sealed class FdoDeviceInitializeSessionTests
             manufacturingInfo = encodedInfo;
         }
 
-        using var fixture = new Fixture(manufacturingInfo: manufacturingInfo);
+        using var fixture = new Fixture(manufacturingInfo: manufacturingInfo, protocolVersion: (ushort)version);
         using var listener = new LoopbackHttpServer();
         Uri address = new(listener.Address, "manufacturing/");
         fixture.AuthorizedHttpAddress = address;
@@ -49,8 +388,10 @@ public sealed class FdoDeviceInitializeSessionTests
         IReadOnlyList<RecordedRequest> requests = await serving;
 
         await Assert.That(requests.Count).IsEqualTo(2);
-        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo("/manufacturing/fdo/200/msg/10");
-        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo("/manufacturing/fdo/200/msg/12");
+        string versionPath = version == 101 ? "/manufacturing/fdo/101/msg/" : "/manufacturing/fdo/200/msg/";
+        await Assert.That(requests[0].Uri!.AbsolutePath).IsEqualTo(versionPath + "10");
+        await Assert.That(requests[1].Uri!.AbsolutePath).IsEqualTo(versionPath + "12");
+        await Assert.That(credential.ProtocolVersion).IsEqualTo((ushort)version);
         await Assert.That(requests[0].Authorization).IsNull();
         await Assert.That(requests[1].Authorization!.StartsWith("Bearer ", StringComparison.Ordinal)).IsTrue();
         await Assert.That(fixture.Events.IndexOf("device-authorize") < fixture.Events.IndexOf("stage")).IsTrue();
@@ -302,7 +643,9 @@ public sealed class FdoDeviceInitializeSessionTests
     }
 
     [Test]
-    public async Task ReopensBothDiJournalsAndStartsFreshOnlyAfterReconciliation()
+    [Arguments(101)]
+    [Arguments(200)]
+    public async Task ReopensBothDiJournalsAndStartsFreshOnlyAfterReconciliation(int version)
     {
         using var deviceJournal = new DurableRoleJournal();
         using var stationJournal = new DurableRoleJournal();
@@ -312,7 +655,8 @@ public sealed class FdoDeviceInitializeSessionTests
         DurableRoleJournal.Writer interruptedStation = stationJournal.FenceAndOpen();
         Guid previousDeviceRun;
         Guid previousStationRun;
-        using (var interrupted = new Fixture(borrowedKeys: (deviceKey, stationKey))
+        ReadOnlyMemory<byte> previousGuid;
+        using (var interrupted = new Fixture(borrowedKeys: (deviceKey, stationKey), protocolVersion: (ushort)version)
         {
             DropDone = true,
             DeviceEffect = RecordWithVersion(interruptedDevice, 0),
@@ -322,6 +666,7 @@ public sealed class FdoDeviceInitializeSessionTests
             previousDeviceRun = interrupted.Device.RunId;
             previousStationRun = interrupted.Manufacturer.RunId;
             await CatchAsync<IOException>(() => interrupted.RunAsync());
+            previousGuid = interrupted.HostVoucher!.DeviceGuid;
         }
 
         DurableRoleJournal.Writer recoveredDevice = deviceJournal.FenceAndOpen();
@@ -346,17 +691,19 @@ public sealed class FdoDeviceInitializeSessionTests
         // it does not manufacture evidence that DI.Done reached the Device.
         recoveredDevice.Record(previousDeviceRun, "quarantine", oldDevice[1].Input, 2);
         recoveredStation.Record(previousStationRun, "quarantine", oldStation[0].Input, 1);
-        using var fresh = new Fixture(borrowedKeys: (deviceKey, stationKey))
+        using var fresh = new Fixture(borrowedKeys: (deviceKey, stationKey), protocolVersion: (ushort)version)
         {
             DeviceEffect = RecordWithVersion(recoveredDevice, 3),
             StationEffect = RecordWithVersion(recoveredStation, 2),
         };
-        await fresh.RunAsync();
+        FdoDeviceInitializeCredential installed = await fresh.RunAsync();
 
         var newDevice = deviceJournal.ReadEffects();
         var newStation = stationJournal.ReadEffects();
         await Assert.That(fresh.Device.RunId != previousDeviceRun).IsTrue();
         await Assert.That(fresh.Manufacturer.RunId != previousStationRun).IsTrue();
+        await Assert.That(installed.ProtocolVersion).IsEqualTo((ushort)version);
+        await Assert.That(installed.DeviceGuid.Span.SequenceEqual(previousGuid.Span)).IsFalse();
         await Assert.That(newDevice.Length).IsEqualTo(6);
         await Assert.That(newStation.Length).IsEqualTo(3);
         await Assert.That(newDevice[^1].RunId).IsEqualTo(fresh.Device.RunId);
@@ -813,14 +1160,17 @@ public sealed class FdoDeviceInitializeSessionTests
     {
         private readonly X509Certificate2 _certificate;
         private readonly bool _ownsKeys;
+        private readonly ushort _protocolVersion;
         private bool _deviceReserved;
 
         public Fixture(
             int deviceCurve = 256,
             int manufacturerCurve = 256,
             ReadOnlyMemory<byte>? manufacturingInfo = null,
-            (ECDsa Device, ECDsa Manufacturer)? borrowedKeys = null)
+            (ECDsa Device, ECDsa Manufacturer)? borrowedKeys = null,
+            ushort protocolVersion = 200)
         {
+            _protocolVersion = protocolVersion;
             _ownsKeys = borrowedKeys is null;
             DeviceKey = borrowedKeys?.Device ??
                 ECDsa.Create(deviceCurve == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
@@ -839,6 +1189,8 @@ public sealed class FdoDeviceInitializeSessionTests
         public List<string> Events { get; } = [];
         public ECDsa DeviceKey { get; }
         public ECDsa ManufacturerKey { get; }
+        public IReadOnlyList<ReadOnlyMemory<byte>>? InitialOwnerCertificates { get; set; }
+        public bool UseCoseOwnerKey { get; set; }
         public RSA? RsaManufacturerKey { get; set; }
         public bool RestrictedRsa { get; set; }
         public IReadOnlyList<ReadOnlyMemory<byte>> Certificates { get; }
@@ -881,6 +1233,7 @@ public sealed class FdoDeviceInitializeSessionTests
         public FdoManufacturerInitializeSession CreateManufacturer() => new(new FdoManufacturerInitializeOptions
         {
             Handler = this,
+            ProtocolVersion = _protocolVersion,
             UseVoucherHeaderHmac = true,
         });
 
@@ -888,6 +1241,7 @@ public sealed class FdoDeviceInitializeSessionTests
         {
             AttestationKey = DeviceKey,
             Handler = this,
+            ProtocolVersion = _protocolVersion,
             EncodedDeviceMfgInfo = ManufacturingInfo,
             UseVoucherHeaderHmac = true,
             MaxMessageSize = maxMessageSize,
@@ -974,6 +1328,29 @@ public sealed class FdoDeviceInitializeSessionTests
 
             ManufacturerReserved = true;
             ProposalCount++;
+            if (_protocolVersion == 101)
+            {
+                byte[] routes = Convert.FromHexString("818182054A696C6F63616C686F7374");
+                FdoManufacturerInitializeProposal fdo11;
+                if (InitialOwnerCertificates is { } ownerChain)
+                {
+                    fdo11 = FdoManufacturerInitializeProposal.CreateFdo11WithOwnerCertificateChain(
+                        "test-device", ownerChain, Certificates, routes);
+                }
+                else if (UseCoseOwnerKey)
+                {
+                    fdo11 = FdoManufacturerInitializeProposal.CreateFdo11WithCoseKey(
+                        "test-device", ManufacturerKey, Certificates, routes);
+                }
+                else
+                {
+                    fdo11 = FdoManufacturerInitializeProposal.CreateFdo11(
+                        "test-device", ManufacturerKey, Certificates, routes);
+                }
+
+                return ValueTask.FromResult(fdo11);
+            }
+
             FdoManufacturerInitializeProposal proposal = RsaManufacturerKey is RSA rsa
                 ? FdoManufacturerInitializeProposal.CreateRsa(
                     "test-device", rsa, Certificates, RestrictedRsa, ProposalRendezvous)

@@ -72,7 +72,7 @@ internal sealed class FdoInitialMessageCodec
 
     public ReadOnlyMemory<byte> Encode(InitialMessage message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         bool hasIdentifier = HasIdentifier(message.MessageType);
 
         if (hasIdentifier != message.GuidOrNonce.HasValue ||

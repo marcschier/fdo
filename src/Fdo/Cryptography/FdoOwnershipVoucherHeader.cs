@@ -39,20 +39,23 @@ internal sealed class FdoOwnershipVoucherHeader
     public bool HasLocalRendezvous { get; }
     public bool HasInvalidDns { get; }
 
-    public byte[] CreateHeaderInfo()
+    public byte[] CreateHeaderInfo() => CreateHeaderInfo(Guid.Span, DeviceInfo);
+
+    internal static byte[] CreateHeaderInfo(ReadOnlySpan<byte> guid, string deviceInfo)
     {
-        int deviceInfoLength = Encoding.UTF8.GetByteCount(DeviceInfo);
-        byte[] result = new byte[checked(Guid.Length + deviceInfoLength)];
-        Guid.Span.CopyTo(result);
-        Encoding.UTF8.GetBytes(DeviceInfo, result.AsSpan(Guid.Length));
+        int deviceInfoLength = Encoding.UTF8.GetByteCount(deviceInfo);
+        byte[] result = new byte[checked(guid.Length + deviceInfoLength)];
+        guid.CopyTo(result);
+        Encoding.UTF8.GetBytes(deviceInfo, result.AsSpan(guid.Length));
         return result;
     }
 
-    public byte[] CreateInitialEntryHashInput(ReadOnlySpan<byte> encodedHeaderHmac)
+    internal static byte[] CreateInitialEntryHashInput(
+        ReadOnlySpan<byte> contents, ReadOnlySpan<byte> encodedHeaderHmac)
     {
-        byte[] result = new byte[checked(Contents.Length + encodedHeaderHmac.Length)];
-        Contents.Span.CopyTo(result);
-        encodedHeaderHmac.CopyTo(result.AsSpan(Contents.Length));
+        byte[] result = new byte[checked(contents.Length + encodedHeaderHmac.Length)];
+        contents.CopyTo(result);
+        encodedHeaderHmac.CopyTo(result.AsSpan(contents.Length));
         return result;
     }
 

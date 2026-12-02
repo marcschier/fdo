@@ -1,12 +1,16 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
 using System;
+using System.Formats.Cbor;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Enrollment;
+using Fdo.Rendezvous;
+using Fdo.Serialization;
 using Fdo.Transport;
 using Fdo.Transport.Http;
 
@@ -125,6 +129,64 @@ public sealed class FdoHttpClientSessionTests
         await Assert.That(response.StreamMessage!.Version).IsEqualTo(FdoProtocolVersion.V20);
         await Assert.That(session.HasAuthorizationToken).IsTrue();
         await Assert.That(session.IsTerminated).IsFalse();
+    }
+
+    [Test]
+    [Arguments(1, 32, null, true, true)]
+    [Arguments(1, 30, null, true, false)]
+    [Arguments(6, 32, null, true, false)]
+    [Arguments(1, 32, "other-token", true, false)]
+    [Arguments(1, 32, null, false, true)]
+    [Arguments(1, 30, null, false, false)]
+    public async Task Fdo11PairedClientAcceptsOnlyTheCorrelatedTokenlessAuthorizationError(
+        int code, int previous, string? replyToken, bool hasDiagnosticId, bool correlated)
+    {
+        var handler = new ScriptedHandler()
+            .Respond(_ =>
+            {
+                HttpResponseMessage response = ScriptedHandler.Message(
+                    FdoMessageTypes.TO1HelloRVAck, ResponseBody, "token-1");
+                response.Content.Headers.ContentType = new("application/cbor");
+                return response;
+            })
+            .Respond(_ =>
+            {
+                var writer = new CborWriter();
+                writer.WriteStartArray(5);
+                writer.WriteInt32(code);
+                writer.WriteInt32(previous);
+                writer.WriteTextString(string.Empty);
+                writer.WriteNull();
+                if (hasDiagnosticId)
+                {
+                    writer.WriteUInt64(7);
+                }
+                else
+                {
+                    writer.WriteNull();
+                }
+
+                writer.WriteEndArray();
+                HttpResponseMessage response =
+                    ScriptedHandler.Message(FdoMessageTypes.Error, writer.Encode(), replyToken);
+                response.StatusCode = HttpStatusCode.InternalServerError;
+                return response;
+            });
+        using var client = new FdoHttpClient(handler);
+        var session = new FdoHttpClientSession(
+            client, BaseAddress, FdoProtocolKind.TransferOwnership1, FdoProtocolVersion.V11);
+        IFdoRendezvousTransport transport = session.CreateRendezvousTransport();
+        _ = await transport.SendAsync(101, FdoRendezvousMessageType.DeviceHello, RequestBody, default);
+
+        FdoTransportException error = await CatchAsync<FdoTransportException>(() =>
+            transport.SendAsync(101, FdoRendezvousMessageType.ProveToRendezvous, RequestBody, default).AsTask());
+
+        await Assert.That(error.Failure)
+            .IsEqualTo(correlated ? FdoTransportFailure.PeerError : FdoTransportFailure.Authorization);
+        await Assert.That(error.PeerErrorCode).IsEqualTo(correlated ? (ushort?)FdoErrorCodes.InvalidToken : null);
+        await Assert.That(error.PreviousMessageId).IsEqualTo(correlated ? (byte?)previous : null);
+        await Assert.That(session.IsTerminated).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
     }
 
     [Test]
@@ -585,6 +647,31 @@ public sealed class FdoHttpClientSessionTests
         await Assert.That(error.ContentType).IsEqualTo("application/cbor");
         await Assert.That(session.IsTerminated).IsTrue();
         await CatchAsync<InvalidOperationException>(() => session.SendErrorAsync(RequestBody));
+    }
+
+    [Test]
+    public async Task Version101RejectsANonemptyErrorAcknowledgmentAndTerminates()
+    {
+        HttpVersionPolicy? policy = null;
+        var handler = new ScriptedHandler()
+            .Respond(_ => ScriptedHandler.Message(FdoMessageTypes.TO0HelloAck, ResponseBody, "token-1"))
+            .Respond(request =>
+            {
+                policy = request.VersionPolicy;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ResponseBody) };
+            });
+        using var client = new FdoHttpClient(handler);
+        var session = new FdoHttpClientSession(
+            client, BaseAddress, FdoProtocolKind.TransferOwnership0, FdoProtocolVersion.V11);
+        await session.SendAsync(FdoMessageTypes.TO0Hello, RequestBody);
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            100, (byte)FdoMessageTypes.TO0HelloAck, correlationId: 7);
+
+        FdoTransportException exception = await CatchAsync<FdoTransportException>(() => session.SendErrorAsync(error));
+
+        await Assert.That(exception.Failure).IsEqualTo(FdoTransportFailure.InvalidResponse);
+        await Assert.That(policy).IsEqualTo((HttpVersionPolicy?)HttpVersionPolicy.RequestVersionExact);
+        await Assert.That(session.IsTerminated).IsTrue();
     }
 
     [Test]

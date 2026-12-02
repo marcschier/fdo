@@ -71,7 +71,7 @@ internal sealed class FdoX5ChainCodec
     /// </exception>
     public ReadOnlyMemory<byte> Encode(IReadOnlyList<ReadOnlyMemory<byte>> certificates)
     {
-        ArgumentNullException.ThrowIfNull(certificates);
+        FdoGuard.ThrowIfNull(certificates);
         int count = certificates.Count;
         if (count <= 0)
         {

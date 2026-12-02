@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Fdo.WindowsDhPrototype</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Formats.Cbor" />
+    <PackageReference Include="Microsoft.Bcl.TimeProvider" />
+    <PackageReference Include="System.Formats.Asn1" />
+    <Compile Include="..\..\src\Fdo\**\*.cs"
+             Exclude="..\..\src\Fdo\bin\**;..\..\src\Fdo\obj\**" />
+  </ItemGroup>
+</Project>

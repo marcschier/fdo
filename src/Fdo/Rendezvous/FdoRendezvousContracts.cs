@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Ownership;
 
 namespace Fdo.Rendezvous;
 
@@ -39,14 +40,26 @@ public enum FdoRendezvousMessageType : ushort
     Error = 255,
 }
 
-/// <summary>HTTP transports supported for a paired TO2 address.</summary>
+/// <summary>Transport identifiers for an Owner TO2 address.</summary>
 public enum FdoRendezvousTransportProtocol
 {
+    /// <summary>Bare TCP stream (FDO 1.1 only).</summary>
+    Tcp = 1,
+
+    /// <summary>Bare TLS stream (FDO 1.1 only).</summary>
+    Tls = 2,
+
     /// <summary>HTTP over TCP.</summary>
     Http = 3,
 
+    /// <summary>CoAP (FDO 1.1 only; requires a host-supplied transport).</summary>
+    Coap = 4,
+
     /// <summary>HTTP over TLS.</summary>
     Https = 5,
+
+    /// <summary>Secure CoAP (FDO 1.1 only; requires a host-supplied transport).</summary>
+    Coaps = 6,
 }
 
 /// <summary>A single Owner or Delegate address.</summary>
@@ -56,12 +69,12 @@ public sealed class FdoRendezvousAddress
 
     /// <summary>
     /// Creates an address with an IPv4 or IPv6 byte string, a DNS name, or
-    /// both. Port zero and protocols other than HTTP and HTTPS are rejected.
+    /// both. The port must be nonzero. Bare TCP/TLS and CoAP are for FDO 1.1 only.
     /// </summary>
     /// <param name="ipAddress">The IP address in the advertised endpoint.</param>
     /// <param name="dnsName">The DNS name in the advertised address.</param>
-    /// <param name="port">The advertised TCP port.</param>
-    /// <param name="protocol">The selected FDO subprotocol.</param>
+    /// <param name="port">The advertised transport port.</param>
+    /// <param name="protocol">The advertised Owner transport.</param>
     public FdoRendezvousAddress(
         ReadOnlyMemory<byte>? ipAddress,
         string? dnsName,
@@ -83,8 +96,8 @@ public sealed class FdoRendezvousAddress
             throw new ArgumentException("An Owner IP address or DNS name is required.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(port);
-        if (protocol is not (FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https))
+        FdoGuard.ThrowIfZero(port);
+        if (protocol is < FdoRendezvousTransportProtocol.Tcp or > FdoRendezvousTransportProtocol.Coaps)
         {
             throw new ArgumentOutOfRangeException(nameof(protocol));
         }
@@ -102,11 +115,14 @@ public sealed class FdoRendezvousAddress
     /// <summary>The DNS name, if supplied.</summary>
     public string? DnsName { get; }
 
-    /// <summary>The explicitly supplied TCP port.</summary>
+    /// <summary>The advertised or default transport port.</summary>
     public ushort Port { get; }
 
-    /// <summary>The Owner's HTTP transport.</summary>
+    /// <summary>The Owner's transport.</summary>
     public FdoRendezvousTransportProtocol Protocol { get; }
+
+    internal bool IsHttp =>
+        Protocol is FdoRendezvousTransportProtocol.Http or FdoRendezvousTransportProtocol.Https;
 }
 
 /// <summary>A detached TO0 or TO1 response.</summary>
@@ -276,6 +292,12 @@ public enum FdoRendezvousProtocol
 /// <summary>Trust, storage, and resource limits for one Rendezvous Server session.</summary>
 public sealed class FdoRendezvousServerOptions
 {
+    /// <summary>
+    /// Selects the wire version. Defaults to 200. Version 101 supports direct
+    /// certificate-backed exchanges and requires a store isolated from version 200.
+    /// </summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>CBOR-encoded FDO manufacturer public key to trust.</summary>
     public required ReadOnlyMemory<byte> TrustedManufacturerKey { get; init; }
 
@@ -284,6 +306,9 @@ public sealed class FdoRendezvousServerOptions
 
     /// <summary>Revocation behavior for the Device attestation chain.</summary>
     public required X509RevocationMode DeviceRevocationMode { get; init; }
+
+    /// <summary>Optional independent validation of current Owner X5CHAIN in FDO 1.1.</summary>
+    public Fdo11OwnerCertificateTrust? Fdo11OwnerCertificateTrust { get; init; }
 
     /// <summary>Host-owned durable registration store.</summary>
     public IFdoRendezvousRegistrationStore? RegistrationStore { get; init; }

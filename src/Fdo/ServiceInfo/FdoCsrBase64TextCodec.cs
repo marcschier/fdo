@@ -36,7 +36,7 @@ internal sealed class FdoCsrBase64TextCodec
     /// </param>
     public FdoCsrBase64TextCodec(int maxPlaintextBytes)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPlaintextBytes);
+        FdoGuard.ThrowIfNegativeOrZero(maxPlaintextBytes);
         _maxPlaintextBytes = maxPlaintextBytes;
     }
 
@@ -87,7 +87,7 @@ internal sealed class FdoCsrBase64TextCodec
 
     public Entry EncodeCsrAttributes(FdoCsrAttributes attributes)
     {
-        ArgumentNullException.ThrowIfNull(attributes);
+        FdoGuard.ThrowIfNull(attributes);
         CheckEncodedPayloadSize(AttributesResponseKey, attributes.EncodedData.Length);
         return Encode(AttributesResponseKey, attributes.EncodedData.ToArray());
     }
@@ -104,7 +104,7 @@ internal sealed class FdoCsrBase64TextCodec
 
     private byte[] Decode(Entry entry, string expectedKey)
     {
-        ArgumentNullException.ThrowIfNull(entry);
+        FdoGuard.ThrowIfNull(entry);
         if (!string.Equals(entry.Key, expectedKey, StringComparison.Ordinal))
         {
             throw new ArgumentException("The ServiceInfo key does not match the fdo.csr operation.", nameof(entry));

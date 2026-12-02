@@ -69,7 +69,7 @@ internal sealed class FdoCsrServerKeygenCodec(int maxPlaintextBytes)
 
     public (byte[] Certificate, byte[] PrivateKey) DecodeResponse(Entry entry)
     {
-        ArgumentNullException.ThrowIfNull(entry);
+        FdoGuard.ThrowIfNull(entry);
         if (!string.Equals(entry.Key, ResponseKey, StringComparison.Ordinal))
         {
             throw new ArgumentException("The ServiceInfo key does not identify a server-key response.", nameof(entry));

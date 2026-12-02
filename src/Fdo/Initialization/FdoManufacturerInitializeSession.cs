@@ -19,9 +19,11 @@ public sealed class FdoManufacturerInitializeRequest
     private readonly byte[]? _manufacturingInfo;
     private readonly byte[] _capabilityFlags;
 
-    internal FdoManufacturerInitializeRequest(Guid runId, FdoDeviceInitializeCodec.AppStart message)
+    internal FdoManufacturerInitializeRequest(
+        Guid runId, ushort protocolVersion, FdoDeviceInitializeCodec.AppStart message)
     {
         RunId = runId;
+        ProtocolVersion = protocolVersion;
         _manufacturingInfo = message.EncodedDeviceMfgInfo?.ToArray();
         _capabilityFlags = message.CapabilityFlags.ToArray();
         var vendors = new string[message.VendorCapabilities.Count];
@@ -35,6 +37,9 @@ public sealed class FdoManufacturerInitializeRequest
 
     /// <summary>The local identifier for this manufacturing run.</summary>
     public Guid RunId { get; }
+
+    /// <summary>The selected DI wire version.</summary>
+    public ushort ProtocolVersion { get; }
 
     /// <summary>The Device's advertised capability flags.</summary>
     public ReadOnlyMemory<byte> CapabilityFlags => (byte[])_capabilityFlags.Clone();
@@ -98,6 +103,137 @@ public sealed class FdoManufacturerInitializeProposal
         return new FdoManufacturerInitializeProposal(header, chain);
     }
 
+    /// <summary>Creates a certificate-backed FDO 1.1 proposal for an ECDSA Device.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The initial Owner public key, P-256 or P-384.</param>
+    /// <param name="deviceCertificates">DER Device certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11(
+        string deviceInfo,
+        ECDsa manufacturerPublicKey,
+        IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, manufacturerPublicKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a version-101 proposal with an ECDSA initial Owner key encoded as X5CHAIN.</summary>
+    /// <remarks>
+    /// The manufacturer authorizes the leaf key and any use of attached certificates. The library does
+    /// not establish their trust. The Owner chain is separate from the Device attestation chain.
+    /// </remarks>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="initialOwnerCertificates">The DER Owner chain, starting with the P-256 or P-384 leaf.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithOwnerCertificateChain(
+        string deviceInfo, IReadOnlyList<ReadOnlyMemory<byte>> initialOwnerCertificates,
+        IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates, ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeCertificateChain(initialOwnerCertificates);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a version-101 proposal with the initial Owner key encoded as a COSE EC2 key.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The independently authorized P-256 or P-384 initial Owner key.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithCoseKey(
+        string deviceInfo, ECDsa manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeFdo11CoseKey(manufacturerPublicKey);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a certificate-backed FDO 1.1 proposal with an RSA initial Owner key.</summary>
+    /// <remarks>The host must independently validate and authorize the Device and its certificates.</remarks>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The initial Owner RSA public key.</param>
+    /// <param name="deviceCertificates">DER Device certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    /// <param name="restricted">Selects RSA2048RESTR; otherwise the key is encoded as RSAPKCS.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11Rsa(
+        string deviceInfo, RSA manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo, bool restricted = false)
+    {
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, manufacturerPublicKey, deviceCertificates, encodedRendezvousInfo, restricted,
+            protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a certificate-backed version-101 proposal with an RSA COSE_Key initial Owner.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The independently authorized initial RSA Owner key.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    /// <param name="restricted">Selects RSA2048RESTR instead of RSAPKCS.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithCoseRsaKey(
+        string deviceInfo, RSA manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo, bool restricted = false)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeFdo11CoseKey(manufacturerPublicKey, restricted);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a certificate-backed version-101 proposal with an RSA-PSS initial Owner.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The independently authorized signing-only initial Owner key.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11RsaPss(
+        string deviceInfo, RSA manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeFdo11RsaPss(manufacturerPublicKey);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a version-101 proposal with an RSA-PSS initial Owner encoded as a COSE_Key.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="manufacturerPublicKey">The independently authorized signing-only initial Owner key.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithCoseRsaPssKey(
+        string deviceInfo, RSA manufacturerPublicKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte> encodedRendezvousInfo)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec().EncodeFdo11RsaPssCoseKey(manufacturerPublicKey);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
+    /// <summary>Creates a version-101 proposal with an RSA initial Owner encoded as X5CHAIN.</summary>
+    /// <param name="deviceInfo">Manufacturer-supplied Device information.</param>
+    /// <param name="initialOwnerCertificates">The authorized leaf-first RSA Owner certificate chain.</param>
+    /// <param name="deviceCertificates">DER Device attestation certificates in wire order.</param>
+    /// <param name="encodedRendezvousInfo">The Device's encoded FDO 1.1 rendezvous directives.</param>
+    /// <param name="restricted">Selects RSA2048RESTR for a PKCS#1 Owner key.</param>
+    public static FdoManufacturerInitializeProposal CreateFdo11WithRsaOwnerCertificateChain(
+        string deviceInfo, IReadOnlyList<ReadOnlyMemory<byte>> initialOwnerCertificates,
+        IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates, ReadOnlyMemory<byte> encodedRendezvousInfo,
+        bool restricted = false)
+    {
+        ReadOnlyMemory<byte> ownerKey = new FdoPublicKeyCodec()
+            .EncodeFdo11RsaCertificateChain(initialOwnerCertificates, restricted);
+        (ReadOnlyMemory<byte> header, ReadOnlyMemory<byte> chain) = FdoInitializationFields.CreateProposal(
+            deviceInfo, ownerKey, deviceCertificates, encodedRendezvousInfo, protocolVersion: 101);
+        return new FdoManufacturerInitializeProposal(header, chain);
+    }
+
     /// <summary>
     /// Creates a proposal with an RSA initial Owner key. The host must
     /// independently validate and authorize the Device and its certificates.
@@ -136,14 +272,14 @@ public sealed class FdoManufacturerInitializeVoucher
 
     internal FdoManufacturerInitializeVoucher(
         Guid runId,
-        FdoOwnershipVoucherHeader header,
+        ReadOnlyMemory<byte> deviceGuid,
         ReadOnlyMemory<byte> headerTag,
         FdoHashValue hmac,
         ReadOnlyMemory<byte> chain,
         ReadOnlyMemory<byte> voucher)
     {
         RunId = runId;
-        _guid = header.Guid.ToArray();
+        _guid = deviceGuid.ToArray();
         _headerTag = headerTag.ToArray();
         _headerHmac = hmac.Encode().ToArray();
         _chain = chain.ToArray();
@@ -165,7 +301,7 @@ public sealed class FdoManufacturerInitializeVoucher
     /// <summary>The encoded x5chain of Device attestation certificates.</summary>
     public ReadOnlyMemory<byte> EncodedDeviceCertificateChain => (byte[])_chain.Clone();
 
-    /// <summary>The complete encoded FDO 2.0 Ownership Voucher with no entries.</summary>
+    /// <summary>The complete encoded Ownership Voucher with no entries.</summary>
     public ReadOnlyMemory<byte> EncodedVoucher => (byte[])_voucher.Clone();
 }
 
@@ -200,6 +336,9 @@ public interface IFdoManufacturerInitializeHandler
 /// <summary>Configuration for one manufacturing station session.</summary>
 public sealed class FdoManufacturerInitializeOptions
 {
+    /// <summary>The explicitly selected DI wire version: 101 or 200. Defaults to 200.</summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>Host authorization and voucher persistence callbacks.</summary>
     public required IFdoManufacturerInitializeHandler Handler { get; init; }
 
@@ -223,7 +362,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     private readonly FdoDeviceInitializeCodec _codec = new();
     private readonly IFdoManufacturerInitializeHandler _handler;
     private readonly ushort _maxMessageSize;
-    private FdoOwnershipVoucherHeader? _header;
+    private ReadOnlyMemory<byte> _deviceGuid;
     private ReadOnlyMemory<byte> _headerTag;
     private ReadOnlyMemory<byte> _chain;
     private FdoDeviceHmacAlgorithm _expectedHmac;
@@ -236,21 +375,29 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     /// <param name="options">The configuration for this operation.</param>
     public FdoManufacturerInitializeSession(FdoManufacturerInitializeOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.Handler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.Handler);
         if (!options.UseVoucherHeaderHmac)
         {
             throw new InvalidOperationException("The selected Device Initialize HMAC convention requires explicit opt-in.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(options.MaxMessageSize);
+        FdoGuard.ThrowIfZero(options.MaxMessageSize);
+        if (options.ProtocolVersion is not (101 or 200))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Device Initialize supports versions 101 and 200.");
+        }
+
         _handler = options.Handler;
         _maxMessageSize = options.MaxMessageSize;
+        WireVersion = options.ProtocolVersion;
         RunId = Guid.NewGuid();
     }
 
     /// <summary>The local identifier for this manufacturing run.</summary>
     public Guid RunId { get; }
+
+    internal ushort WireVersion { get; }
 
     /// <summary>Whether the authorization and reservation callback started.</summary>
     public bool PreparationStarted { get; private set; }
@@ -270,7 +417,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
     /// <summary>Whether the host confirmed its DI.Done response handoff.</summary>
     public bool DoneHandoffConfirmed { get; private set; }
 
-    /// <summary>Processes one request. A processing failure ends this session.</summary>
+    /// <summary>Processes one request. An Error response or processing failure ends this session.</summary>
     /// <param name="protocolVersion">The numeric FDO protocol version.</param>
     /// <param name="messageType">The numeric type of the FDO message.</param>
     /// <param name="encodedBody">The FDO body bytes, excluding transport framing.</param>
@@ -306,7 +453,7 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
             FdoDeviceInitializeMessageType expected = _phase == Phase.AppStart
                 ? FdoDeviceInitializeMessageType.AppStart
                 : FdoDeviceInitializeMessageType.SetHmac;
-            if (protocolVersion != 200 || messageType != expected)
+            if (protocolVersion != WireVersion || messageType != expected)
             {
                 throw new CborContentException("The Device Initialize request version or message type is unexpected.");
             }
@@ -394,9 +541,25 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        FdoDeviceInitializeCodec.AppStart message = _codec.DecodeAppStart(body);
-        FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
-        var request = new FdoManufacturerInitializeRequest(RunId, message);
+        FdoDeviceInitializeCodec.AppStart message;
+        try
+        {
+            message = WireVersion == 101
+                ? new FdoDeviceInitializeCodec.AppStart(
+                    default, Array.Empty<string>(), _codec.DecodeFdo11AppStart(body))
+                : _codec.DecodeAppStart(body);
+        }
+        catch (CborContentException) when (WireVersion == 101)
+        {
+            return RejectMessageBody(FdoDeviceInitializeMessageType.AppStart);
+        }
+
+        if (WireVersion == 200)
+        {
+            FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
+        }
+
+        var request = new FdoManufacturerInitializeRequest(RunId, WireVersion, message);
         PreparationStarted = true;
         FdoManufacturerInitializeProposal proposal = await _handler.AuthorizeAndPrepareAsync(
             request, cancellationToken).ConfigureAwait(false)
@@ -406,46 +569,90 @@ public sealed class FdoManufacturerInitializeSession : IDisposable
 
         _headerTag = proposal.EncodedVoucherHeaderTag;
         _chain = proposal.EncodedDeviceCertificateChain;
-        _header = FdoInitializationFields.ReadHeader(_headerTag);
-        int manufacturerKeyType = FdoInitializationFields.GetKeyType(_header.ManufacturerKey);
-        int deviceKeyType = FdoInitializationFields.GetDeviceKeyType(_chain);
-        _expectedHmac = FdoInitializationFields.SelectHmac(deviceKeyType, manufacturerKeyType);
-        FdoHashAlgorithm digest = _header.CertificateChainHash.Algorithm;
-        if (!new FdoCertificateChainHash().Verify(digest, _chain, _header.CertificateChainHash))
+        ReadOnlyMemory<byte> encoded;
+        if (WireVersion == 101)
         {
-            throw new CryptographicException("The Device certificate chain does not match the voucher header.");
+            var header = Fdo11VoucherHeader.Decode(_headerTag, new FdoCborCodec());
+            _deviceGuid = header.DeviceGuid;
+            FdoHashValue digest = header.CertificateChainHash ??
+                throw new CborContentException("ECDSA Device Initialize requires a certificate-chain digest.");
+            IReadOnlyList<ReadOnlyMemory<byte>> certificates =
+                Fdo11VoucherCodec.VerifyCertificateChainHash(_chain, digest);
+            _expectedHmac = FdoInitializationFields.SelectHmac(
+                FdoInitializationFields.GetDeviceKeyType(certificates),
+                FdoInitializationFields.GetKeyType(header.ManufacturerKey, WireVersion));
+            encoded = _codec.EncodeFdo11SetCredentials(_headerTag);
+        }
+        else
+        {
+            FdoOwnershipVoucherHeader header = FdoInitializationFields.ReadHeader(_headerTag);
+            _deviceGuid = header.Guid;
+            int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
+            int deviceKeyType = FdoInitializationFields.GetDeviceKeyType(_chain);
+            _expectedHmac = FdoInitializationFields.SelectHmac(deviceKeyType, manufacturerKeyType);
+            FdoHashAlgorithm digest = header.CertificateChainHash.Algorithm;
+            if (!new FdoCertificateChainHash().Verify(digest, _chain, header.CertificateChainHash))
+            {
+                throw new CryptographicException("The Device certificate chain does not match the voucher header.");
+            }
+
+            encoded = _codec.EncodeSetCredentials(new FdoDeviceInitializeCodec.SetCredentials(
+                new byte[] { (byte)FdoKnownCapabilities.Fdo20 }, Array.Empty<string>(), _headerTag));
         }
 
-        ReadOnlyMemory<byte> encoded = _codec.EncodeSetCredentials(new FdoDeviceInitializeCodec.SetCredentials(
-            new byte[] { (byte)FdoKnownCapabilities.Fdo20 }, Array.Empty<string>(), _headerTag));
         _phase = Phase.SetHmac;
-        return new FdoDeviceInitializeResponse(200, FdoDeviceInitializeMessageType.SetCredentials, encoded);
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.SetCredentials, encoded);
     }
 
     private async ValueTask<FdoDeviceInitializeResponse> ProcessSetHmacAsync(
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken)
     {
-        FdoHashValue hmac = _codec.DecodeSetHmac(body);
+        FdoHashValue hmac;
+        try
+        {
+            hmac = _codec.DecodeSetHmac(body);
+        }
+        catch (Exception exception) when (WireVersion == 101 &&
+            exception is CborContentException or NotSupportedException)
+        {
+            return RejectMessageBody(FdoDeviceInitializeMessageType.SetHmac);
+        }
+
         if (hmac.Algorithm != FdoInitializationFields.HmacAlgorithm(_expectedHmac))
         {
+            if (WireVersion == 101)
+            {
+                return RejectMessageBody(FdoDeviceInitializeMessageType.SetHmac);
+            }
+
             throw new CryptographicException("The Device supplied an unexpected voucher HMAC algorithm.");
         }
 
-        ReadOnlyMemory<byte> encoded = FdoInitializationFields.CreateVoucher(_headerTag, hmac, _chain);
+        ReadOnlyMemory<byte> encoded = WireVersion == 101
+            ? Fdo11VoucherCodec.EncodeNew(_headerTag, hmac, _chain)
+            : FdoInitializationFields.CreateVoucher(_headerTag, hmac, _chain);
         var voucher = new FdoManufacturerInitializeVoucher(
-            RunId, _header!, _headerTag, hmac, _chain, encoded);
+            RunId, _deviceGuid, _headerTag, hmac, _chain, encoded);
         VoucherPersistenceStarted = true;
         await _handler.PersistVoucherAsync(voucher, cancellationToken).ConfigureAwait(false);
         PersistedVoucher = voucher;
         cancellationToken.ThrowIfCancellationRequested();
         _phase = Phase.Complete;
-        return new FdoDeviceInitializeResponse(200, FdoDeviceInitializeMessageType.Done, _codec.EncodeDone());
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.Done, _codec.EncodeDone());
+    }
+
+    private FdoDeviceInitializeResponse RejectMessageBody(FdoDeviceInitializeMessageType previous)
+    {
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec(_maxMessageSize).Encode(
+            FdoErrorCodes.MessageBodyError, (byte)previous, FdoErrorCodes.NewCorrelationId());
+        _phase = Phase.Complete;
+        return new FdoDeviceInitializeResponse(WireVersion, FdoDeviceInitializeMessageType.Error, error);
     }
 
     private void RequireUsable()
     {
-        ObjectDisposedException.ThrowIf(_phase == Phase.Disposed, this);
+        FdoGuard.ThrowIfDisposed(_phase == Phase.Disposed, this);
         if (_phase is Phase.Complete or Phase.Failed)
         {
             throw new InvalidOperationException("The manufacturing session has ended.");

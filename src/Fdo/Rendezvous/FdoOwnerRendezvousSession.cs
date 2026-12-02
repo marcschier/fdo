@@ -9,6 +9,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
 
@@ -17,6 +18,9 @@ namespace Fdo.Rendezvous;
 /// <summary>Configuration for one direct or delegated TO0 Owner registration.</summary>
 public sealed class FdoOwnerRendezvousOptions
 {
+    /// <summary>Selects TO0 wire version 101 or 200. Defaults to 200.</summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>CBOR-encoded voucher header tag, including its byte-string wrapper.</summary>
     public required ReadOnlyMemory<byte> EncodedVoucherHeaderTag { get; init; }
 
@@ -44,7 +48,9 @@ public sealed class FdoOwnerRendezvousOptions
     /// <summary>The primary TO2 address to register.</summary>
     public required FdoRendezvousAddress OwnerAddress { get; init; }
 
-    /// <summary>Up to two extra addresses in signed order. Only available with a Delegate chain.</summary>
+    /// <summary>
+    /// Extra addresses in signed order. The 2.0 path permits up to two and requires a Delegate chain.
+    /// </summary>
     public IReadOnlyList<FdoRendezvousAddress>? AdditionalOwnerAddresses { get; init; }
 
     /// <summary>Leaf-first DER Delegate certificates. Setting this opts into delegated TO0.</summary>
@@ -89,16 +95,26 @@ public sealed class FdoOwnerRendezvousSession
     private int _started;
 
     internal bool IsStarted => Volatile.Read(ref _started) != 0;
+    internal ushort WireVersion { get; }
 
     /// <summary>Snapshots and verifies the voucher and configured trust material.</summary>
     /// <param name="options">The configuration for this operation.</param>
+    /// <exception cref="NotSupportedException">
+    /// FDO 1.1 cannot use delegation, or a paired FDO 2.0 address does not use HTTP or HTTPS.
+    /// </exception>
     public FdoOwnerRendezvousSession(FdoOwnerRendezvousOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.EncodedVoucherEntries);
-        ArgumentNullException.ThrowIfNull(options.OwnerSigningKey);
-        ArgumentNullException.ThrowIfNull(options.OwnerAddress);
-        if (!options.UseProvisionalPairedProfile)
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.EncodedVoucherEntries);
+        FdoGuard.ThrowIfNull(options.OwnerSigningKey);
+        FdoGuard.ThrowIfNull(options.OwnerAddress);
+        if (options.ProtocolVersion is not (101 or 200))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "TO0 supports versions 101 and 200.");
+        }
+
+        WireVersion = options.ProtocolVersion;
+        if (WireVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
         }
@@ -108,39 +124,86 @@ public sealed class FdoOwnerRendezvousSession
             throw new ArgumentOutOfRangeException(nameof(options), "Registration wait and message limits must be nonzero.");
         }
 
-        _voucher = _codec.EncodeVoucher(
-            options.EncodedVoucherHeaderTag, options.EncodedVoucherHeaderHmac,
-            options.EncodedDeviceCertificateChain, options.EncodedVoucherEntries);
         var trustPolicy = new FdoPinnedDeviceTrustPolicy(
             options.TrustedManufacturerKey.ToArray(),
-            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode);
+            options.DeviceTrustAnchor.ToArray(), options.DeviceRevocationMode, allowFdo11CoseKey: WireVersion == 101);
         if ((options.DelegateCertificates is null) != (options.DelegateTimeProvider is null) ||
             (options.DelegateCertificates is null && options.DelegateOfflineRevocation is not null))
         {
             throw new ArgumentException("Delegated TO0 requires both certificates and a host clock.", nameof(options));
         }
 
-        _checkedVoucher = _codec.CheckVoucher(
-            _codec.ReadVoucher(_voucher, byte.MaxValue), trustPolicy,
-            options.DelegateCertificates is null ? options.OwnerSigningKey : null);
+        if (WireVersion == 101)
+        {
+            if (options.DelegateCertificates is not null)
+            {
+                throw new NotSupportedException("FDO 1.1 does not support delegated Owner registrations.");
+            }
+
+            _voucher = Fdo11VoucherCodec.Encode(
+                options.EncodedVoucherHeaderTag, FdoHashValue.Decode(options.EncodedVoucherHeaderHmac),
+                options.EncodedDeviceCertificateChain, options.EncodedVoucherEntries);
+            Fdo11VoucherCodec.Voucher parsed = Fdo11VoucherCodec.Decode(_voucher, 1, byte.MaxValue);
+            _checkedVoucher = _codec.CheckVoucher(new FdoRendezvousCodec.Voucher(
+                parsed.Header.EncodedTag, parsed.EncodedHeaderHmac, parsed.EncodedCertificateChain, parsed.Entries),
+                trustPolicy, options.OwnerSigningKey, FdoProtocolVersion.V11);
+        }
+        else
+        {
+            if (!options.OwnerAddress.IsHttp)
+            {
+                throw new NotSupportedException("The paired FDO 2.0 Owner address requires HTTP or HTTPS.");
+            }
+
+            _voucher = _codec.EncodeVoucher(
+                options.EncodedVoucherHeaderTag, options.EncodedVoucherHeaderHmac,
+                options.EncodedDeviceCertificateChain, options.EncodedVoucherEntries);
+            _checkedVoucher = _codec.CheckVoucher(
+                _codec.ReadVoucher(_voucher, byte.MaxValue), trustPolicy,
+                options.DelegateCertificates is null ? options.OwnerSigningKey : null);
+        }
         _signingKey = options.OwnerSigningKey;
         if (options.AdditionalOwnerAddresses is { Count: > 0 } extra)
         {
             int count = extra.Count;
-            if (count > 2 || options.DelegateCertificates is null)
+            if (WireVersion == 101)
             {
-                throw new ArgumentException("Only a delegated registration can add up to two TO2 addresses.", nameof(options));
-            }
+                if (count > byte.MaxValue)
+                {
+                    throw new ArgumentException("The redirect exceeds the local address limit.", nameof(options));
+                }
 
-            var all = new FdoRendezvousAddress[count + 1];
-            all[0] = options.OwnerAddress;
-            for (int i = 0; i < count; i++)
+                _additionalAddresses = new FdoRendezvousAddress[count];
+                for (int i = 0; i < count; i++)
+                {
+                    _additionalAddresses[i] = extra[i] ??
+                        throw new ArgumentException("A TO2 address must not be null.", nameof(options));
+                }
+            }
+            else
             {
-                all[i + 1] = extra[i];
-            }
+                if (count > 2 || options.DelegateCertificates is null)
+                {
+                    throw new ArgumentException(
+                        "Only a delegated registration can add up to two TO2 addresses.", nameof(options));
+                }
 
-            FdoDelegatedRendezvousRoutes.Validate(all);
-            _additionalAddresses = all[1..];
+                var all = new FdoRendezvousAddress[count + 1];
+                all[0] = options.OwnerAddress;
+                for (int i = 0; i < count; i++)
+                {
+                    FdoRendezvousAddress address = extra[i];
+                    if (!address.IsHttp)
+                    {
+                        throw new NotSupportedException("The paired FDO 2.0 Owner address requires HTTP or HTTPS.");
+                    }
+
+                    all[i + 1] = address;
+                }
+
+                FdoDelegatedRendezvousRoutes.Validate(all);
+                _additionalAddresses = all[1..];
+            }
         }
         if (options.DelegateCertificates is { } certificates)
         {
@@ -183,10 +246,15 @@ public sealed class FdoOwnerRendezvousSession
         IFdoRendezvousTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Owner rendezvous session has already been started.");
+        }
+
+        if (WireVersion == 101)
+        {
+            return await RunFdo11Async(transport, cancellationToken).ConfigureAwait(false);
         }
 
         bool delegated = !_delegateChain.IsEmpty;
@@ -218,11 +286,77 @@ public sealed class FdoOwnerRendezvousSession
             FdoRendezvousMessageType.AcceptOwner, _maxMessageSize, cancellationToken).ConfigureAwait(false);
         return _codec.ReadAcceptOwner(accept, _waitSeconds);
     }
+
+    private async ValueTask<uint> RunFdo11Async(IFdoRendezvousTransport transport, CancellationToken cancellationToken)
+    {
+        ReadOnlyMemory<byte> ack = await FdoRendezvousExchange.SendAsync(
+            101, transport, FdoRendezvousMessageType.OwnerHello, Fdo11To0Codec.EncodeHello(),
+            FdoRendezvousMessageType.OwnerHelloAck, _maxMessageSize, cancellationToken).ConfigureAwait(false);
+        ReadOnlyMemory<byte> nonce;
+        try
+        {
+            nonce = Fdo11To0Codec.ReadHelloAck(ack);
+        }
+        catch (CborContentException exception)
+        {
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                transport, FdoRendezvousMessageType.OwnerHelloAck, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+        ReadOnlyMemory<byte> data = Fdo11To0Codec.EncodeOwnerSignData(
+            _voucher, _waitSeconds, nonce.Span, byte.MaxValue);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: true)
+            .Decode(_checkedVoucher.OwnerKey);
+        ReadOnlyMemory<byte> redirect = Fdo11To0Codec.SignRedirect(
+            Fdo11To0Codec.EncodeAddresses(_address, _additionalAddresses ?? []),
+            data, _signingKey, owner.Algorithm, _checkedVoucher.HashAlgorithm);
+        ReadOnlyMemory<byte> request = Fdo11To0Codec.EncodeOwnerSign(data, redirect, byte.MaxValue);
+        ReadOnlyMemory<byte> accept = await FdoRendezvousExchange.SendAsync(
+            101, transport, FdoRendezvousMessageType.OwnerSign, request,
+            FdoRendezvousMessageType.AcceptOwner, _maxMessageSize, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return Fdo11To0Codec.ReadAcceptOwner(accept, _waitSeconds);
+        }
+        catch (CborContentException exception)
+        {
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                transport, FdoRendezvousMessageType.AcceptOwner, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+    }
 }
 
 internal static class FdoRendezvousExchange
 {
+    public static ValueTask ReportFdo11ResponseErrorAsync(
+        IFdoRendezvousTransport transport, FdoRendezvousMessageType previous, Exception failure,
+        ushort maxMessageSize, CancellationToken cancellationToken)
+    {
+        if (transport is not IFdo11ClearErrorTransport errorTransport)
+        {
+            return default;
+        }
+
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        return error.Length <= maxMessageSize
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : default;
+    }
+
+    public static ValueTask<ReadOnlyMemory<byte>> SendAsync(
+        IFdoRendezvousTransport transport,
+        FdoRendezvousMessageType requestType,
+        ReadOnlyMemory<byte> request,
+        FdoRendezvousMessageType expectedResponse,
+        ushort maxMessageSize,
+        CancellationToken cancellationToken) =>
+        SendAsync(200, transport, requestType, request, expectedResponse, maxMessageSize, cancellationToken);
+
     public static async ValueTask<ReadOnlyMemory<byte>> SendAsync(
+        ushort version,
         IFdoRendezvousTransport transport,
         FdoRendezvousMessageType requestType,
         ReadOnlyMemory<byte> request,
@@ -237,11 +371,11 @@ internal static class FdoRendezvousExchange
         }
 
         FdoRendezvousResponse response = await transport.SendAsync(
-            200, requestType, request.ToArray(), cancellationToken).ConfigureAwait(false)
+            version, requestType, request.ToArray(), cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The rendezvous transport returned no response.");
         cancellationToken.ThrowIfCancellationRequested();
         ReadOnlyMemory<byte> body = response.EncodedBody;
-        if (response.ProtocolVersion != 200 || response.MessageType != expectedResponse ||
+        if (response.ProtocolVersion != version || response.MessageType != expectedResponse ||
             body.IsEmpty || body.Length > maxMessageSize)
         {
             throw new CborContentException("The rendezvous response version, type, or size is invalid.");

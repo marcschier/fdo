@@ -6,11 +6,14 @@ using System.Globalization;
 namespace Fdo.Transport;
 
 /// <summary>
-/// An FDO wire protocol version, encoded as <c>protver</c> (FDO 2.0 §3.2):
+/// An FDO wire protocol version, encoded as <c>protver</c>:
 /// major * 100 + minor, with a minor version below 100.
 /// </summary>
 internal readonly struct FdoProtocolVersion : IEquatable<FdoProtocolVersion>
 {
+    /// <summary>FDO 1.1, whose <c>protver</c> value is 101.</summary>
+    public static FdoProtocolVersion V11 { get; } = new(1, 1);
+
     /// <summary>
     /// FDO 2.0, whose <c>protver</c> value is 200.
     /// </summary>

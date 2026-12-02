@@ -57,8 +57,8 @@ internal sealed class FdoTo2SetupDeviceCodec
         ushort? maxDeviceServiceInfoSize,
         ReadOnlyMemory<byte> delegateKey = default)
     {
-        ArgumentNullException.ThrowIfNull(authenticatedDevice);
-        ArgumentNullException.ThrowIfNull(ownerSigningKey);
+        FdoGuard.ThrowIfNull(authenticatedDevice);
+        FdoGuard.ThrowIfNull(ownerSigningKey);
         RequireCredentialReuse(allowCredentialReuse);
         using FdoPublicKeyCodec.DecodedKey verifiedOwner =
             _keys.Decode(delegateKey.IsEmpty ? authenticatedDevice.OwnerKey : delegateKey);
@@ -110,7 +110,7 @@ internal sealed class FdoTo2SetupDeviceCodec
         ReadOnlyMemory<byte> encoded,
         bool allowCredentialReuse)
     {
-        ArgumentNullException.ThrowIfNull(verifiedOwner);
+        FdoGuard.ThrowIfNull(verifiedOwner);
         RequireCredentialReuse(allowCredentialReuse);
         using FdoPublicKeyCodec.DecodedKey owner = _keys.Decode(verifiedOwner.SigningKey);
         ReadOnlyMemory<byte> payload = owner.VerifySignature(
@@ -171,8 +171,8 @@ internal sealed class FdoTo2SetupDeviceCodec
         ReadOnlyMemory<byte> nonce,
         ushort? maxDeviceServiceInfoSize)
     {
-        ArgumentNullException.ThrowIfNull(authenticatedDevice);
-        ArgumentNullException.ThrowIfNull(owner2SigningKey);
+        FdoGuard.ThrowIfNull(authenticatedDevice);
+        FdoGuard.ThrowIfNull(owner2SigningKey);
         RequireNonce(nonce);
         using FdoPublicKeyCodec.DecodedKey current = _keys.Decode(authenticatedDevice.OwnerKey);
         ReadOnlyMemory<byte> encodedKey = _keys.EncodeOwnerKey(owner2SigningKey, current.KeyType);
@@ -216,7 +216,7 @@ internal sealed class FdoTo2SetupDeviceCodec
         ReadOnlyMemory<byte> encoded,
         ReadOnlyMemory<byte> expectedNonce)
     {
-        ArgumentNullException.ThrowIfNull(verifiedOwner);
+        FdoGuard.ThrowIfNull(verifiedOwner);
         RequireNonce(expectedNonce);
         Replacement untrusted = ReadReplacement(ReadUntrustedPayload(encoded));
         using FdoPublicKeyCodec.DecodedKey current = _keys.Decode(verifiedOwner.OwnerKey);

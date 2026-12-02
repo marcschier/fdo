@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(FdoNativeTransportProbe)' != 'true'"
+      >$(DefineConstants);FDO_STANDARD_ECDH_FIXTURES;FDO_STANDARD_CHAIN_FIXTURES</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FdoNativeTransportProbe)' == 'true'">
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(FdoStrongNameKey)</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Formats.Asn1" />
+    <Compile Include="..\..\src\Fdo\Compatibility\FdoGuard.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\FdoIncrementalHash.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\FdoPlatform.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\NetStandardCompilerAttributes.cs" />
+    <Compile Include="..\..\src\Fdo\Compatibility\UnsupportedOSPlatformAttribute.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCbc.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoCoseAead.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoKeyDerivation.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoSocketConnect.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoStandardHttpContent.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoBoundedHttpResponse.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoStandardHttpExchange.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoStandardPrivateTlsPolicy.cs" />
+    <Compile Include="..\..\src\Fdo\Transport\Http\FdoOpenSslTlsTransport.cs"
+             Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoAesCtr.cs;..\..\src\Fdo\Cryptography\FdoAesCtr.NetStandard.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoDhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoDhKeyExchange.NetStandard.cs"
+             Condition="'$(FdoUseCheckedInDh)' == 'true'" />
+    <Compile Include="..\..\src\Fdo\Cryptography\IFdoPairedKeyExchange.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoEcdhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoStandardEcdh.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoWindowsCertificatePath.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoDerEncoding.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoPinnedCertificatePath.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.cs"
+             Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.Ocsp.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationLocations.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationDownloader.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationStatus.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCache.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationCacheDirectory.cs" />
+    <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
+    <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
+             Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
+    <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />
+    <InternalsVisibleTo Include="Fdo.StandardRuntimeProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />
+    <InternalsVisibleTo Include="Fdo.Tests" Key="$(FdoPublicKey)" Condition="'$(FdoNativeTransportProbe)' == 'true'" />
+  </ItemGroup>
+</Project>

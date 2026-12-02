@@ -256,9 +256,9 @@ internal sealed class FdoDelegateChainVerifier
             throw new ArgumentOutOfRangeException(nameof(revocationMode));
         }
 
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCertificates, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCertificateBytes, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxTotalBytes, maxCertificateBytes);
+        FdoGuard.ThrowIfLessThan(maxCertificates, 1);
+        FdoGuard.ThrowIfLessThan(maxCertificateBytes, 1);
+        FdoGuard.ThrowIfLessThan(maxTotalBytes, maxCertificateBytes);
         _maxCertificates = maxCertificates;
         _maxCertificateBytes = maxCertificateBytes;
         _maxTotalBytes = maxTotalBytes;
@@ -274,7 +274,7 @@ internal sealed class FdoDelegateChainVerifier
         IReadOnlyList<ReadOnlyMemory<byte>> chain, ReadOnlyMemory<byte> ownerKey, DateTimeOffset verificationTime,
         bool captureRevocationTargets = false)
     {
-        ArgumentNullException.ThrowIfNull(chain);
+        FdoGuard.ThrowIfNull(chain);
         if (chain.Count == 0 || chain.Count > _maxCertificates)
         {
             throw Fail(FdoDelegateChainFailure.ChainBounds, "The Delegate chain has an unsupported number of certificates.");

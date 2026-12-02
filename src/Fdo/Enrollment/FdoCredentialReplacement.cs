@@ -25,7 +25,7 @@ public sealed class FdoOwnerReplacementOptions
     public required IFdoOwnerReplacementHandler Handler { get; init; }
 }
 
-/// <summary>Persists a replacement voucher after authenticated Done20.</summary>
+/// <summary>Persists a replacement voucher after the authenticated Device completion message.</summary>
 /// <remarks>
 /// A successful return does not prove receipt of DoneAck20. If this callback
 /// throws or is canceled, its durable outcome can be unknown. The host must
@@ -73,7 +73,7 @@ public sealed class FdoOwnerReplacementCommit
     public ReadOnlyMemory<byte> ReplacementDeviceGuid => (byte[])_replacementGuid.Clone();
     /// <summary>The exact encoded replacement voucher header tag.</summary>
     public ReadOnlyMemory<byte> EncodedVoucherHeaderTag => (byte[])_header.Clone();
-    /// <summary>The exact HMAC received in authenticated Done20.</summary>
+    /// <summary>The exact HMAC received in authenticated Device Ready (1.1) or Done20 (2.0).</summary>
     public ReadOnlyMemory<byte> EncodedVoucherHeaderHmac => (byte[])_hmac.Clone();
     /// <summary>The encoded zero-entry replacement voucher.</summary>
     public ReadOnlyMemory<byte> EncodedVoucher => (byte[])_voucher.Clone();
@@ -93,6 +93,8 @@ public sealed class FdoOwnerReplacementCommit
 /// uncertain effects and any staged, inactive credential before another run.
 /// Activation after DoneAck20 is a paired choice that differs from the
 /// credential transition in FDO sections 5.5.11 and 5.5.14.
+/// In FDO 1.1, activation occurs at Done, before Done2 arrives. Reconcile
+/// any failure after activation starts before beginning another run.
 /// </remarks>
 public interface IFdoDeviceReplacementHandler
 {
@@ -107,7 +109,7 @@ public interface IFdoDeviceReplacementHandler
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     ValueTask StageAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken);
 
-    /// <summary>Atomically installs the staged credential after authenticated DoneAck20.</summary>
+    /// <summary>Atomically installs the staged credential at the version-specific activation point.</summary>
     /// <param name="credential">The Device credential for this operation.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     ValueTask ActivateAsync(FdoDeviceReplacementCredential credential, CancellationToken cancellationToken);

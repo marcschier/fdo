@@ -1,11 +1,23 @@
 // Copyright (c) marcschier. Licensed under the MIT License.
 
+#if FDO_STANDARD_CRYPTO_PROBE
+extern alias PortablePrimitives;
+#endif
+
 using System;
+#if FDO_STANDARD_CRYPTO_PROBE
+using System.Diagnostics;
+using System.Linq;
+#endif
 using System.Numerics;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+#if FDO_STANDARD_CRYPTO_PROBE
+using PortablePrimitives::Fdo.Cryptography;
+#else
 using Fdo.Cryptography;
+#endif
 
 namespace Fdo.Tests.Cryptography;
 
@@ -18,7 +30,7 @@ public sealed class FdoDhKeyExchangeTests
     public async Task BothPartiesAgreeOnFixedWidthSecretsAndConsumeTheirKeys(int groupValue, int width)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
@@ -44,6 +56,12 @@ public sealed class FdoDhKeyExchangeTests
             await Assert.That(Throws<InvalidOperationException>(() => device.ExportParameter())).IsTrue();
             await Assert.That(Throws<InvalidOperationException>(() => DeriveAndClear(device, ownerParameter))).IsTrue();
             await Assert.That(Throws<InvalidOperationException>(() => owner.ExportParameter())).IsTrue();
+#if FDO_STANDARD_CRYPTO_PROBE
+            if (OperatingSystem.IsWindows())
+            {
+                await VerifyWindowsProviderAsync();
+            }
+#endif
         }
         finally
         {
@@ -53,26 +71,32 @@ public sealed class FdoDhKeyExchangeTests
     }
 
     [Test]
-    [Arguments(0, 256)]
-    [Arguments(1, 384)]
-    public async Task GeneratorPeerProducesTheLocalPublicValueWithLeadingZeroInput(int groupValue, int width)
+    [Arguments(0, 256, false)]
+    [Arguments(1, 384, false)]
+    [Arguments(0, 256, true)]
+    [Arguments(1, 384, true)]
+    public async Task GeneratorPeerProducesTheLocalPublicValueAtEitherWireWidth(int groupValue, int width, bool fdo11)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
         }
 
-        using var local = FdoDhKeyExchange.Create(group);
+        using var local = FdoDhKeyExchange.Create(group, fdo11);
         byte[] expected = local.ExportParameter();
-        byte[] generator = new byte[width];
+        byte[] generator = new byte[fdo11 ? 1 : width];
         generator[^1] = 2;
         byte[] actual = local.DeriveSharedSecret(generator);
         try
         {
             await Assert.That(actual.Length).IsEqualTo(width);
-            await Assert.That(actual.AsSpan().SequenceEqual(expected)).IsTrue();
+            await Assert.That(actual.AsSpan(width - expected.Length).SequenceEqual(expected)).IsTrue();
+            if (fdo11)
+            {
+                await Assert.That(expected[0]).IsNotEqualTo((byte)0);
+            }
         }
         finally
         {
@@ -102,7 +126,7 @@ public sealed class FdoDhKeyExchangeTests
     public async Task RejectsInvalidPeerValuesAndConsumesTheKey(int groupValue, int mutation)
     {
         var group = (FdoDhGroup)groupValue;
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() => FdoDhKeyExchange.Create(group))).IsTrue();
             return;
@@ -110,7 +134,8 @@ public sealed class FdoDhKeyExchangeTests
 
         using var local = FdoDhKeyExchange.Create(group);
         byte[] ownParameter = local.ExportParameter();
-        byte[] primeBytes = Convert.FromHexString(group == FdoDhGroup.DhkexId14 ? Prime14 : Prime15);
+        byte[] primeBytes = Convert.FromHexString(
+            group == FdoDhGroup.DhkexId14 ? FdoDhTestGroups.Prime14 : FdoDhTestGroups.Prime15);
         var prime = new BigInteger(primeBytes, isUnsigned: true, isBigEndian: true);
         byte[] invalid = mutation switch
         {
@@ -137,7 +162,7 @@ public sealed class FdoDhKeyExchangeTests
     {
         await Assert.That(Throws<ArgumentOutOfRangeException>(() =>
             FdoDhKeyExchange.Create((FdoDhGroup)99))).IsTrue();
-        if (!OperatingSystem.IsLinux())
+        if (!IsSupportedPlatform())
         {
             await Assert.That(Throws<PlatformNotSupportedException>(() =>
                 FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14))).IsTrue();
@@ -160,6 +185,24 @@ public sealed class FdoDhKeyExchangeTests
         return result;
     }
 
+    private static bool IsSupportedPlatform() =>
+#if FDO_STANDARD_CRYPTO_PROBE
+        OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
+#else
+        OperatingSystem.IsLinux();
+#endif
+
+#if FDO_STANDARD_CRYPTO_PROBE
+    private static async Task VerifyWindowsProviderAsync()
+    {
+        string expected = Environment.GetEnvironmentVariable("FDO_STANDARD_DH_PROVIDER")
+            ?? throw new InvalidOperationException("The Windows DH probe requires an expected provider path.");
+        using Process process = Process.GetCurrentProcess();
+        await Assert.That(process.Modules.Cast<ProcessModule>()
+            .Any(module => string.Equals(module.FileName, expected, StringComparison.OrdinalIgnoreCase))).IsTrue();
+    }
+#endif
+
     private static void DeriveAndClear(FdoDhKeyExchange exchange, byte[] peer)
     {
         byte[] secret = exchange.DeriveSharedSecret(peer);
@@ -179,27 +222,4 @@ public sealed class FdoDhKeyExchangeTests
             return true;
         }
     }
-
-    private const string PrimePrefix =
-        "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1" +
-        "29024E088A67CC74020BBEA63B139B22514A08798E3404DD" +
-        "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245" +
-        "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" +
-        "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D" +
-        "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F" +
-        "83655D23DCA3AD961C62F356208552BB9ED529077096966D" +
-        "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B" +
-        "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9" +
-        "DE2BCBF6955817183995497CEA956AE515D2261898FA0510" +
-        "15728E5A";
-
-    private const string Prime14 = PrimePrefix + "8AACAA68FFFFFFFFFFFFFFFF";
-
-    private const string Prime15 = PrimePrefix +
-        "8AAAC42DAD33170D04507A33A85521ABDF1CBA64" +
-        "ECFB850458DBEF0A8AEA71575D060C7DB3970F85A6E1E4C7" +
-        "ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6B" +
-        "F12FFA06D98A0864D87602733EC86A64521F2B18177B200C" +
-        "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB31" +
-        "43DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF";
 }

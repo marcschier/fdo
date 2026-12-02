@@ -40,12 +40,13 @@ internal sealed class LoopbackHttpServer : IDisposable
         CancellationToken cancellationToken)
     {
         using TcpClient connection = await _listener.AcceptTcpClientAsync(cancellationToken);
-        await using NetworkStream stream = connection.GetStream();
+        await using var stream = new BufferedStream(connection.GetStream());
         RecordedRequest request = await ReadRequestAsync(stream, cancellationToken);
         byte[] responseHeader = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {statusAndHeaders}\r\nContent-Length: {responseBody.Length.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\n\r\n");
         await stream.WriteAsync(responseHeader, cancellationToken);
         await stream.WriteAsync(responseBody, cancellationToken);
+        await stream.FlushAsync(cancellationToken);
         return request;
     }
 
@@ -55,10 +56,13 @@ internal sealed class LoopbackHttpServer : IDisposable
         ushort? dropResponseFor = null,
         Func<FdoHttpServerResponse, ReadOnlyMemory<byte>>? transformResponse = null,
         Action<RecordedRequest>? onRequest = null,
-        X509Certificate2? serverCertificate = null)
+        X509Certificate2? serverCertificate = null,
+        bool acceptFinalError = false,
+        Action<string?>? onHost = null,
+        bool offerHttp11Alpn = false)
     {
         var requests = new List<RecordedRequest>();
-        while (!session.IsComplete)
+        while (!session.IsComplete || acceptFinalError)
         {
             using TcpClient connection = await _listener.AcceptTcpClientAsync(cancellationToken);
             await using NetworkStream network = connection.GetStream();
@@ -68,11 +72,12 @@ internal sealed class LoopbackHttpServer : IDisposable
                 await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
                     ServerCertificate = serverCertificate,
+                    ApplicationProtocols = offerHttp11Alpn ? [SslApplicationProtocol.Http11] : null,
                 }, cancellationToken);
             }
 
-            Stream stream = (Stream?)tls ?? network;
-            RecordedRequest request = await ReadRequestAsync(stream, cancellationToken, tls is not null);
+            await using var stream = new BufferedStream((Stream?)tls ?? network);
+            RecordedRequest request = await ReadRequestAsync(stream, cancellationToken, tls is not null, onHost);
             requests.Add(request);
             onRequest?.Invoke(request);
             await using var body = new MemoryStream(request.Body, writable: false);
@@ -93,20 +98,25 @@ internal sealed class LoopbackHttpServer : IDisposable
 
             byte[] responseBody = (transformResponse?.Invoke(response) ?? response.EncodedBody).ToArray();
             string status = response.StatusCode == 500 ? "500 Internal Server Error" : "200 OK";
+            string authorizationHeader = response.Authorization is string token ? $"Authorization: {token}\r\n" : "";
             string messageHeaders = responseBody.Length == 0 ? string.Empty :
                 $"Message-Type: {response.MessageType.ToString(CultureInfo.InvariantCulture)}\r\n" +
-                $"Authorization: {response.Authorization}\r\nContent-Type: application/cbor\r\n";
+                $"{authorizationHeader}Content-Type: application/cbor\r\n";
             byte[] responseHeader = Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 {status}\r\n{messageHeaders}" +
                 $"Content-Length: {responseBody.Length.ToString(CultureInfo.InvariantCulture)}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(responseHeader, cancellationToken);
             await stream.WriteAsync(responseBody, cancellationToken);
-            if (response.IsTerminal)
+            await stream.FlushAsync(cancellationToken);
+            if (response.EndsBinding)
             {
                 break;
             }
 
-            session.ConfirmResponseSent();
+            if (!response.IsTerminal)
+            {
+                session.ConfirmResponseSent();
+            }
         }
 
         return requests;
@@ -135,7 +145,7 @@ internal sealed class LoopbackHttpServer : IDisposable
     }
 
     private async Task<RecordedRequest> ReadRequestAsync(
-        Stream stream, CancellationToken cancellationToken, bool isHttps = false)
+        Stream stream, CancellationToken cancellationToken, bool isHttps = false, Action<string?>? onHost = null)
     {
         var header = new List<byte>();
         byte[] one = new byte[1];
@@ -166,6 +176,7 @@ internal sealed class LoopbackHttpServer : IDisposable
 
         byte[] body = new byte[contentLength];
         await stream.ReadExactlyAsync(body, cancellationToken);
+        onHost?.Invoke(headers.GetValueOrDefault("Host"));
         Uri requestAddress = isHttps ? new UriBuilder(Address) { Scheme = Uri.UriSchemeHttps }.Uri : Address;
         return new RecordedRequest(
             new HttpMethod(requestLine[0]),

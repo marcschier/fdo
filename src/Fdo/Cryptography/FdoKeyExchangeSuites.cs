@@ -6,24 +6,43 @@ using System.Security.Cryptography;
 
 namespace Fdo.Cryptography;
 
-internal enum FdoKeyExchangeSuite
-{
-    Ecdh256 = 0,
-    Ecdh384 = 1,
-    DhkexId14 = 2,
-    DhkexId15 = 3,
-    Asymkex2048 = 4,
-    Asymkex3072 = 5,
-}
-
-internal interface IFdoPairedKeyExchange : IDisposable
-{
-    byte[] ExportParameter();
-    byte[] DeriveSharedSecret(ReadOnlySpan<byte> peerParameter, out byte[] contextRand);
-}
-
 internal static class FdoKeyExchangeSuites
 {
+    public static FdoKeyExchangeSuite GetFdo11DefaultForOwner(FdoCoseSignatureAlgorithm ownerAlgorithm) =>
+        ownerAlgorithm switch
+        {
+            FdoCoseSignatureAlgorithm.ES256 => FdoKeyExchangeSuite.Ecdh256,
+            FdoCoseSignatureAlgorithm.ES384 => FdoKeyExchangeSuite.Ecdh384,
+            FdoCoseSignatureAlgorithm.RS256 => FdoKeyExchangeSuite.Asymkex2048,
+            FdoCoseSignatureAlgorithm.RS384 => FdoKeyExchangeSuite.Asymkex3072,
+            FdoCoseSignatureAlgorithm.PS256 => FdoKeyExchangeSuite.DhkexId14,
+            FdoCoseSignatureAlgorithm.PS384 => FdoKeyExchangeSuite.DhkexId15,
+            _ => throw new NotSupportedException("The FDO 1.1 exchange requires an ECDSA or RSA Owner."),
+        };
+
+    public static FdoKeyExchangeSuite GetFdo11DhForAsym(FdoKeyExchangeSuite suite) => suite switch
+    {
+        FdoKeyExchangeSuite.Asymkex2048 => FdoKeyExchangeSuite.DhkexId14,
+        FdoKeyExchangeSuite.Asymkex3072 => FdoKeyExchangeSuite.DhkexId15,
+        _ => throw new ArgumentException("Finite-field DH requires an RSA voucher Owner.", nameof(suite)),
+    };
+
+    public static IFdoPairedKeyExchange CreateFdo11Dh(FdoKeyExchangeSuite suite)
+    {
+#if NETSTANDARD2_1
+        if (FdoPlatform.IsWindows())
+        {
+            return FdoWindowsSymCrypt.Create(suite);
+        }
+#endif
+        return suite switch
+        {
+            FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14, fdo11: true),
+            FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15, fdo11: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(suite)),
+        };
+    }
+
     public static bool IsDh(FdoKeyExchangeSuite suite) =>
         suite is FdoKeyExchangeSuite.DhkexId14 or FdoKeyExchangeSuite.DhkexId15;
 
@@ -53,7 +72,7 @@ internal static class FdoKeyExchangeSuites
     };
 
     public static void RequireParameterShape(
-        FdoKeyExchangeSuite suite, bool isOwner, ReadOnlySpan<byte> parameter)
+        FdoKeyExchangeSuite suite, bool isOwner, ReadOnlySpan<byte> parameter, bool allowShortDh = false)
     {
         if (suite is FdoKeyExchangeSuite.Ecdh256 or FdoKeyExchangeSuite.Ecdh384)
         {
@@ -80,7 +99,8 @@ internal static class FdoKeyExchangeSuites
             FdoKeyExchangeSuite.Asymkex3072 => isOwner ? 96 : 384,
             _ => throw new ArgumentOutOfRangeException(nameof(suite)),
         };
-        if (parameter.Length != expectedLength)
+        if (parameter.Length != expectedLength &&
+            !(allowShortDh && IsDh(suite) && parameter.Length > 0 && parameter.Length < expectedLength))
         {
             throw new CryptographicException("The key-exchange parameter has an invalid length.");
         }

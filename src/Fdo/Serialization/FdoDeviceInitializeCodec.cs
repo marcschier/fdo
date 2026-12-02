@@ -28,6 +28,56 @@ internal sealed class FdoDeviceInitializeCodec
         _maxItems = maxItems;
     }
 
+    public ReadOnlyMemory<byte>? DecodeFdo11AppStart(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
+        RequireArray(reader, 1);
+        ReadOnlyMemory<byte>? deviceMfgInfo = ReadDeviceMfgInfo(reader);
+        reader.ReadEndArray();
+        return deviceMfgInfo;
+    }
+
+    public ReadOnlyMemory<byte> EncodeFdo11AppStart(ReadOnlyMemory<byte>? encodedDeviceMfgInfo)
+    {
+        ReadOnlyMemory<byte> value = encodedDeviceMfgInfo is ReadOnlyMemory<byte> info
+            ? _cbor.ValidateAndCopy(info)
+            : EncodedNull;
+        if (1L + FdoCborCodec.GetHeaderSize((ulong)value.Length) + value.Length > _maxEncodedBytes)
+        {
+            throw new CborContentException("DI.AppStart exceeds the encoded byte limit.");
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(1);
+        writer.WriteByteString(value.Span);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    public Fdo11VoucherHeader DecodeFdo11SetCredentials(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
+        RequireArray(reader, 1);
+        Fdo11VoucherHeader header = Fdo11VoucherHeader.Decode(reader.ReadEncodedValue(), _cbor);
+        reader.ReadEndArray();
+        return header;
+    }
+
+    public ReadOnlyMemory<byte> EncodeFdo11SetCredentials(ReadOnlyMemory<byte> encodedHeaderTag)
+    {
+        ReadOnlyMemory<byte> headerTag = Fdo11VoucherHeader.Decode(encodedHeaderTag, _cbor).EncodedTag;
+        if (headerTag.Length >= _maxEncodedBytes)
+        {
+            throw new CborContentException("DI.SetCredentials exceeds the encoded byte limit.");
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(1);
+        writer.WriteEncodedValue(headerTag.Span);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
     public AppStart DecodeAppStart(ReadOnlyMemory<byte> encoded)
     {
         var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
@@ -40,7 +90,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeAppStart(AppStart message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         ReadOnlyMemory<byte> deviceMfgInfo = message.EncodedDeviceMfgInfo is ReadOnlyMemory<byte> value
             ? _cbor.ValidateAndCopy(value)
             : EncodedNull;
@@ -75,7 +125,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeSetCredentials(SetCredentials message)
     {
-        ArgumentNullException.ThrowIfNull(message);
+        FdoGuard.ThrowIfNull(message);
         ReadOnlyMemory<byte> headerTag = ValidateHeaderTag(message.EncodedHeaderTag);
         FdoCapabilityFields.Prepared fields = FdoCapabilityFields.Prepare(
             message.CapabilityFlags, message.VendorCapabilities, _maxEncodedBytes, _maxItems,
@@ -101,7 +151,7 @@ internal sealed class FdoDeviceInitializeCodec
         ReadOnlySpan<byte> deviceHmacSecret,
         SetCredentials credentials)
     {
-        ArgumentNullException.ThrowIfNull(credentials);
+        FdoGuard.ThrowIfNull(credentials);
         FdoDeviceHmacSecretPolicy.ValidateLength(algorithm, deviceHmacSecret.Length);
 
         ReadOnlyMemory<byte> headerTag = ValidateHeaderTag(credentials.EncodedHeaderTag);
@@ -124,7 +174,7 @@ internal sealed class FdoDeviceInitializeCodec
 
     public ReadOnlyMemory<byte> EncodeSetHmac(FdoHashValue hmac)
     {
-        ArgumentNullException.ThrowIfNull(hmac);
+        FdoGuard.ThrowIfNull(hmac);
         if (!hmac.IsHmac)
         {
             throw new ArgumentException("DI.SetHMAC must contain an HMAC algorithm.", nameof(hmac));

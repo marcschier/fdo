@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
+using Fdo.Cryptography;
 
 namespace Fdo.Serialization;
 
@@ -25,6 +26,82 @@ internal sealed class FdoTo2ServiceInfoCodec
         _cbor = new FdoCborCodec(maxEncodedBytes, maxDepth, maxItems);
         _serviceInfo = new FdoServiceInfoCodec(maxEncodedBytes, maxDepth, maxItems);
         _maxEncodedBytes = maxEncodedBytes;
+    }
+
+    /// <summary>Reads the 1.1 replacement HMAC and Owner ServiceInfo receive limit.</summary>
+    /// <param name="encoded">The authenticated and decrypted Ready body.</param>
+    /// <exception cref="CborContentException">The replacement HMAC does not use a keyed algorithm.</exception>
+    public Fdo11DeviceReady DecodeFdo11DeviceReady(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = CreateReader(encoded);
+        RequireArray(reader, 2);
+        FdoHashValue? hmac = null;
+        if (reader.PeekState() == CborReaderState.Null)
+        {
+            reader.ReadNull();
+        }
+        else
+        {
+            hmac = FdoHashValue.Decode(reader.ReadEncodedValue());
+            if (!hmac.IsHmac)
+            {
+                throw new CborContentException("ReplacementHMac must use an HMAC algorithm.");
+            }
+        }
+
+        ushort? size = ReadServiceInfoLimit(reader);
+        reader.ReadEndArray();
+        return new Fdo11DeviceReady(hmac, size);
+    }
+
+    /// <summary>Writes the 1.1 Device Ready body without a 2.0 setup nonce.</summary>
+    /// <param name="replacementHmac">A replacement voucher HMAC, or null for credential reuse.</param>
+    /// <param name="maxOwnerServiceInfoSize">The receive limit, or null for the protocol default.</param>
+    /// <exception cref="ArgumentException">The replacement HMAC does not use a keyed algorithm.</exception>
+    public ReadOnlyMemory<byte> EncodeFdo11DeviceReady(
+        FdoHashValue? replacementHmac, ushort? maxOwnerServiceInfoSize)
+    {
+        if (replacementHmac?.IsHmac == false)
+        {
+            throw new ArgumentException("ReplacementHMac must use an HMAC algorithm.", nameof(replacementHmac));
+        }
+
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(2);
+        if (replacementHmac is null)
+        {
+            writer.WriteNull();
+        }
+        else
+        {
+            writer.WriteEncodedValue(replacementHmac.Encode().Span);
+        }
+
+        WriteServiceInfoLimit(writer, maxOwnerServiceInfoSize);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
+    }
+
+    /// <summary>Reads the sole receive-limit field of the 1.1 Owner Ready body.</summary>
+    /// <param name="encoded">The authenticated and decrypted Ready body.</param>
+    public ushort? DecodeFdo11OwnerReady(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = CreateReader(encoded);
+        RequireArray(reader, 1);
+        ushort? size = ReadServiceInfoLimit(reader);
+        reader.ReadEndArray();
+        return size;
+    }
+
+    /// <summary>Writes the 1.1 Owner Ready body.</summary>
+    /// <param name="maxDeviceServiceInfoSize">The receive limit, or null for the protocol default.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11OwnerReady(ushort? maxDeviceServiceInfoSize)
+    {
+        var writer = new CborWriter(CborConformanceMode.Canonical);
+        writer.WriteStartArray(1);
+        WriteServiceInfoLimit(writer, maxDeviceServiceInfoSize);
+        writer.WriteEndArray();
+        return _cbor.ValidateAndCopy(writer.Encode());
     }
 
     /// <summary>
@@ -101,11 +178,21 @@ internal sealed class FdoTo2ServiceInfoCodec
 
     /// <summary>Reads the provisional 2.0 Device ServiceInfo plaintext.</summary>
     /// <param name="encoded">The encoded CBOR value to read or verify.</param>
-    public DeviceServiceInfo DecodeDevice(ReadOnlyMemory<byte> encoded)
+    public DeviceServiceInfo DecodeDevice(ReadOnlyMemory<byte> encoded) => DecodeDevice(encoded, fdo11: false);
+
+    /// <summary>Reads 1.1 Device ServiceInfo plaintext without a replacement HMAC field.</summary>
+    /// <param name="encoded">The authenticated and decrypted Device ServiceInfo body.</param>
+    public DeviceServiceInfo DecodeFdo11Device(ReadOnlyMemory<byte> encoded) => DecodeDevice(encoded, fdo11: true);
+
+    private DeviceServiceInfo DecodeDevice(ReadOnlyMemory<byte> encoded, bool fdo11)
     {
         var reader = CreateReader(encoded);
-        RequireArray(reader, 3);
-        ReadReplacementHmacPlaceholder(reader);
+        RequireArray(reader, fdo11 ? 2 : 3);
+        if (!fdo11)
+        {
+            ReadReplacementHmacPlaceholder(reader);
+        }
+
         bool isMoreServiceInfo = ReadBoolean(reader);
         IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo = _serviceInfo.Decode(reader.ReadEncodedValue());
         reader.ReadEndArray();
@@ -115,12 +202,28 @@ internal sealed class FdoTo2ServiceInfoCodec
     /// <summary>Writes the provisional 2.0 Device ServiceInfo plaintext.</summary>
     /// <param name="isMoreServiceInfo">Whether another ServiceInfo round follows.</param>
     /// <param name="serviceInfo">The ServiceInfo entries carried by the message.</param>
-    public ReadOnlyMemory<byte> EncodeDevice(bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo)
+    public ReadOnlyMemory<byte> EncodeDevice(
+        bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
+        EncodeDevice(isMoreServiceInfo, serviceInfo, fdo11: false);
+
+    /// <summary>Writes 1.1 Device ServiceInfo plaintext without a replacement HMAC field.</summary>
+    /// <param name="isMoreServiceInfo">Whether the Device has more entries to send.</param>
+    /// <param name="serviceInfo">The ServiceInfo entries carried by the message.</param>
+    public ReadOnlyMemory<byte> EncodeFdo11Device(
+        bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo) =>
+        EncodeDevice(isMoreServiceInfo, serviceInfo, fdo11: true);
+
+    private ReadOnlyMemory<byte> EncodeDevice(
+        bool isMoreServiceInfo, IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo, bool fdo11)
     {
-        ReadOnlyMemory<byte> encodedServiceInfo = PrepareServiceInfo(serviceInfo);
+        ReadOnlyMemory<byte> encodedServiceInfo = PrepareServiceInfo(serviceInfo, fdo11 ? 2 : 3);
         var writer = new CborWriter(CborConformanceMode.Canonical);
-        writer.WriteStartArray(3);
-        writer.WriteNull();
+        writer.WriteStartArray(fdo11 ? 2 : 3);
+        if (!fdo11)
+        {
+            writer.WriteNull();
+        }
+
         writer.WriteBoolean(isMoreServiceInfo);
         writer.WriteEncodedValue(encodedServiceInfo.Span);
         writer.WriteEndArray();
@@ -149,7 +252,7 @@ internal sealed class FdoTo2ServiceInfoCodec
         bool isDone,
         IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo)
     {
-        ReadOnlyMemory<byte> encodedServiceInfo = PrepareServiceInfo(serviceInfo);
+        ReadOnlyMemory<byte> encodedServiceInfo = PrepareServiceInfo(serviceInfo, 3);
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(3);
         writer.WriteBoolean(isMoreServiceInfo);
@@ -162,10 +265,41 @@ internal sealed class FdoTo2ServiceInfoCodec
     private CborReader CreateReader(ReadOnlyMemory<byte> encoded) =>
         new(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
 
-    private ReadOnlyMemory<byte> PrepareServiceInfo(IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo)
+    private static ushort? ReadServiceInfoLimit(CborReader reader)
+    {
+        if (reader.PeekState() == CborReaderState.Null)
+        {
+            reader.ReadNull();
+            return null;
+        }
+
+        RequireState(reader, CborReaderState.UnsignedInteger);
+        ulong size = reader.ReadUInt64();
+        if (size > ushort.MaxValue)
+        {
+            throw new CborContentException("The maximum ServiceInfo size must fit in uint16.");
+        }
+
+        return (ushort)size;
+    }
+
+    private static void WriteServiceInfoLimit(CborWriter writer, ushort? size)
+    {
+        if (size is ushort value)
+        {
+            writer.WriteUInt64(value);
+        }
+        else
+        {
+            writer.WriteNull();
+        }
+    }
+
+    private ReadOnlyMemory<byte> PrepareServiceInfo(
+        IReadOnlyList<FdoServiceInfoCodec.Entry> serviceInfo, int envelopeLength)
     {
         ReadOnlyMemory<byte> encoded = _serviceInfo.Encode(serviceInfo);
-        if ((long)encoded.Length + 3 > _maxEncodedBytes)
+        if ((long)encoded.Length + envelopeLength > _maxEncodedBytes)
         {
             throw new CborContentException("The TO2 ServiceInfo body exceeds the encoded byte limit.");
         }
@@ -203,6 +337,8 @@ internal sealed class FdoTo2ServiceInfoCodec
     }
 
     public sealed record DeviceServiceInfoReady(ushort? MaxOwnerServiceInfoSize, ReadOnlyMemory<byte> Nonce);
+
+    public sealed record Fdo11DeviceReady(FdoHashValue? ReplacementHmac, ushort? MaxOwnerServiceInfoSize);
 
     public sealed record DeviceServiceInfo(
         bool IsMoreServiceInfo,

@@ -14,8 +14,93 @@ concurrency:
 
 jobs:
   peer:
+    name: ${{ matrix.fixture.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture:
+          - name: FDO 2.0 adapted peer
+            id: fdo20
+            builder: build-go-peer.sh
+            mode: ''
+          - name: FDO 1.1 upstream peer (DI)
+            id: fdo11-di
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-di
+          - name: FDO 1.1 upstream Go Device (.NET Manufacturer DI)
+            id: fdo11-di-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-di-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Manufacturer COSE EC2 DI)
+            id: fdo11-di-cose-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-di-cose-reverse
+          - name: FDO 1.1 upstream peer (wire TO0)
+            id: fdo11-to0
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to0
+          - name: FDO 1.1 upstream Go Owner (.NET Rendezvous TO0)
+            id: fdo11-to0-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to0-reverse
+          - name: FDO 1.1 upstream Go RSA Owner (.NET Rendezvous TO0)
+            id: fdo11-to0-rsa-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to0-rsa-reverse
+          - name: FDO 1.1 upstream Go RSA X5CHAIN Owner (.NET Rendezvous TO0)
+            id: fdo11-to0-rsa-chain-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to0-rsa-chain-reverse
+          - name: FDO 1.1 upstream peer (TO1)
+            id: fdo11-to1
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to1
+          - name: FDO 1.1 upstream Go Device (.NET Rendezvous TO1)
+            id: fdo11-to1-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-to1-reverse
+          - name: FDO 1.1 upstream peer (TO2 replacement)
+            id: fdo11-replace
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace
+          - name: FDO 1.1 upstream peer (TO2 replacement, AES-256-GCM)
+            id: fdo11-replace-gcm256
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-gcm256
+          - name: FDO 1.1 upstream Go Device (.NET Owner TO2 replacement)
+            id: fdo11-replace-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Owner TO2 reuse)
+            id: fdo11-reuse-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-reuse-reverse
+          - name: FDO 1.1 upstream Go P-256 Device (.NET P-384 Owner TO2 reuse)
+            id: fdo11-reuse-mixed-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-reuse-mixed-reverse
+          - name: FDO 1.1 upstream Go P-384 Device (.NET P-256 Owner TO2 reuse)
+            id: fdo11-reuse-mixed-inverse-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-reuse-mixed-inverse-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Owner ASYMKEX2048 TO2 replacement)
+            id: fdo11-replace-rsa-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-rsa-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Owner ASYMKEX3072 TO2 replacement)
+            id: fdo11-replace-rsa3072-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-rsa3072-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Owner DHKEXid14 TO2 replacement)
+            id: fdo11-replace-dh14-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-dh14-reverse
+          - name: FDO 1.1 upstream Go Device (.NET Owner DHKEXid15 TO2 replacement)
+            id: fdo11-replace-dh15-reverse
+            builder: build-go-peer-v11.sh
+            mode: --fdo11-replace-dh15-reverse
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,15 +116,24 @@ jobs:
           go-version: '1.26.10'
           cache: false
       - name: Build pinned peer and probe
+        env:
+          PEER_BUILDER: ${{ matrix.fixture.builder }}
         run: |
-          bash interop/build-go-peer.sh "$PWD/bin/interop/fdo-go-peer"
+          bash "interop/$PEER_BUILDER" "$PWD/bin/interop/fdo-go-peer"
           dotnet publish interop/Fdo.PeerProbe -c Release -o bin/interop/probe
       - name: Run isolated peer exchange
-        run: bash interop/run-go-peer.sh "$PWD/bin/interop" 2>&1 | tee interop-result.log
         shell: bash
+        env:
+          PEER_MODE: ${{ matrix.fixture.mode }}
+        run: |
+          args=("$PWD/bin/interop")
+          if [[ -n "$PEER_MODE" ]]; then
+            args+=("$PEER_MODE")
+          fi
+          bash interop/run-go-peer.sh "${args[@]}" 2>&1 | tee interop-result.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && hashFiles('interop-result.log') != ''
         with:
-          name: interop-result
+          name: interop-result-${{ matrix.fixture.id }}
           path: interop-result.log
           retention-days: 7

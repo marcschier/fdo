@@ -15,6 +15,46 @@ namespace Fdo.Tests.ServiceInfo;
 public sealed class FdoCsrReenrollmentTests
 {
     [Test]
+    [Arguments(256, false)]
+    [Arguments(384, false)]
+    [Arguments(2048, false)]
+    [Arguments(2048, true)]
+    public async Task PortableCsrChecksPossessionAndRetainsEnrollmentFields(int keySize, bool pss)
+    {
+        using AsymmetricAlgorithm key = keySize == 2048
+            ? RSA.Create(keySize)
+            : ECDsa.Create(keySize == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
+        var subject = new X500DistinguishedName("CN=portable");
+        CertificateRequest request = key is RSA rsa
+            ? new CertificateRequest(subject, rsa, HashAlgorithmName.SHA256,
+                pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1)
+            : new CertificateRequest(subject, (ECDsa)key, HashAlgorithmName.SHA256);
+        X509Extension names = DnsNames("portable.example.invalid");
+        request.CertificateExtensions.Add(names);
+        const string changeOid = "1.3.6.1.5.5.7.7.36";
+        byte[] change = Change(subject.RawData, names.RawData);
+        request.OtherRequestAttributes.Add(new AsnEncodedData(changeOid, change));
+        byte[] csr = request.CreateSigningRequest();
+        FdoCsrRequest modern = FdoCsrSimpleEnrollment.ReadRequest(csr, includeExtensions: true);
+
+        FdoCsrRequest portable = FdoPortableCsr.Read(csr, includeExtensions: true);
+        FdoCsrRequest noExtensions = FdoPortableCsr.Read(csr, includeExtensions: false);
+
+        await Assert.That(portable.Subject.Span.SequenceEqual(modern.Subject.Span)).IsTrue();
+        await Assert.That(portable.SubjectPublicKeyInfo.Span.SequenceEqual(modern.SubjectPublicKeyInfo.Span)).IsTrue();
+        await Assert.That(portable.CertificateExtensions[0].RawData.AsSpan().SequenceEqual(names.RawData)).IsTrue();
+        await Assert.That(portable.OtherRequestAttributes[0].Oid?.Value).IsEqualTo(changeOid);
+        await Assert.That(portable.OtherRequestAttributes[0].RawData.AsSpan().SequenceEqual(change)).IsTrue();
+        await Assert.That(noExtensions.CertificateExtensions.Count).IsEqualTo(0);
+
+        byte[] damaged = (byte[])csr.Clone();
+        damaged[^1] ^= 1;
+        byte[] trailing = [.. csr, 0];
+        await Assert.That(Throws<CryptographicException>(() => _ = FdoPortableCsr.Read(damaged, true))).IsTrue();
+        await Assert.That(Throws<CryptographicException>(() => _ = FdoPortableCsr.Read(trailing, true))).IsTrue();
+    }
+
+    [Test]
     [Arguments(true, false)]
     [Arguments(false, true)]
     [Arguments(true, true)]

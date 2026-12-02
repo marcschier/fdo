@@ -4,9 +4,12 @@ using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Linq;
+using System.Net;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Rendezvous;
+using Fdo.Serialization;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
 
 namespace Fdo.Tests.Rendezvous;
@@ -14,6 +17,165 @@ namespace Fdo.Tests.Rendezvous;
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoRendezvousInfoTests
 {
+    [Test]
+    public async Task Fdo11SelectsRolePortsAndDelaysWithoutTheFdo20LocalDnsRequirement()
+    {
+        byte[] encoded = WriteInfo(true,
+            [new Instruction(0, []), Dns("device.example"), Unsigned(3, 8080), Unsigned(12, 1)],
+            [Dns("owner.example"), Unsigned(4, 9443), Unsigned(13, 30), new Instruction(1, [])],
+            [Dns("shared.example"), Unsigned(3, 8443), Unsigned(4, 9444)]);
+        Fdo11VoucherHeader.ValidateRendezvousInfo(encoded);
+
+        var device = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        var owner = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        await Assert.That(device.Directives.Select(route => route.DirectiveIndex).SequenceEqual([0, 2])).IsTrue();
+        await Assert.That(owner.Directives.Select(route => route.DirectiveIndex).SequenceEqual([1, 2])).IsTrue();
+        await Assert.That(device.Directives[0].Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("http://device.example:8080/");
+        await Assert.That(device.Directives[1].Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://shared.example:8443/");
+        await Assert.That(owner.Directives[0].Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://owner.example:9443/");
+        await Assert.That(owner.Directives[0].DelaySeconds).IsEqualTo((uint?)30);
+        await Assert.That(Throws<CborContentException>(() =>
+            FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(3, "tcp")]
+    [Arguments(4, "tls")]
+    public async Task Fdo11BareStreamDiscoveryRequiresAnExplicitDevicePort(int protocol, string scheme)
+    {
+        byte[] encoded = Info([Dns("stream.example"), Unsigned(12, (ulong)protocol), Unsigned(3, 8123)]);
+        FdoRendezvousDirectiveSet device =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        FdoRendezvousDirectiveSet owner =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        await Assert.That(device.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo($"{scheme}://stream.example:8123/");
+        await Assert.That(owner.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://stream.example/");
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ParseFdo11Directives(
+            Info([Dns("stream.example"), Unsigned(12, (ulong)protocol)]),
+            FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(5, "coap+tcp", false, 5683)]
+    [Arguments(6, "coap", true, 8123)]
+    public async Task Fdo11DiscoveryPreservesTheCoapTransportWithoutApplyingItToTheOwner(
+        int protocol, string scheme, bool explicitPort, int expectedPort)
+    {
+        Instruction[] instructions = explicitPort
+            ? [Dns("rvserver.local"), Unsigned(12, (ulong)protocol), Unsigned(3, (ulong)expectedPort)]
+            : [Dns("rvserver.local"), Unsigned(12, (ulong)protocol)];
+        byte[] encoded = Info(instructions);
+
+        var device = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        var owner = FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        await Assert.That(device.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo($"{scheme}://rvserver.local:{expectedPort}/");
+        await Assert.That(owner.Directives.Single().Candidates.Single().BaseAddress.AbsoluteUri)
+            .IsEqualTo("https://rvserver.local/");
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11NetworkSelectionBelongsOnlyToDeviceAndSurvivesDnsBinding()
+    {
+        byte[] encoded = Info([Dns("rvserver.local"), Value(8, writer => writer.WriteBoolean(true)),
+            Value(9, writer => writer.WriteTextString("fixture-network")),
+            Value(10, writer => writer.WriteTextString(string.Empty)), Unsigned(11, 21)]);
+        FdoRendezvousDirectiveSet device =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup);
+        FdoRendezvousDirectiveSet owner =
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.OwnerRegistration);
+
+        var bound = device.BindDeviceDnsAddresses(_ => [IPAddress.Loopback]);
+        FdoRendezvousServerCandidate candidate = bound.Directives.Single().Candidates.Single();
+        bool matches = candidate.NetworkSelection is
+        {
+            AllowUserInput: true, WifiSsid: "fixture-network", WifiPassword: "", Medium: 21,
+        };
+        await Assert.That(matches).IsTrue();
+        await Assert.That(candidate.BaseAddress.Host).IsEqualTo("rvserver.local");
+        await Assert.That(candidate.ResolvedAddress).IsEqualTo(IPAddress.Loopback);
+        await Assert.That(owner.Directives.Single().Candidates.Single().NetworkSelection).IsNull();
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseDirectives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(8, 1)]
+    [Arguments(9, 1)]
+    [Arguments(10, 1)]
+    [Arguments(11, 256)]
+    public async Task Fdo11RejectsInvalidDeviceNetworkSelection(int tag, int value)
+    {
+        byte[] encoded = Info([Dns("rvserver.local"), Unsigned((ulong)tag, (ulong)value)]);
+
+        await Assert.That(Throws<CborContentException>(() =>
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11DoesNotTreatAnUnsupportedBypassAsRegularDeviceDiscovery()
+    {
+        byte[] encoded = WriteInfo(true, [new Instruction(14, []), Dns("device.example")]);
+        Fdo11VoucherHeader.ValidateRendezvousInfo(encoded);
+
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(1, false)]
+    [Arguments(2, true)]
+    [Arguments(5, false)]
+    [Arguments(6, false)]
+    public async Task Fdo11RejectsCertificateHashesThatCannotBeChecked(int protocol, bool sha384)
+    {
+        FdoHashValue hash = FdoHashValue.ComputeDigest(
+            sha384 ? FdoHashAlgorithm.Sha384 : FdoHashAlgorithm.Sha256, []);
+        byte[] encoded = Info([Dns("device.example"), Unsigned(12, (ulong)protocol),
+            new Instruction(6, hash.Encode().ToArray())]);
+
+        await Assert.That(Throws<CborContentException>(() =>
+            FdoRendezvousInfo.ParseFdo11Directives(encoded, FdoRendezvousProtocol.DeviceLookup))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11PreservesExternalBypassParametersButRejectsConflictingAddresses()
+    {
+        byte[] mechanism = Convert.FromHexString("826766697874757265820102");
+        var marker = new Instruction(14, []);
+        var external = new Instruction(15, mechanism);
+
+        Fdo11ExternalRendezvous? result =
+            FdoRendezvousInfo.ReadFdo11BypassDirective(WriteInfo(true, [marker, external]), 0);
+
+        await Assert.That(result?.Mechanism).IsEqualTo("fixture");
+        await Assert.That(result!.EncodedDirective.Span.SequenceEqual(mechanism)).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ReadFdo11BypassDirective(
+            WriteInfo(true, [marker, Dns("device.example"), external]), 0))).IsTrue();
+        await Assert.That(Throws<CborContentException>(() => FdoRendezvousInfo.ReadFdo11BypassDirective(
+            WriteInfo(true, [marker, Unsigned(15, 1)]), 0))).IsTrue();
+    }
+
+    [Test]
+    public async Task Fdo11DoesNotAuthorizeBypassWhenCertificateHashesWouldBeIgnored()
+    {
+        byte[] encoded = WriteInfo(true,
+            [new Instruction(14, []), Dns("device.example"), Value(6, writer => writer.WriteNull())]);
+
+        await Assert.That(Throws<NotSupportedException>(() =>
+            FdoRendezvousInfo.ReadFdo11BypassDirective(encoded, 0))).IsTrue();
+    }
+
     [Test]
     public async Task ListsDeviceCandidatesInDirectiveOrderWithDnsBeforeIp()
     {
@@ -458,7 +620,9 @@ public sealed class FdoRendezvousInfoTests
         return new Instruction(variable, writer.Encode());
     }
 
-    internal static byte[] Info(params Instruction[][] directives)
+    internal static byte[] Info(params Instruction[][] directives) => WriteInfo(false, directives);
+
+    private static byte[] WriteInfo(bool omitEmptyMarkerValues, params Instruction[][] directives)
     {
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(directives.Length);
@@ -467,9 +631,14 @@ public sealed class FdoRendezvousInfoTests
             writer.WriteStartArray(directive.Length);
             foreach (Instruction instruction in directive)
             {
-                writer.WriteStartArray(2);
+                bool hasValue = !omitEmptyMarkerValues || instruction.Value.Length != 0;
+                writer.WriteStartArray(hasValue ? 2 : 1);
                 writer.WriteUInt64(instruction.Variable);
-                writer.WriteByteString(instruction.Value);
+                if (hasValue)
+                {
+                    writer.WriteByteString(instruction.Value);
+                }
+
                 writer.WriteEndArray();
             }
 

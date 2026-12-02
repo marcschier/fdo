@@ -7,12 +7,38 @@ using System.Security.Cryptography;
 
 namespace Fdo.Cryptography;
 
-/// <summary>Derives FDO 2.0 session key material as specified in section 3.7.4.</summary>
+/// <summary>Derives session key material using the FDO counter-mode KDF.</summary>
 [UnsupportedOSPlatform("browser")]
 internal static class FdoKeyDerivation
 {
     private const int MaxOutputBytes = ushort.MaxValue / 8;
     private const int MaxCounter = byte.MaxValue;
+
+    /// <summary>
+    /// Derives the FDO 1.1 suite's SEVK, or its SVK followed by SEK.
+    /// The caller owns and must clear the resulting key material.
+    /// </summary>
+    /// <param name="cipherSuite">The numeric cipher suite selected by the Device.</param>
+    /// <param name="sharedSecret">The secret produced by the key exchange.</param>
+    /// <param name="contextRand">The random bytes included in the key derivation context.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The cipher suite is not defined.</exception>
+    public static byte[] DeriveFdo11(int cipherSuite, ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> contextRand)
+    {
+        (HashAlgorithmName hash, int length) = cipherSuite switch
+        {
+            1 or 30 or 32 => (HashAlgorithmName.SHA256, 16),
+            2 => (HashAlgorithmName.SHA256, 24),
+            3 or 31 or 33 => (HashAlgorithmName.SHA256, 32),
+            (int)FdoCoseAeadAlgorithm.AesCtr128HmacSha256 or (int)FdoCoseAeadAlgorithm.AesCbc128HmacSha256 =>
+                (HashAlgorithmName.SHA256, 32 + 16),
+            (int)FdoCoseAeadAlgorithm.AesCtr256HmacSha384 or (int)FdoCoseAeadAlgorithm.AesCbc256HmacSha384 =>
+                (HashAlgorithmName.SHA384, 64 + 32),
+            _ => throw new ArgumentOutOfRangeException(nameof(cipherSuite), "The FDO 1.1 cipher suite is not defined."),
+        };
+        var result = new byte[length];
+        Derive(sharedSecret, contextRand, hash, result);
+        return result;
+    }
 
     /// <summary>
     /// Derives key material from the shared secret and exchange context.
@@ -154,7 +180,7 @@ internal static class FdoKeyDerivation
         bool completed = false;
         try
         {
-            using (IncrementalHash hmac = IncrementalHash.CreateHMAC(hashAlgorithm, sharedSecret))
+            using (IncrementalHash hmac = FdoIncrementalHash.CreateHmac(hashAlgorithm, sharedSecret))
             {
                 int written = 0;
                 for (int iteration = 1; written < destination.Length; iteration++)
@@ -164,7 +190,7 @@ internal static class FdoKeyDerivation
                     hmac.AppendData(fixedInputPrefix);
                     hmac.AppendData(fixedInputContext);
                     hmac.AppendData(fixedInputSuffix);
-                    int blockLength = hmac.GetHashAndReset(block);
+                    int blockLength = FdoIncrementalHash.Finish(hmac, block);
                     if (blockLength != hashLength)
                     {
                         throw new CryptographicException("The HMAC returned an unexpected output length.");

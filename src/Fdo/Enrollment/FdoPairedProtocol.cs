@@ -35,7 +35,7 @@ internal static class FdoPairedProtocol
                 throw new InvalidOperationException("The paired DH encoding requires explicit opt-in.");
             }
 
-            if (!OperatingSystem.IsLinux())
+            if (!FdoPlatform.IsLinux())
             {
                 throw new PlatformNotSupportedException("Paired finite-field DH currently requires OpenSSL 3 on Linux.");
             }
@@ -47,14 +47,14 @@ internal static class FdoPairedProtocol
     }
 
     public static IFdoPairedKeyExchange CreateDeviceExchange(
-        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey) => suite switch
+        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey, bool fdo11 = false) => suite switch
         {
             FdoKeyExchangeSuite.Ecdh256 or FdoKeyExchangeSuite.Ecdh384 =>
                 FdoEcdhKeyExchange.Create(suite, FdoEcdhParty.Device),
             FdoKeyExchangeSuite.DhkexId14 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId14),
             FdoKeyExchangeSuite.DhkexId15 => FdoDhKeyExchange.Create(FdoDhGroup.DhkexId15),
             FdoKeyExchangeSuite.Asymkex2048 or FdoKeyExchangeSuite.Asymkex3072 =>
-                CreateAsymDeviceExchange(suite, provisionedOwnerKey),
+                CreateAsymDeviceExchange(suite, provisionedOwnerKey, fdo11),
             _ => throw new ArgumentOutOfRangeException(nameof(suite)),
         };
 
@@ -74,13 +74,14 @@ internal static class FdoPairedProtocol
         };
 
     private static FdoAsymKeyExchange CreateAsymDeviceExchange(
-        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey)
+        FdoKeyExchangeSuite suite, ReadOnlyMemory<byte> provisionedOwnerKey, bool fdo11)
     {
-        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec().Decode(provisionedOwnerKey);
+        using FdoPublicKeyCodec.DecodedKey owner = new FdoPublicKeyCodec(allowFdo11CoseKey: fdo11)
+            .Decode(provisionedOwnerKey);
         FdoTo2OwnerProofCodec.RequireOwnerSuite(suite, owner);
         return FdoAsymKeyExchange.Create(
             suite == FdoKeyExchangeSuite.Asymkex2048 ? FdoAsymSuite.Asym2048 : FdoAsymSuite.Asym3072,
-            FdoAsymParty.Device, owner.RsaPublicKey);
+            FdoAsymParty.Device, owner.RsaKeyTransportPublicKey);
     }
 
     public static void RequireProvisionedAsymOwner(
@@ -153,57 +154,26 @@ internal static class FdoPairedProtocol
         }
     }
 
-    public static ReadOnlyMemory<byte> EncodeEntryRequest(int index)
-    {
-        var writer = new CborWriter(CborConformanceMode.Canonical);
-        writer.WriteStartArray(1);
-        writer.WriteInt32(index);
-        writer.WriteEndArray();
-        return writer.Encode();
-    }
+    public static ReadOnlyMemory<byte> EncodeEntryRequest(int index) => FdoTo2VoucherEntryCodec.EncodeRequest(index);
 
-    public static int DecodeEntryRequest(FdoCborCodec cbor, ReadOnlyMemory<byte> encoded)
-    {
-        var reader = new CborReader(cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
-        RequireArray(reader, 1);
-        int index = ReadEntryIndex(reader);
-        reader.ReadEndArray();
-        return index;
-    }
+    public static int DecodeEntryRequest(FdoCborCodec cbor, ReadOnlyMemory<byte> encoded) =>
+        FdoTo2VoucherEntryCodec.DecodeRequest(cbor, encoded);
 
-    public static ReadOnlyMemory<byte> EncodeEntryResponse(int index, ReadOnlyMemory<byte> entry)
-    {
-        var writer = new CborWriter(CborConformanceMode.Canonical);
-        writer.WriteStartArray(2);
-        writer.WriteInt32(index);
-        writer.WriteEncodedValue(entry.Span);
-        writer.WriteEndArray();
-        return writer.Encode();
-    }
+    public static ReadOnlyMemory<byte> EncodeEntryResponse(int index, ReadOnlyMemory<byte> entry) =>
+        FdoTo2VoucherEntryCodec.EncodeResponse(index, entry);
 
     public static ReadOnlyMemory<byte> DecodeEntryResponse(
-        FdoCborCodec cbor, ReadOnlyMemory<byte> encoded, int expectedIndex)
-    {
-        var reader = new CborReader(cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
-        RequireArray(reader, 2);
-        if (ReadEntryIndex(reader) != expectedIndex)
-        {
-            throw new CborContentException("The voucher entry response has the wrong index.");
-        }
-
-        ReadOnlyMemory<byte> entry = reader.ReadEncodedValue();
-        reader.ReadEndArray();
-        return entry;
-    }
+        FdoCborCodec cbor, ReadOnlyMemory<byte> encoded, int expectedIndex) =>
+        FdoTo2VoucherEntryCodec.DecodeResponse(cbor, encoded, expectedIndex);
 
     public static IReadOnlyList<Entry> EncodeInventory(FdoDeviceMetadata metadata)
     {
-        ArgumentNullException.ThrowIfNull(metadata.Os);
-        ArgumentNullException.ThrowIfNull(metadata.Architecture);
-        ArgumentNullException.ThrowIfNull(metadata.Version);
-        ArgumentNullException.ThrowIfNull(metadata.Device);
-        ArgumentNullException.ThrowIfNull(metadata.Separator);
-        ArgumentNullException.ThrowIfNull(metadata.BinaryFormats);
+        FdoGuard.ThrowIfNull(metadata.Os);
+        FdoGuard.ThrowIfNull(metadata.Architecture);
+        FdoGuard.ThrowIfNull(metadata.Version);
+        FdoGuard.ThrowIfNull(metadata.Device);
+        FdoGuard.ThrowIfNull(metadata.Separator);
+        FdoGuard.ThrowIfNull(metadata.BinaryFormats);
         var modules = new CborWriter(CborConformanceMode.Canonical);
         modules.WriteStartArray(4);
         modules.WriteInt32(0);
@@ -351,27 +321,6 @@ internal static class FdoPairedProtocol
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteTextString(value);
         return new Entry(key, writer.Encode());
-    }
-
-    private static int ReadEntryIndex(CborReader reader)
-    {
-        if (reader.PeekState() != CborReaderState.UnsignedInteger)
-        {
-            throw new CborContentException("The voucher entry index must be uint8.");
-        }
-
-        ulong index = reader.ReadUInt64();
-        return index <= byte.MaxValue
-            ? (int)index
-            : throw new CborContentException("The voucher entry index must be uint8.");
-    }
-
-    private static void RequireArray(CborReader reader, int count)
-    {
-        if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != count)
-        {
-            throw new CborContentException("The voucher entry message has the wrong shape.");
-        }
     }
 
     private static void RequireInventoryModules(CborReader reader)

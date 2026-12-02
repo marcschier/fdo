@@ -8,8 +8,8 @@ using Fdo.Transport;
 namespace Fdo.Serialization;
 
 /// <summary>
-/// Frames the selected common subset of the FDO 2.0 Error body. This codec
-/// does not send an Error or apply the protection required by protocol state.
+/// Frames FDO Error bodies. This codec does not send an Error or apply
+/// the protection required by protocol state.
 /// </summary>
 internal sealed class FdoErrorMessageCodec
 {
@@ -65,7 +65,16 @@ internal sealed class FdoErrorMessageCodec
     /// <exception cref="NotSupportedException">
     /// A null FDO Error correlation ID is not supported. Non-null FDO Error timestamps are not supported.
     /// </exception>
-    public ErrorMessage Decode(ReadOnlyMemory<byte> encoded)
+    public ErrorMessage Decode(ReadOnlyMemory<byte> encoded) => DecodeCore(encoded, fdo11: false);
+
+    /// <summary>
+    /// Reads an FDO 1.1 Error with optional diagnostic timestamp and correlation ID.
+    /// The timestamp and description are untrusted and must not drive protocol state.
+    /// </summary>
+    /// <param name="encoded">The encoded FDO 1.1 Error body.</param>
+    public ErrorMessage DecodeFdo11(ReadOnlyMemory<byte> encoded) => DecodeCore(encoded, fdo11: true);
+
+    private ErrorMessage DecodeCore(ReadOnlyMemory<byte> encoded, bool fdo11)
     {
         var reader = new CborReader(_cbor.ValidateAndCopy(encoded), CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() != 5)
@@ -86,20 +95,67 @@ internal sealed class FdoErrorMessageCodec
         }
 
         string untrustedDescription = reader.ReadTextString();
-        if (reader.PeekState() != CborReaderState.Null)
+        ReadOnlyMemory<byte>? timestamp = null;
+        if (reader.PeekState() == CborReaderState.Null)
+        {
+            reader.ReadNull();
+        }
+        else if (fdo11)
+        {
+            timestamp = reader.ReadEncodedValue();
+            ValidateFdo11Timestamp(timestamp.Value);
+        }
+        else
         {
             throw new NotSupportedException("Non-null FDO Error timestamps are not supported.");
         }
 
-        reader.ReadNull();
-        if (reader.PeekState() == CborReaderState.Null)
+        ulong? correlationId = null;
+        if (reader.PeekState() != CborReaderState.Null)
+        {
+            correlationId = ReadUnsigned(reader, ulong.MaxValue, "correlation ID");
+        }
+        else if (fdo11)
+        {
+            reader.ReadNull();
+        }
+        else
         {
             throw new NotSupportedException("A null FDO Error correlation ID is not supported.");
         }
 
-        ulong correlationId = ReadUnsigned(reader, ulong.MaxValue, "correlation ID");
         reader.ReadEndArray();
-        return new ErrorMessage(errorCode, previousMessageId, untrustedDescription, correlationId);
+        return new ErrorMessage(errorCode, previousMessageId, untrustedDescription, correlationId)
+        {
+            EncodedTimestamp = timestamp,
+        };
+    }
+
+    private static void ValidateFdo11Timestamp(ReadOnlyMemory<byte> encoded)
+    {
+        var reader = new CborReader(encoded, CborConformanceMode.Canonical);
+        if (reader.PeekState() != CborReaderState.Tag)
+        {
+            throw new CborContentException("A non-null FDO 1.1 Error timestamp must be tagged.");
+        }
+
+        switch (reader.ReadTag())
+        {
+            case CborTag.DateTimeString:
+                if (reader.PeekState() != CborReaderState.TextString)
+                {
+                    throw new CborContentException("A tagged FDO 1.1 UTC timestamp must contain a text string.");
+                }
+
+                reader.Reset(encoded);
+                _ = reader.ReadDateTimeOffset();
+                break;
+            case CborTag.UnixTimeSeconds:
+                _ = ReadUnsigned(reader, ulong.MaxValue, "timestamp");
+                break;
+            default:
+                throw new CborContentException("The FDO 1.1 Error timestamp tag is not defined.");
+        }
     }
 
     private static ulong ReadUnsigned(CborReader reader, ulong maximum, string name)
@@ -122,5 +178,8 @@ internal sealed class FdoErrorMessageCodec
         ushort ErrorCode,
         byte PreviousMessageId,
         string UntrustedDescription,
-        ulong CorrelationId);
+        ulong? CorrelationId)
+    {
+        public ReadOnlyMemory<byte>? EncodedTimestamp { get; init; }
+    }
 }

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestPatch</RollForward>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <DefineConstants>$(DefineConstants);FDO_STANDARD_CRYPTO_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(FdoWindowsTlsProbeSource)' != ''"
+      >$(DefineConstants);FDO_WINDOWS_OPENSSL_TLS_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(FdoWindowsSymCryptProbe)' == 'true' And '$(FdoPortableDhProbeSource)' != ''"
+      >$(DefineConstants);FDO_WINDOWS_SYMCRYPT_PROBE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" PrivateAssets="all" />
+    <PackageReference Include="TUnit" />
+    <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
+                      Aliases="PortablePrimitives" />
+    <ProjectReference Include="..\Fdo.StandardRuntimeProbe\Fdo.StandardRuntimeProbe.csproj" />
+    <Compile Include="..\Shared\OcspFixture.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCbcTests.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoCoseAeadTests.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoDhTestGroups.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoAesCtrTests.cs" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoEcdhKeyExchangeTests.cs"
+             Condition="'$(FdoRunStandardEcdhTests)' == 'true'" />
+    <Compile Include="..\Fdo.Tests\Cryptography\FdoDhKeyExchangeTests.cs"
+             Condition="'$(FdoPortableDhProbeSource)' != '' Or '$(FdoUseCheckedInDh)' == 'true'" />
+    <Compile Remove="WindowsNativeLoadTests.cs" Condition="'$(FdoPortableDhProbeSource)' == ''" />
+    <Compile Include="..\Fdo.Tests\Transport\FdoSocketConnectTests.cs" />
+  </ItemGroup>
+</Project>

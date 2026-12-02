@@ -3,6 +3,8 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,8 +29,8 @@ public interface IFdoHttpPeer
 /// <remarks>
 /// Each call creates a single-use client session. Redirects, proxies, and
 /// automatic cookies are disabled. The host chooses the endpoint and applies
-/// its own network policy. The client resolves names without exposing or
-/// pinning the resulting addresses. A failure ends the role run; it does not
+/// its own network policy. Unless the host binds a resolved address, the
+/// client resolves names itself. A failure ends the role run; it does not
 /// authorize a retry or establish whether the peer processed the last request.
 /// </remarks>
 [UnsupportedOSPlatform("browser")]
@@ -57,7 +59,7 @@ public static class FdoHttp
         FdoDeviceSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoDeviceTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership2, maxResponseBytes).CreateDeviceTransport();
@@ -92,11 +94,98 @@ public static class FdoHttp
         FdoDeviceInitializeSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
         FdoHttpPrivateTrust? privateTrust)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoDeviceInitializeTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.DeviceInitialize, maxResponseBytes).CreateInitializeTransport();
+            client, baseAddress, FdoProtocolKind.DeviceInitialize, maxResponseBytes,
+            device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateInitializeTransport();
         return await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs certificate-backed FDO 1.1 TO2 with credential reuse over HTTP or HTTPS.</summary>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner base URI authorized by the host.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReuseAsync(
+        Fdo11DeviceReuseSession device, Uri baseAddress, CancellationToken cancellationToken = default) =>
+        RunFdo11DeviceReuseAsync(device, baseAddress, privateTrust: null, cancellationToken);
+
+    /// <summary>Runs FDO 1.1 TO2 reuse with optional private CA trust for HTTPS.</summary>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner base URI authorized by the host.</param>
+    /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReuseAsync(
+        Fdo11DeviceReuseSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
+        CancellationToken cancellationToken) =>
+        RunFdo11DeviceReuseCoreAsync(device, baseAddress, privateTrust, resolvedAddress: null, cancellationToken);
+
+    /// <summary>Runs FDO 1.1 TO2 reuse against one host-approved DNS destination.</summary>
+    /// <remarks>The DNS name remains the HTTP authority and TLS server name. There is no address fallback.</remarks>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner HTTP or HTTPS base URI with the original DNS name.</param>
+    /// <param name="resolvedAddress">An IPv4 or IPv6 address selected and authorized by the host.</param>
+    /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReuseAsync(
+        Fdo11DeviceReuseSession device, Uri baseAddress, IPAddress resolvedAddress,
+        FdoHttpPrivateTrust? privateTrust, CancellationToken cancellationToken) =>
+        RunFdo11DeviceReuseCoreAsync(
+            device, baseAddress, privateTrust, SnapshotDnsDestination(baseAddress, resolvedAddress), cancellationToken);
+
+    private static async ValueTask RunFdo11DeviceReuseCoreAsync(
+        Fdo11DeviceReuseSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
+        IPAddress? resolvedAddress, CancellationToken cancellationToken)
+    {
+        FdoGuard.ThrowIfNull(device);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins, resolvedAddress);
+        IFdoDeviceTransport transport = CreateSession(client, baseAddress,
+            FdoProtocolKind.TransferOwnership2, ushort.MaxValue, FdoProtocolVersion.V11).CreateDeviceTransport();
+        await device.RunAsync(transport, pins, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs certificate-backed FDO 1.1 TO2 replacement over HTTP or HTTPS.</summary>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner base URI authorized by the host.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReplacementAsync(
+        Fdo11DeviceReplacementSession device, Uri baseAddress, CancellationToken cancellationToken = default) =>
+        RunFdo11DeviceReplacementAsync(device, baseAddress, privateTrust: null, cancellationToken);
+
+    /// <summary>Runs FDO 1.1 TO2 replacement with optional private CA trust for HTTPS.</summary>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner base URI authorized by the host.</param>
+    /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReplacementAsync(
+        Fdo11DeviceReplacementSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
+        CancellationToken cancellationToken) =>
+        RunFdo11DeviceReplacementCoreAsync(device, baseAddress, privateTrust, resolvedAddress: null, cancellationToken);
+
+    /// <summary>Runs FDO 1.1 TO2 replacement against one host-approved DNS destination.</summary>
+    /// <remarks>The DNS name remains the HTTP authority and TLS server name. There is no address fallback.</remarks>
+    /// <param name="device">The single-use FDO 1.1 Device session.</param>
+    /// <param name="baseAddress">The Owner HTTP or HTTPS base URI with the original DNS name.</param>
+    /// <param name="resolvedAddress">An IPv4 or IPv6 address selected and authorized by the host.</param>
+    /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    public static ValueTask RunFdo11DeviceReplacementAsync(
+        Fdo11DeviceReplacementSession device, Uri baseAddress, IPAddress resolvedAddress,
+        FdoHttpPrivateTrust? privateTrust, CancellationToken cancellationToken) =>
+        RunFdo11DeviceReplacementCoreAsync(
+            device, baseAddress, privateTrust, SnapshotDnsDestination(baseAddress, resolvedAddress), cancellationToken);
+
+    private static async ValueTask RunFdo11DeviceReplacementCoreAsync(
+        Fdo11DeviceReplacementSession device, Uri baseAddress, FdoHttpPrivateTrust? privateTrust,
+        IPAddress? resolvedAddress, CancellationToken cancellationToken)
+    {
+        FdoGuard.ThrowIfNull(device);
+        Fdo11RendezvousTlsPins? pins = device.BypassTlsPins;
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, pins, resolvedAddress);
+        IFdoDeviceTransport transport = CreateSession(client, baseAddress,
+            FdoProtocolKind.TransferOwnership2, ushort.MaxValue, FdoProtocolVersion.V11).CreateDeviceTransport();
+        await device.RunAsync(transport, pins, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs one paired Owner TO0 registration.</summary>
@@ -118,14 +207,21 @@ public static class FdoHttp
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
-    public static async ValueTask<uint> RunOwnerRendezvousAsync(
+    public static ValueTask<uint> RunOwnerRendezvousAsync(
         FdoOwnerRendezvousSession owner, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
-        FdoHttpPrivateTrust? privateTrust)
+        FdoHttpPrivateTrust? privateTrust) =>
+        RunOwnerRendezvousCoreAsync(
+            owner, baseAddress, maxResponseBytes, privateTrust, resolvedAddress: null, cancellationToken);
+
+    private static async ValueTask<uint> RunOwnerRendezvousCoreAsync(
+        FdoOwnerRendezvousSession owner, Uri baseAddress, int maxResponseBytes,
+        FdoHttpPrivateTrust? privateTrust, IPAddress? resolvedAddress, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(owner);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        FdoGuard.ThrowIfNull(owner);
+        using FdoHttpClient client = CreateClient(baseAddress, privateTrust, resolvedAddress: resolvedAddress);
         IFdoRendezvousTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes).CreateRendezvousTransport();
+            client, baseAddress, FdoProtocolKind.TransferOwnership0, maxResponseBytes,
+            owner.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
         return await owner.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 
@@ -154,14 +250,25 @@ public static class FdoHttp
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
-    public static async ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
+    public static ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousAsync(
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, CancellationToken cancellationToken,
-        FdoHttpPrivateTrust? privateTrust)
+        FdoHttpPrivateTrust? privateTrust) =>
+        RunDeviceRendezvousCoreAsync(
+            device, baseAddress, maxResponseBytes, privateTrust, null, null, cancellationToken);
+
+    private static async ValueTask<FdoDeviceRendezvousResult> RunDeviceRendezvousCoreAsync(
+        FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes, FdoHttpPrivateTrust? privateTrust,
+        Fdo11RendezvousTlsPins? tlsPins, IPAddress? resolvedAddress, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
+        FdoGuard.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(baseAddress);
+        RequireHttpsForPrivateTrust(baseAddress, privateTrust);
+        IPEndPoint? resolvedEndpoint = resolvedAddress is null
+            ? null : new IPEndPoint(resolvedAddress, baseAddress.Port);
+        using FdoHttpClient client = FdoHttpClient.CreatePaired(privateTrust, tlsPins, resolvedEndpoint);
         IFdoRendezvousTransport transport = CreateSession(
-            client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes).CreateRendezvousTransport();
+            client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes,
+            device.WireVersion == 101 ? FdoProtocolVersion.V11 : FdoProtocolVersion.V20).CreateRendezvousTransport();
         return await device.RunAsync(transport, cancellationToken).ConfigureAwait(false);
     }
 
@@ -176,7 +283,7 @@ public static class FdoHttp
         FdoDeviceRendezvousSession device, Uri baseAddress, int maxResponseBytes = ushort.MaxValue,
         CancellationToken cancellationToken = default, FdoHttpPrivateTrust? privateTrust = null)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        FdoGuard.ThrowIfNull(device);
         using FdoHttpClient client = CreateClient(baseAddress, privateTrust);
         IFdoRendezvousTransport transport = CreateSession(
             client, baseAddress, FdoProtocolKind.TransferOwnership1, maxResponseBytes).CreateRendezvousTransport();
@@ -194,16 +301,19 @@ public static class FdoHttp
     /// HTTP client, as <see cref="RunDeviceRendezvousAsync(FdoDeviceRendezvousSession,Uri,int,CancellationToken)"/> does.
     /// </para>
     /// <para>
-    /// Authorization is URI-only: the client resolves the name through the
-    /// system resolver and neither exposes nor pins the resulting address.
-    /// A host that must control DNS, SNI, or the admitted address implements
+    /// Without a host-bound address, authorization is URI-only and the client
+    /// uses the system resolver. To approve and connect to a specific address, use
+    /// <see cref="FdoRendezvousDirectiveSet.BindDeviceDnsAddresses"/>. The runner
+    /// still sends the original HTTP authority and uses the original TLS name.
+    /// A host that needs another transport implements
     /// <see cref="IFdoRendezvousTransport"/> and drives the plan's
     /// <see cref="FdoRendezvousAttemptPlan.Next"/> and
     /// <see cref="FdoRendezvousAttemptPlan.Report"/> members directly.
     /// </para>
     /// <para>
-    /// A completed lookup reports success. A network failure or an HTTP status
-    /// that the binding does not permit reports failed and is returned in
+    /// A completed lookup reports success. A network failure, an HTTP status
+    /// that the binding does not permit, or a correlated FDO 1.1 resource-not-found
+    /// Error for HelloRV reports failed and is returned in
     /// <see cref="FdoRendezvousStepResult{T}.Error"/>; the method does not
     /// retry, and a later candidate needs another call and authorization. A
     /// redirect is a terminal handoff: it reports stop and is returned
@@ -230,12 +340,19 @@ public static class FdoHttp
         RunDeviceRendezvousStepAsync(plan, createSession, authorizeDestination, maxResponseBytes, cancellationToken, privateTrust: null);
 
     /// <summary>Takes one Device TO1 plan step with optional private CA trust for this HTTPS attempt.</summary>
+    /// <remarks>
+    /// A version-101 HTTPS candidate's leaf hash supplements normal TLS trust.
+    /// An authority hash or bare TLS route needs a host transport with peer-chain evidence.
+    /// </remarks>
     /// <param name="plan">The host's bounded plan of Rendezvous attempts.</param>
     /// <param name="createSession">The factory that creates a fresh session for an admitted attempt.</param>
     /// <param name="authorizeDestination">The host policy that approves a candidate before connecting.</param>
     /// <param name="maxResponseBytes">The maximum encoded response body size, in bytes.</param>
     /// <param name="cancellationToken">A token that cancels the operation.</param>
     /// <param name="privateTrust">The optional private CA trust settings for HTTPS.</param>
+    /// <exception cref="NotSupportedException">
+    /// The attempt needs host network selection or version-101 HTTPS.
+    /// </exception>
     [SuppressMessage("Design", "CA1068", Justification = "Preserve the positional overload with private trust last.")]
     public static async ValueTask<FdoRendezvousStepResult<FdoDeviceRendezvousResult>> RunDeviceRendezvousStepAsync(
         FdoRendezvousAttemptPlan plan, Func<FdoDeviceRendezvousSession> createSession,
@@ -251,6 +368,7 @@ public static class FdoHttp
 
         FdoRendezvousAttempt attempt = step.Attempt!;
         FdoDeviceRendezvousSession session;
+        Fdo11RendezvousTlsPins? pins = attempt.Candidate.TlsPins;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -260,12 +378,23 @@ public static class FdoHttp
                 return new FdoRendezvousStepResult<FdoDeviceRendezvousResult>(step, FdoRendezvousAttemptResult.Declined);
             }
 
+            if (attempt.Candidate.NetworkSelection is not null)
+            {
+                throw new NotSupportedException("Drive this rendezvous attempt through a host network transport.");
+            }
+
             RequireHttpsForPrivateTrust(attempt.Candidate.BaseAddress, privateTrust);
             cancellationToken.ThrowIfCancellationRequested();
             session = createSession() ?? throw new InvalidOperationException("The session factory returned null.");
             if (session.IsStarted)
             {
                 throw new InvalidOperationException("Each attempt requires a new, unstarted session.");
+            }
+
+            if (pins is not null &&
+                (session.WireVersion != 101 || attempt.Candidate.BaseAddress.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new NotSupportedException("This HTTPS runner can only apply FDO 1.1 leaf pins to HTTPS.");
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -278,8 +407,10 @@ public static class FdoHttp
 
         try
         {
-            FdoDeviceRendezvousResult value = await RunDeviceRendezvousAsync(
-                session, attempt.Candidate.BaseAddress, maxResponseBytes, cancellationToken, privateTrust).ConfigureAwait(false);
+            FdoDeviceRendezvousResult value = await RunDeviceRendezvousCoreAsync(session,
+                attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust, pins, attempt.Candidate.ResolvedAddress,
+                cancellationToken)
+                .ConfigureAwait(false);
             plan.Report(attempt, FdoRendezvousAttemptResult.Succeeded);
             return new FdoRendezvousStepResult<FdoDeviceRendezvousResult>(
                 step, FdoRendezvousAttemptResult.Succeeded, value, hasValue: true);
@@ -291,7 +422,13 @@ public static class FdoHttp
         }
         catch (Exception exception)
         {
-            FdoRendezvousAttemptResult result = exception is FdoTransportException
+            bool missingRegistration = exception is FdoTransportException
+            {
+                Failure: FdoTransportFailure.PeerError,
+                PeerErrorCode: FdoErrorCodes.ResourceNotFound,
+                PreviousMessageId: (byte)FdoMessageTypes.TO1HelloRV,
+            };
+            FdoRendezvousAttemptResult result = missingRegistration || exception is FdoTransportException
             {
                 Failure: FdoTransportFailure.Network or FdoTransportFailure.UnexpectedStatus,
             }
@@ -306,7 +443,7 @@ public static class FdoHttp
     /// <remarks>
     /// <para>
     /// The method follows the Device lookup runner for
-    /// non-attempt steps, URI-only authorization, declined destinations, and
+    /// non-attempt steps, candidate authorization, declined destinations, and
     /// fresh session and HTTP state. A completed registration reports success
     /// and returns the accepted wait in seconds.
     /// </para>
@@ -384,8 +521,9 @@ public static class FdoHttp
 
         try
         {
-            uint wait = await RunOwnerRendezvousAsync(
-                session, attempt.Candidate.BaseAddress, maxResponseBytes, cancellationToken, privateTrust).ConfigureAwait(false);
+            uint wait = await RunOwnerRendezvousCoreAsync(
+                session, attempt.Candidate.BaseAddress, maxResponseBytes, privateTrust,
+                attempt.Candidate.ResolvedAddress, cancellationToken).ConfigureAwait(false);
             plan.Report(attempt, FdoRendezvousAttemptResult.Succeeded);
             return new FdoRendezvousStepResult<uint>(step, FdoRendezvousAttemptResult.Succeeded, wait, hasValue: true);
         }
@@ -408,9 +546,9 @@ public static class FdoHttp
         int maxResponseBytes,
         FdoRendezvousProtocol protocol)
     {
-        ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(createSession);
-        ArgumentNullException.ThrowIfNull(authorizeDestination);
+        FdoGuard.ThrowIfNull(plan);
+        FdoGuard.ThrowIfNull(createSession);
+        FdoGuard.ThrowIfNull(authorizeDestination);
         if (plan.Directives.Protocol != protocol)
         {
             throw new ArgumentException("The plan was created for the other Rendezvous role.", nameof(plan));
@@ -422,11 +560,41 @@ public static class FdoHttp
         }
     }
 
-    private static FdoHttpClient CreateClient(Uri baseAddress, FdoHttpPrivateTrust? privateTrust)
+    private static IPAddress SnapshotDnsDestination(Uri baseAddress, IPAddress resolvedAddress)
     {
-        ArgumentNullException.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(resolvedAddress);
+        if (!baseAddress.IsAbsoluteUri || baseAddress.HostNameType != UriHostNameType.Dns ||
+            baseAddress.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("A bound DNS destination requires an absolute HTTP or HTTPS DNS URI.",
+                nameof(baseAddress));
+        }
+
+        return resolvedAddress.AddressFamily switch
+        {
+            AddressFamily.InterNetwork => new IPAddress(resolvedAddress.GetAddressBytes()),
+            AddressFamily.InterNetworkV6 => new IPAddress(resolvedAddress.GetAddressBytes(), resolvedAddress.ScopeId),
+            _ => throw new ArgumentException("A bound DNS destination must be an IPv4 or IPv6 address.",
+                nameof(resolvedAddress)),
+        };
+    }
+
+    private static FdoHttpClient CreateClient(
+        Uri baseAddress, FdoHttpPrivateTrust? privateTrust, Fdo11RendezvousTlsPins? pins = null,
+        IPAddress? resolvedAddress = null)
+    {
+        FdoGuard.ThrowIfNull(baseAddress);
         RequireHttpsForPrivateTrust(baseAddress, privateTrust);
-        return FdoHttpClient.CreatePaired(privateTrust);
+        if (pins is not null && (!baseAddress.IsAbsoluteUri || baseAddress.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("FDO 1.1 bypass certificate pins require an absolute HTTPS endpoint.",
+                nameof(baseAddress));
+        }
+
+        IPEndPoint? resolvedEndpoint = resolvedAddress is null
+            ? null : new IPEndPoint(resolvedAddress, baseAddress.Port);
+        return FdoHttpClient.CreatePaired(privateTrust, pins, resolvedEndpoint);
     }
 
     private static void RequireHttpsForPrivateTrust(Uri baseAddress, FdoHttpPrivateTrust? privateTrust)
@@ -438,9 +606,10 @@ public static class FdoHttp
     }
 
     private static FdoHttpClientSession CreateSession(
-        FdoHttpClient client, Uri baseAddress, FdoProtocolKind protocol, int maxResponseBytes)
+        FdoHttpClient client, Uri baseAddress, FdoProtocolKind protocol, int maxResponseBytes,
+        FdoProtocolVersion? version = null)
     {
-        ArgumentNullException.ThrowIfNull(baseAddress);
+        FdoGuard.ThrowIfNull(baseAddress);
         if (baseAddress.IsAbsoluteUri && baseAddress.UserInfo.Length != 0)
         {
             throw new ArgumentException("The HTTP base address must not contain user information.", nameof(baseAddress));
@@ -452,7 +621,7 @@ public static class FdoHttp
         }
 
         return new FdoHttpClientSession(
-            client, baseAddress, protocol, FdoProtocolVersion.V20, maxResponseBytes);
+            client, baseAddress, protocol, version ?? FdoProtocolVersion.V20, maxResponseBytes);
     }
 
 }

@@ -96,7 +96,7 @@ internal sealed class FdoCoseEncrypt0Codec
     /// <param name="plaintextLength">The plaintext length in bytes.</param>
     public static long GetEncodedLength(FdoCoseAeadAlgorithm algorithm, int plaintextLength)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(plaintextLength);
+        FdoGuard.ThrowIfNegative(plaintextLength);
         (_, int nonceLength, _) = FdoCoseAead.GetParameters(algorithm);
         long ciphertextLength = (long)plaintextLength + FdoCoseAead.TagSize;
         int fixedEnvelopeLength = 6 + EncodeProtectedAlgorithm(algorithm).Length + nonceLength;

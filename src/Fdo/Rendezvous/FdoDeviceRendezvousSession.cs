@@ -7,6 +7,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Serialization;
 using Fdo.Transport;
 
@@ -15,6 +16,9 @@ namespace Fdo.Rendezvous;
 /// <summary>Configuration for one TO1 Device lookup.</summary>
 public sealed class FdoDeviceRendezvousOptions
 {
+    /// <summary>Selects TO1 wire version 101 or 200. Defaults to 200.</summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>The 16-byte FDO Device GUID in wire order.</summary>
     public required ReadOnlyMemory<byte> DeviceGuid { get; init; }
 
@@ -57,8 +61,10 @@ public sealed class FdoDeviceRendezvousResult
     private FdoDeviceRendezvousResult(
         ReadOnlyMemory<byte> guid,
         ReadOnlyMemory<byte> signedRedirect,
-        IReadOnlyList<FdoRendezvousAddress> addresses)
+        IReadOnlyList<FdoRendezvousAddress> addresses,
+        ushort protocolVersion = 200)
     {
+        ProtocolVersion = protocolVersion;
         _guid = guid.ToArray();
         _signedRedirect = signedRedirect.ToArray();
         var copy = new FdoRendezvousAddress[addresses.Count];
@@ -77,6 +83,9 @@ public sealed class FdoDeviceRendezvousResult
 
     /// <summary>Unverified candidate addresses in signed blob order. This list does not select a route.</summary>
     public IReadOnlyList<FdoRendezvousAddress> CandidateAddresses { get; }
+
+    /// <summary>The wire version of the signed redirect.</summary>
+    public ushort ProtocolVersion { get; }
 
     /// <summary>
     /// Wraps a to1d blob that the host obtained outside this library's TO1
@@ -110,6 +119,9 @@ public sealed class FdoDeviceRendezvousResult
     internal static FdoDeviceRendezvousResult FromWireBlob(
         ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> blob, bool allowDelegateChain) =>
         new(guid, blob, new FdoRendezvousCodec().ReadUntrustedRedirectAddresses(blob, allowDelegateChain));
+
+    internal static FdoDeviceRendezvousResult FromFdo11Blob(ReadOnlyMemory<byte> guid, ReadOnlyMemory<byte> blob) =>
+        new(guid, blob, Fdo11To0Codec.ReadUntrustedAddresses(blob), protocolVersion: 101);
 
     /// <summary>The exact, not-yet-authenticated Owner-signed or Delegate-signed TO1 blob.</summary>
     public ReadOnlyMemory<byte> SignedRedirect => (byte[])_signedRedirect.Clone();
@@ -149,19 +161,32 @@ public sealed class FdoDeviceRendezvousSession
     private readonly ECDsa _attestationKey;
     private readonly ushort _maxMessageSize;
     private readonly bool _delegated;
+    private readonly FdoCoseSignatureAlgorithm _attestationAlgorithm;
     private int _started;
 
     internal bool IsStarted => Volatile.Read(ref _started) != 0;
+    internal ushort WireVersion { get; }
 
     /// <summary>Snapshots the Device GUID and checks the attestation key type.</summary>
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceRendezvousSession(FdoDeviceRendezvousOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
-        if (!options.UseProvisionalPairedProfile)
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
+        if (options.ProtocolVersion is not (101 or 200))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "TO1 supports versions 101 and 200.");
+        }
+
+        WireVersion = options.ProtocolVersion;
+        if (WireVersion == 200 && !options.UseProvisionalPairedProfile)
         {
             throw new InvalidOperationException("The paired rendezvous wire choices require explicit opt-in.");
+        }
+
+        if (WireVersion == 101 && options.UseDelegatedDiscovery)
+        {
+            throw new NotSupportedException("FDO 1.1 does not support delegated lookup.");
         }
 
         if (options.DeviceGuid.Length != 16 || options.MaxMessageSize == 0)
@@ -171,6 +196,7 @@ public sealed class FdoDeviceRendezvousSession
 
         using FdoPublicKeyCodec.DecodedKey key =
             new FdoPublicKeyCodec().Decode(new FdoPublicKeyCodec().Encode(options.AttestationKey));
+        _attestationAlgorithm = key.Algorithm;
         _guid = options.DeviceGuid.ToArray();
         _attestationKey = options.AttestationKey;
         _maxMessageSize = options.MaxMessageSize;
@@ -185,6 +211,21 @@ public sealed class FdoDeviceRendezvousSession
         CancellationToken cancellationToken = default)
     {
         ReadOnlyMemory<byte> response = await StartLookupAsync(transport, cancellationToken).ConfigureAwait(false);
+        if (WireVersion == 101)
+        {
+            try
+            {
+                return FdoDeviceRendezvousResult.FromFdo11Blob(_guid, response);
+            }
+            catch (Exception exception) when (exception is CborContentException or NotSupportedException)
+            {
+                await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                    transport, FdoRendezvousMessageType.Redirect, exception, _maxMessageSize, cancellationToken)
+                    .ConfigureAwait(false);
+                throw;
+            }
+        }
+
         ReadOnlyMemory<byte> blob = _codec.ReadRedirect(response, allowDelegateChain: _delegated);
         return FdoDeviceRendezvousResult.FromWireBlob(_guid, blob, allowDelegateChain: _delegated);
     }
@@ -241,10 +282,15 @@ public sealed class FdoDeviceRendezvousSession
     private async ValueTask<ReadOnlyMemory<byte>> StartLookupAsync(
         IFdoRendezvousTransport transport, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Device rendezvous session has already been started.");
+        }
+
+        if (WireVersion == 101)
+        {
+            return await RunFdo11LookupAsync(transport, cancellationToken).ConfigureAwait(false);
         }
 
         ReadOnlyMemory<byte> hello = _codec.EncodeInitial(FdoMessageTypes.TO1HelloRV, _guid, _delegated);
@@ -255,6 +301,38 @@ public sealed class FdoDeviceRendezvousSession
         ReadOnlyMemory<byte> proof = _codec.SignDeviceProof(_guid, nonce, _attestationKey);
         return await FdoRendezvousExchange.SendAsync(
             transport, FdoRendezvousMessageType.ProveToRendezvous, proof,
+            FdoRendezvousMessageType.Redirect, _maxMessageSize, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<ReadOnlyMemory<byte>> RunFdo11LookupAsync(
+        IFdoRendezvousTransport transport, CancellationToken cancellationToken)
+    {
+        var offer = new Fdo11SignatureInfo((int)_attestationAlgorithm, default);
+        ReadOnlyMemory<byte> hello = Fdo11To1Codec.EncodeHello(_guid, offer);
+        ReadOnlyMemory<byte> ack = await FdoRendezvousExchange.SendAsync(
+            101, transport, FdoRendezvousMessageType.DeviceHello, hello,
+            FdoRendezvousMessageType.DeviceHelloAck, _maxMessageSize, cancellationToken).ConfigureAwait(false);
+        Fdo11To1Codec.HelloAck challenge;
+        try
+        {
+            challenge = Fdo11To1Codec.ReadHelloAck(ack);
+            if (challenge.Response.Type != offer.Type)
+            {
+                throw new CryptographicException("The Rendezvous Server changed the FDO 1.1 attestation type.");
+            }
+        }
+        catch (Exception exception) when (exception is CborContentException or CryptographicException)
+        {
+            await FdoRendezvousExchange.ReportFdo11ResponseErrorAsync(
+                transport, FdoRendezvousMessageType.DeviceHelloAck, exception, _maxMessageSize, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
+        }
+
+        ReadOnlyMemory<byte> proof = Fdo11To1Codec.EncodeEcdsaProof(
+            _guid, challenge.Nonce.Span, _attestationKey, _attestationAlgorithm);
+        return await FdoRendezvousExchange.SendAsync(
+            101, transport, FdoRendezvousMessageType.ProveToRendezvous, proof,
             FdoRendezvousMessageType.Redirect, _maxMessageSize, cancellationToken).ConfigureAwait(false);
     }
 }

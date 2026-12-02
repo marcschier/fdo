@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Serialization;
+using Fdo.Transport;
 
 namespace Fdo.Initialization;
 
@@ -27,6 +28,9 @@ public enum FdoDeviceInitializeMessageType : ushort
 
     /// <summary>Manufacturer completion response.</summary>
     Done = 13,
+
+    /// <summary>Terminal protocol rejection in version 101.</summary>
+    Error = 255,
 }
 
 /// <summary>A detached Device Initialize response.</summary>
@@ -153,16 +157,20 @@ public sealed class FdoDeviceInitializeCredential
 
     internal FdoDeviceInitializeCredential(
         Guid runId,
-        FdoOwnershipVoucherHeader header,
+        ushort protocolVersion,
+        string deviceInfo,
+        ReadOnlyMemory<byte> deviceGuid,
+        ReadOnlyMemory<byte> rendezvousInfo,
         ReadOnlyMemory<byte> headerTag,
         FdoHashValue manufacturerKeyHash,
         FdoDeviceHmacAlgorithm hmacAlgorithm,
         IFdoDeviceInitializeHmacSecret hmacSecret)
     {
         RunId = runId;
-        DeviceInfo = header.DeviceInfo;
-        _guid = header.Guid.ToArray();
-        _rendezvousInfo = header.RendezvousInfo.ToArray();
+        ProtocolVersion = protocolVersion;
+        DeviceInfo = deviceInfo;
+        _guid = deviceGuid.ToArray();
+        _rendezvousInfo = rendezvousInfo.ToArray();
         _manufacturerKeyHash = manufacturerKeyHash.Encode().ToArray();
         _headerTag = headerTag.ToArray();
         VoucherHmacAlgorithm = hmacAlgorithm;
@@ -177,8 +185,7 @@ public sealed class FdoDeviceInitializeCredential
     public bool Active => true;
 
     /// <summary>The FDO protocol version.</summary>
-    [SuppressMessage("Performance", "CA1822", Justification = "Part of the persisted credential instance contract.")]
-    public ushort ProtocolVersion => 200;
+    public ushort ProtocolVersion { get; }
 
     /// <summary>The manufacturer-supplied Device information string.</summary>
     public string DeviceInfo { get; }
@@ -186,7 +193,7 @@ public sealed class FdoDeviceInitializeCredential
     /// <summary>The 16-byte FDO GUID in wire order.</summary>
     public ReadOnlyMemory<byte> DeviceGuid => (byte[])_guid.Clone();
 
-    /// <summary>The encoded RendezvousInfo, including rvserver.local.</summary>
+    /// <summary>The encoded RendezvousInfo provisioned by the manufacturing station.</summary>
     public ReadOnlyMemory<byte> EncodedRendezvousInfo => (byte[])_rendezvousInfo.Clone();
 
     /// <summary>The encoded FDO Hash of the manufacturer public key.</summary>
@@ -205,6 +212,9 @@ public sealed class FdoDeviceInitializeCredential
 /// <summary>Configuration for one Device Initialize run.</summary>
 public sealed class FdoDeviceInitializeOptions
 {
+    /// <summary>The explicitly selected DI wire version: 101 or 200. Defaults to 200.</summary>
+    public ushort ProtocolVersion { get; init; } = 200;
+
     /// <summary>
     /// The installed Device attestation key. The host retains the key and
     /// verifies that it belongs to the Device being initialized.
@@ -251,26 +261,36 @@ public sealed class FdoDeviceInitializeSession
     /// <param name="options">The configuration for this operation.</param>
     public FdoDeviceInitializeSession(FdoDeviceInitializeOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.AttestationKey);
-        ArgumentNullException.ThrowIfNull(options.Handler);
+        FdoGuard.ThrowIfNull(options);
+        FdoGuard.ThrowIfNull(options.AttestationKey);
+        FdoGuard.ThrowIfNull(options.Handler);
         if (!options.UseVoucherHeaderHmac)
         {
             throw new InvalidOperationException("The selected Device Initialize HMAC convention requires explicit opt-in.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfZero(options.MaxMessageSize);
+        FdoGuard.ThrowIfZero(options.MaxMessageSize);
+        if (options.ProtocolVersion is not (101 or 200))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Device Initialize supports versions 101 and 200.");
+        }
+
         _deviceKeyType = FdoInitializationFields.GetKeyType(options.AttestationKey);
         _handler = options.Handler;
         _maxMessageSize = options.MaxMessageSize;
-        _appStart = _codec.EncodeAppStart(new FdoDeviceInitializeCodec.AppStart(
-            new byte[] { (byte)FdoKnownCapabilities.Fdo20 }, Array.Empty<string>(), options.EncodedDeviceMfgInfo));
+        WireVersion = options.ProtocolVersion;
+        _appStart = WireVersion == 101
+            ? _codec.EncodeFdo11AppStart(options.EncodedDeviceMfgInfo)
+            : _codec.EncodeAppStart(new FdoDeviceInitializeCodec.AppStart(
+                new byte[] { (byte)FdoKnownCapabilities.Fdo20 }, Array.Empty<string>(), options.EncodedDeviceMfgInfo));
         RequireBodySize(_appStart);
         RunId = Guid.NewGuid();
     }
 
     /// <summary>The local identifier for this Device run.</summary>
     public Guid RunId { get; }
+
+    internal ushort WireVersion { get; }
 
     /// <summary>Whether the authorization and reservation callback started.</summary>
     public bool ReservationStarted { get; private set; }
@@ -314,7 +334,7 @@ public sealed class FdoDeviceInitializeSession
         IFdoDeviceInitializeTransport transport,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transport);
+        FdoGuard.ThrowIfNull(transport);
         if (Interlocked.CompareExchange(ref _started, 1, 0) != 0)
         {
             throw new InvalidOperationException("The Device Initialize session has already been started.");
@@ -332,27 +352,36 @@ public sealed class FdoDeviceInitializeSession
         cancellationToken.ThrowIfCancellationRequested();
 
         FdoDeviceInitializeResponse response = await transport.SendAsync(
-            200, FdoDeviceInitializeMessageType.AppStart, _appStart, cancellationToken).ConfigureAwait(false);
-        ReadOnlyMemory<byte> body = RequireResponse(response, FdoDeviceInitializeMessageType.SetCredentials);
-        FdoDeviceInitializeCodec.SetCredentials message = _codec.DecodeSetCredentials(body);
-        FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
-        if (message.VendorCapabilities.Count != 0)
+            WireVersion, FdoDeviceInitializeMessageType.AppStart, _appStart, cancellationToken).ConfigureAwait(false);
+        const FdoDeviceInitializeMessageType previous = FdoDeviceInitializeMessageType.SetCredentials;
+        InitializeHeader header;
+        FdoDeviceHmacAlgorithm expected;
+        try
         {
-            throw new CborContentException("The station returned an unrequested vendor capability.");
+            header = ReadHeader(RequireResponse(response, previous));
+            int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey, WireVersion);
+            expected = FdoInitializationFields.SelectHmac(_deviceKeyType, manufacturerKeyType);
+            if (algorithm != expected)
+            {
+                throw new CryptographicException(
+                    "The Device and manufacturer key sizes require a different HMAC algorithm.");
+            }
         }
-
-        FdoOwnershipVoucherHeader header = FdoInitializationFields.ReadHeader(message.EncodedHeaderTag);
-        int manufacturerKeyType = FdoInitializationFields.GetKeyType(header.ManufacturerKey);
-        FdoDeviceHmacAlgorithm expected = FdoInitializationFields.SelectHmac(_deviceKeyType, manufacturerKeyType);
-        if (algorithm != expected)
+        catch (Exception exception) when (
+            WireVersion == 101 &&
+            response is { ProtocolVersion: 101, MessageType: previous } &&
+            exception is CborContentException or CryptographicException or NotSupportedException)
         {
-            throw new CryptographicException("The Device and manufacturer key sizes require a different HMAC algorithm.");
+            await ReportFdo11ResponseErrorAsync(transport, previous, exception, cancellationToken)
+                .ConfigureAwait(false);
+            throw;
         }
 
         FdoHashValue manufacturerHash = FdoHashValue.ComputeDigest(
             FdoInitializationFields.DigestAlgorithm(expected), header.ManufacturerKey.Span);
         var credential = new FdoDeviceInitializeCredential(
-            RunId, header, message.EncodedHeaderTag, manufacturerHash, algorithm, secret);
+            RunId, WireVersion, header.DeviceInfo, header.Guid, header.RendezvousInfo,
+            header.EncodedTag, manufacturerHash, algorithm, secret);
         cancellationToken.ThrowIfCancellationRequested();
         StagingStarted = true;
         await _handler.StageAsync(credential, cancellationToken).ConfigureAwait(false);
@@ -367,9 +396,19 @@ public sealed class FdoDeviceInitializeSession
         cancellationToken.ThrowIfCancellationRequested();
         SetHmacSendStarted = true;
         response = await transport.SendAsync(
-            200, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
-        body = RequireResponse(response, FdoDeviceInitializeMessageType.Done);
-        _codec.DecodeDone(body);
+            WireVersion, FdoDeviceInitializeMessageType.SetHmac, setHmac, cancellationToken).ConfigureAwait(false);
+        const FdoDeviceInitializeMessageType done = FdoDeviceInitializeMessageType.Done;
+        try
+        {
+            _codec.DecodeDone(RequireResponse(response, done));
+        }
+        catch (CborContentException exception) when (
+            WireVersion == 101 && response is { ProtocolVersion: 101, MessageType: done })
+        {
+            await ReportFdo11ResponseErrorAsync(transport, done, exception, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
         DoneReceived = true;
         cancellationToken.ThrowIfCancellationRequested();
         InstallationStarted = true;
@@ -378,12 +417,54 @@ public sealed class FdoDeviceInitializeSession
         return credential;
     }
 
+    private ValueTask ReportFdo11ResponseErrorAsync(
+        IFdoDeviceInitializeTransport transport, FdoDeviceInitializeMessageType previous, Exception failure,
+        CancellationToken cancellationToken)
+    {
+        if (transport is not IFdo11ClearErrorTransport errorTransport)
+        {
+            return default;
+        }
+
+        ReadOnlyMemory<byte> error = new FdoErrorMessageCodec().Encode(
+            FdoErrorCodes.Classify(failure), (byte)previous, FdoErrorCodes.NewCorrelationId());
+        return error.Length <= _maxMessageSize
+            ? errorTransport.SendClearErrorAsync(error, cancellationToken) : default;
+    }
+
+    private InitializeHeader ReadHeader(ReadOnlyMemory<byte> body)
+    {
+        if (WireVersion == 101)
+        {
+            Fdo11VoucherHeader header11 = _codec.DecodeFdo11SetCredentials(body);
+            if (header11.CertificateChainHash is null)
+            {
+                throw new CborContentException("ECDSA Device Initialize requires a certificate-chain digest.");
+            }
+
+            return new InitializeHeader(
+                header11.EncodedTag, header11.Contents, header11.DeviceGuid,
+                header11.RendezvousInfo, header11.DeviceInfo, header11.ManufacturerKey);
+        }
+
+        FdoDeviceInitializeCodec.SetCredentials message = _codec.DecodeSetCredentials(body);
+        FdoInitializationFields.RequireFdo20(message.CapabilityFlags);
+        if (message.VendorCapabilities.Count != 0)
+        {
+            throw new CborContentException("The station returned an unrequested vendor capability.");
+        }
+
+        FdoOwnershipVoucherHeader header = FdoInitializationFields.ReadHeader(message.EncodedHeaderTag);
+        return new InitializeHeader(message.EncodedHeaderTag, header.Contents, header.Guid,
+            header.RendezvousInfo, header.DeviceInfo, header.ManufacturerKey);
+    }
+
     private ReadOnlyMemory<byte> RequireResponse(
         FdoDeviceInitializeResponse response,
         FdoDeviceInitializeMessageType expected)
     {
-        ArgumentNullException.ThrowIfNull(response);
-        if (response.ProtocolVersion != 200 || response.MessageType != expected)
+        FdoGuard.ThrowIfNull(response);
+        if (response.ProtocolVersion != WireVersion || response.MessageType != expected)
         {
             throw new CborContentException("The Device Initialize response version or message type is unexpected.");
         }
@@ -400,4 +481,12 @@ public sealed class FdoDeviceInitializeSession
             throw new CborContentException("The Device Initialize message exceeds the Device limit or is empty.");
         }
     }
+
+    private readonly record struct InitializeHeader(
+        ReadOnlyMemory<byte> EncodedTag,
+        ReadOnlyMemory<byte> Contents,
+        ReadOnlyMemory<byte> Guid,
+        ReadOnlyMemory<byte> RendezvousInfo,
+        string DeviceInfo,
+        ReadOnlyMemory<byte> ManufacturerKey);
 }

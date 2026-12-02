@@ -1,9 +1,11 @@
 # FDO documentation
 
-Start with the [in-process sample](../samples/Fdo.InProcess/README.md) to
-initialize a Device and transfer its voucher. The
+The existing samples run FDO 2.0. Start with the
+[in-process sample](../samples/Fdo.InProcess/README.md) to initialize a
+Device and transfer its voucher. The
 [HTTP loopback sample](../samples/Fdo.HttpLoopback/README.md) shows how to
-connect the same roles through the HTTP binding.
+connect the same roles through the HTTP binding. For the opt-in FDO 1.1
+development paths, start with [Choose a protocol version](FdoHosting.md#choose-a-protocol-version).
 
 | Topic | What it covers |
 |---|---|
@@ -17,5 +19,6 @@ connect the same roles through the HTTP binding.
 | [Qualification and support](FdoQualification.md) | Evidence by platform and role, including NativeAOT and peer limits. |
 | [Interoperability probe](../interop/README.md) | Run the pinned Go peer against the .NET Device in isolation. |
 | [Base Profile audit](FdoBaseProfileAudit.md) | Requirements and remaining support gaps. |
+| [FDO 1.1 coverage matrix](Fdo11Coverage.md) | FDO 1.1 requirements and evidence still needed. |
 | [Changelog](../CHANGELOG.md) | User-visible changes by version. |
 | [Build and release](FdoRelease.md) | Signed assembly identity, local package checks, and gated publication. |

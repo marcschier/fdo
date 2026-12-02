@@ -31,17 +31,17 @@ internal static class FdoCsrReenrollment
 
         byte[] priorSnapshot = priorCertificate.ToArray();
         using X509Certificate2 prior = FdoDerEncoding.LoadCertificate(priorSnapshot);
-        CertificateRequest parsed = FdoCsrSimpleEnrollment.ReadRequest(request, includeExtensions: true);
+        FdoCsrRequest parsed = FdoCsrSimpleEnrollment.ReadRequest(request, includeExtensions: true);
         byte[]? priorNames = SubjectAlternativeNames(prior.Extensions.Cast<X509Extension>());
         byte[]? requestNames = SubjectAlternativeNames(parsed.CertificateExtensions);
-        if (!parsed.SubjectName.RawData.AsSpan().SequenceEqual(prior.SubjectName.RawData) ||
+        if (!parsed.Subject.Span.SequenceEqual(prior.SubjectName.RawData) ||
             !SameOptionalBytes(requestNames, priorNames))
         {
             throw new CryptographicException("The re-enrollment CSR identity does not match the prior certificate.");
         }
 
-        FdoReenrollmentKind kind = parsed.PublicKey.ExportSubjectPublicKeyInfo().AsSpan()
-            .SequenceEqual(prior.PublicKey.ExportSubjectPublicKeyInfo())
+        FdoReenrollmentKind kind = parsed.SubjectPublicKeyInfo.Span
+            .SequenceEqual(FdoDerEncoding.ExportSubjectPublicKeyInfo(prior.PublicKey))
                 ? FdoReenrollmentKind.Renewal : FdoReenrollmentKind.Rekey;
         FdoReenrollmentIdentityChange? change = ReadIdentityChange(parsed.OtherRequestAttributes);
         return new FdoReenrollmentDetails(kind, priorSnapshot, change);
@@ -49,7 +49,7 @@ internal static class FdoCsrReenrollment
 
     public static void CheckResponse(FdoReenrollmentDetails details, ReadOnlyMemory<byte> certificate)
     {
-        ArgumentNullException.ThrowIfNull(details);
+        FdoGuard.ThrowIfNull(details);
         using X509Certificate2 issued = FdoDerEncoding.LoadCertificate(certificate);
         using X509Certificate2 prior = FdoDerEncoding.LoadCertificate(details.PriorCertificate);
         FdoReenrollmentIdentityChange? change = details.IdentityChange;

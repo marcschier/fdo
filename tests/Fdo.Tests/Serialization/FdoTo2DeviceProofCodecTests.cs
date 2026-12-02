@@ -2,6 +2,7 @@
 
 using System;
 using System.Formats.Cbor;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
@@ -11,6 +12,39 @@ namespace Fdo.Tests.Serialization;
 
 public sealed class FdoTo2DeviceProofCodecTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [UnsupportedOSPlatform("browser")]
+    public async Task Fdo11ProofBindsDeviceGuidAndOwnerNonceButKeepsSetupNonceAsASeparateChallenge(bool p384)
+    {
+        var algorithm = p384 ? FdoCoseSignatureAlgorithm.ES384 : FdoCoseSignatureAlgorithm.ES256;
+        var suite = p384 ? FdoKeyExchangeSuite.Ecdh384 : FdoKeyExchangeSuite.Ecdh256;
+        using ECDsa device = ECDsa.Create(p384 ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
+        using ECDsa other = ECDsa.Create(p384 ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
+        using var exchange = FdoEcdhKeyExchange.Create(suite, FdoEcdhParty.Device);
+        byte[] contribution = exchange.ExportParameter();
+        byte[] guid = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
+        byte[] ownerNonce = Convert.FromHexString("101112131415161718191A1B1C1D1E1F");
+        byte[] setupNonce = Convert.FromHexString("202122232425262728292A2B2C2D2E2F");
+        ReadOnlyMemory<byte> signed = Fdo11To2DeviceProofCodec.Sign(
+            guid, ownerNonce, setupNonce, contribution, device, algorithm);
+
+        Fdo11To2DeviceProofCodec.VerifiedProof proof =
+            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, device, algorithm, suite)!;
+        await Assert.That(proof.SetupNonce.Span.SequenceEqual(setupNonce)).IsTrue();
+        await Assert.That(proof.KeyExchange.Span.SequenceEqual(contribution)).IsTrue();
+        await Assert.That(Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, other, algorithm, suite)).IsNull();
+
+        guid[0] ^= 1;
+        await Assert.That(Throws<CryptographicException>(() =>
+            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, other, algorithm, suite))).IsTrue();
+        guid[0] ^= 1;
+        ownerNonce[0] ^= 1;
+        await Assert.That(Throws<CryptographicException>(() =>
+            Fdo11To2DeviceProofCodec.Verify(signed, guid, ownerNonce, device, algorithm, suite))).IsTrue();
+    }
+
     private static readonly byte[] Probe = Convert.FromHexString(
         "8641048050000102030405060708090A0B0C0D0E0F19FFFF822F382A50101112131415161718191A1B1C1D1E1F");
     private static readonly byte[] Ack = Convert.FromHexString(

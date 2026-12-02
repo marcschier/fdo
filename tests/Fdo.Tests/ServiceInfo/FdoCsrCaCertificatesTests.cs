@@ -10,6 +10,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
+using Fdo.Cryptography;
 using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.ServiceInfo;
@@ -20,6 +21,34 @@ namespace Fdo.Tests.ServiceInfo;
 [UnsupportedOSPlatform("browser")]
 public sealed class FdoCsrCaCertificatesTests
 {
+    [Test]
+    public async Task PortableCrlMatchesPlatformForDerListsWithoutAuthenticatingTheSignature()
+    {
+        using var fixture = new Fixture();
+        using var revoked = new Fixture(withRevokedEntry: true);
+        byte[] changedSignature = (byte[])revoked.Crl.Clone();
+        changedSignature[^1] ^= 1;
+        foreach (byte[] encoded in new[] { revoked.Crl, fixture.CreateV1Crl(), changedSignature })
+        {
+            _ = CertificateRevocationListBuilder.Load(encoded, out _, out int consumed);
+            await Assert.That(consumed).IsEqualTo(encoded.Length);
+            await Assert.That(Throws<CryptographicException>(() => FdoPortableCrl.Validate(encoded))).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task PortableCrlRejectsWrongTypeMalformedDerAndTrailingData()
+    {
+        using var fixture = new Fixture();
+        byte[][] malformed = [fixture.Certificate, [0x30, 0x00], [.. fixture.Crl, 0],
+            fixture.Crl[..^1], fixture.CreateCrlWithIllTypedNumber()];
+        foreach (byte[] encoded in malformed)
+        {
+            await Assert.That(Throws<CryptographicException>(() => _ = new FdoCaCertificates([], [encoded]))).IsTrue();
+            await Assert.That(Throws<CryptographicException>(() => FdoPortableCrl.Validate(encoded))).IsTrue();
+        }
+    }
+
     [Test]
     public async Task RoundTripsCertificatesAndCrlsAsDetachedExactDer()
     {
@@ -353,7 +382,7 @@ public sealed class FdoCsrCaCertificatesTests
     {
         private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-        public Fixture()
+        public Fixture(bool withRevokedEntry = false)
         {
             var request = new CertificateRequest("CN=FDO CA", _key, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -363,22 +392,48 @@ public sealed class FdoCsrCaCertificatesTests
             using X509Certificate2 ca = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
             Certificate = ca.RawData;
             var builder = new CertificateRevocationListBuilder();
+            if (withRevokedEntry)
+            {
+                builder.AddEntry(new byte[] { 1 }, reason: X509RevocationReason.KeyCompromise);
+            }
+
             Crl = builder.Build(ca, BigInteger.One, DateTimeOffset.UtcNow.AddHours(1), HashAlgorithmName.SHA256);
         }
 
         public byte[] Certificate { get; }
         public byte[] Crl { get; }
 
-        public byte[] CreateV1Crl()
+        public byte[] CreateV1Crl() => RewriteCrl(version2: false);
+
+        public byte[] CreateCrlWithIllTypedNumber() => RewriteCrl(version2: true);
+
+        private byte[] RewriteCrl(bool version2)
         {
             var outer = new AsnReader(Crl, AsnEncodingRules.DER).ReadSequence();
             AsnReader tbs = outer.ReadSequence();
-            _ = tbs.ReadInteger();
             var tbsWriter = new AsnWriter(AsnEncodingRules.DER);
             tbsWriter.PushSequence();
+            int version = (int)tbs.ReadInteger();
+            if (version2)
+            {
+                tbsWriter.WriteInteger(version);
+            }
+
             while (tbs.HasData && tbs.PeekTag().TagClass != TagClass.ContextSpecific)
             {
                 tbsWriter.WriteEncodedValue(tbs.ReadEncodedValue().Span);
+            }
+
+            if (version2)
+            {
+                var wrapper = new Asn1Tag(TagClass.ContextSpecific, 0);
+                using (tbsWriter.PushSequence(wrapper))
+                using (tbsWriter.PushSequence())
+                using (tbsWriter.PushSequence())
+                {
+                    tbsWriter.WriteObjectIdentifier("2.5.29.20");
+                    tbsWriter.WriteOctetString([0x05, 0x00]);
+                }
             }
 
             tbsWriter.PopSequence();

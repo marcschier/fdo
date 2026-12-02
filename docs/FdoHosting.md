@@ -9,11 +9,61 @@ Start with the [loopback example](../README.md#quick-start) to see the roles
 run together. Use this guide to replace the example's temporary keys and
 callbacks with your own host policy and storage.
 
+- [Choose a protocol version](#choose-a-protocol-version) before assembling the roles.
 - [Initialize the Device](#paired-device-initialization) and [transfer its voucher](#voucher-transfer).
 - [Register and discover an Owner](#paired-owner-registration-and-device-discovery).
 - [Enroll the Device and retain or replace its credential](#paired-device-and-owner-enrollment).
 - [Choose a framework and cryptographic suite](#framework-target).
 - [Host the HTTP binding and apply message limits](#transport-and-encoding).
+
+## Choose a protocol version
+
+The published `0.1.0-preview` runs selected FDO 2.0 exchanges. The
+development branch adds opt-in FDO 1.1 on the same .NET 10 and 11 targets.
+Select one version for each exchange, use matching credentials and
+vouchers, and keep the two versions' Rendezvous stores separate. The
+library does not fall back to another version after a rejection.
+
+For signatures, version 101 uses empty COSE external AAD, while
+version 200 binds the operation's FDO domain tag. Do not mix the
+signing rules or rewrite the encoded bytes of a received voucher.
+
+### FDO 2.0 (wire version 200)
+
+- Use the default DI version with `FdoDeviceInitializeSession` and
+  `FdoManufacturerInitializeSession`, then use `Extend` or `ExtendRsa`
+  on `FdoOwnershipVoucherTransfer`.
+- Use `FdoOwnerRendezvousSession` for TO0, `FdoDeviceRendezvousSession`
+  for TO1, and `FdoRendezvousServerSession` to serve either. Set
+  `UseProvisionalPairedProfile = true` on the version-200 Rendezvous
+  and TO2 roles. Enable delegation or paging separately if needed.
+- Pass the TO1 result to `FdoDeviceSessionOptions.RendezvousResult`.
+  Run `FdoDeviceSession` against `FdoOwnerSession` over HTTP(S) or
+  your role transport. For replacement, the Device activates its
+  staged credential after authenticating `DoneAck20`. Selected
+  `fdo.csr` operations are described under
+  [paired Device and Owner enrollment](#paired-device-and-owner-enrollment).
+
+### FDO 1.1 (wire version 101, unreleased)
+
+- Set `ProtocolVersion = 101` on the Device and Manufacturer DI
+  options; both still require `UseVoucherHeaderHmac = true`.
+  Create the matching proposal with `CreateFdo11` or its key-format
+  variant, and extend the voucher with `ExtendFdo11` or the matching
+  version-101 transfer method.
+- Set `ProtocolVersion = 101` and `UseProvisionalPairedProfile = false`
+  on the TO0 Owner, TO1 Device, and Rendezvous server options. Use
+  `ParseFdo11Directives` to plan discovery. Apply destination policy to
+  the TO1 result's `CandidateAddresses` before connecting to the Owner;
+  TO2 verifies the signed redirect against the voucher-proven key.
+- Use `Fdo11DeviceReuseSession` with `Fdo11OwnerReuseSession`, or
+  `Fdo11DeviceReplacementSession` with `Fdo11OwnerReplacementSession`.
+  Choose the matching `FdoHttp` runner and `FdoHttpServerSession` factory
+  or pass an already-connected TCP or authenticated TLS stream to
+  `Fdo11Stream`. For replacement, the Device activates at Done, the
+  Owner commits before Done2, and the Device must authenticate Done2
+  before exposing a completed credential for resale. See the
+  [FDO 1.1 coverage matrix](Fdo11Coverage.md) for platform and wire limits.
 
 ## Where your application plugs in
 
@@ -49,8 +99,9 @@ request the key bytes. The selected HMAC is SHA-384 if either attestation or
 manufacturer key is P-384; otherwise it is SHA-256. The respective secret
 sizes are 64 and 32 bytes. The host selects the handle before receiving the
 header and must know the authorized station's key type. Both roles must set
-`UseVoucherHeaderHmac` to select the same
-[provisional HMAC input](FdoIntegrationDesign.md#provisional-wire-decisions).
+`UseVoucherHeaderHmac = true`. In version 101 the HMAC uses the encoded header
+contents, not the byte-string wrapper. For version 200 see the
+[paired wire decisions](FdoIntegrationDesign.md#provisional-wire-decisions).
 The `StageAsync` callback receives the complete proposed credential and handle
 before the Device computes its HMAC. The host must validate the proposal
 against its policy, retain it as pending, and install it atomically through
@@ -78,9 +129,10 @@ an active credential or regenerate an unresolved proposal automatically.
 The Device and manufacturer run IDs are local; the FDO GUID is shared in the
 voucher and credential.
 
-DI produces a zero-entry voucher. The paired DI wire choices have not been
-tested against an independent implementation. Local provisioning without the
-DI exchange is not implemented.
+DI produces a zero-entry voucher. Version-101 DI has
+[unchanged Go peer evidence](Fdo11Coverage.md); the corresponding version-200
+peer evidence uses an adapted fixture. Local provisioning without the DI exchange
+is not implemented.
 
 ## Voucher transfer
 
@@ -103,11 +155,117 @@ The methods accept Owner keys encoded as X.509 SubjectPublicKeyInfo (SPKI)
 for ECDSA P-256, ECDSA P-384, RSA2048RESTR, or RSAPKCS. Use
 `ExtendWithCertificateChain` to encode an ECDSA Owner key as X5CHAIN. The
 first certificate supplies the public key; the other certificates don't
-establish trust. The key type and signature algorithm must match throughout
-the voucher. The method selects the
+establish trust. In FDO 1.1 DI, `CreateFdo11WithOwnerCertificateChain`
+accepts a separate initial Owner chain. The Device binds its credential
+to the exact encoded Owner key, including that chain. Version 101 also
+emits uncompressed P-256/P-384 COSE EC2 via `CreateFdo11WithCoseKey`
+and `ExtendFdo11WithCoseKey`, and public COSE RSA via the `WithCoseRsaKey`
+variants. Match the manufacturer key's type and signature algorithm
+throughout the voucher. In version 101, also use the same public-key
+encoding in every entry: select the corresponding extension API instead
+of switching to or from SPKI. The method selects the
 SHA family indicated by the voucher HMAC for the first transfer and retains the
 verified previous-entry hash algorithm for later transfers. The complete result
 must fit the 65,535-byte and 255-entry limits.
+
+For FDO 1.1, configure `Fdo11OwnerCertificateTrust` on the Device session
+and Rendezvous server to validate the current voucher Owner's X5CHAIN.
+Supply a private trust anchor independently of the Device attestation
+anchor and select offline revocation or `NoCheck` explicitly. The check
+requires the supplied certificates in path order and does not download
+issuers. It does not replace voucher signatures or TLS authentication.
+Bare Owner keys still use the voucher checks; this policy does not require
+certificate encoding or validate certificates for past Owners.
+
+For an authorized FDO 1.1 return, the current Owner can sign an extension
+back to an earlier Owner. `RestoreFdo11ReturnedVoucher` verifies the whole
+returned chain against the known Device GUID and manufacturer key before
+restoring the first prefix for the receiving key. A return to the
+manufacturer can restore the zero-entry voucher. Before using the result,
+the host must verify that the Device still has the matching credential and
+reconcile earlier registrations and transfers. This does not reset
+hardware, erase credentials, or change the Device's onboarding state.
+If the Device instead needs a factory reset, perform the device-specific
+reset under host authorization and use a fresh manufacturing run and
+voucher. Do not reuse the previous GUID or HMAC secret.
+
+For FDO 1.1 credential replacement, record Device staging and activation
+separately. The Device activates before sending Done; the Owner commits
+before returning Done2. Keep the Owner commit under its own run ID, and
+record Device completion only after `TryGetCompletedCredential` confirms
+the authenticated Done2. On restart, fence old writers, reconcile uncertain
+writes, confirm the active credential and reopen its HMAC handle. An Owner
+commit alone does not establish Device completion. Use
+`Fdo11ReplacementRecovery.RehydrateAuthorizedAsync` with the matching
+records only after authorizing a later transfer; it does not activate or
+roll back credentials.
+
+On the FDO 1.1 Owner, `RequireServiceInfoMetadata` makes the configured
+host-defined module a condition of TO2 completion. If the Device does
+not advertise or activate it, the Owner sends a protected Error before
+Device activation or Owner commit. `RequestServiceInfoMetadata` retains
+the optional behavior. Neither API defines a standardized application
+module or establishes that reported metadata is true.
+
+For version-101 RSA-PSS ownership, use `CreateFdo11RsaPss` to provision the
+initial Owner. `ExtendFdo11Rsa` preserves that voucher's key type; sign
+with the RSA key matching the voucher. TO2 uses DHKEXid14 for a 2048-bit
+Owner and DHKEXid15 for a 3072-bit Owner. The library never uses an
+RSA-PSS key for OAEP. If the current
+Owner uses RSA-PSS and the replacement key is RSA, the replacement
+retains RSA-PSS unless the host explicitly selects RSA2048RESTR.
+
+Linux uses its existing OpenSSL provider. When using the .NET Standard
+asset on Windows x64 or ARM64, call
+`Fdo.Cryptography.FdoWindowsFiniteFieldDh.Configure(modulePath, sha256)`
+once at startup before either role uses DH. The deploying operator must
+verify the Microsoft signature, install `symcrypt.dll` in an
+administrator-controlled directory, and supply its absolute drive-letter
+path and approved SHA-256. Configure from trusted application settings;
+do not accept the path or digest from a peer. Fdo verifies the bytes
+before loading. The operator services the installation; restart the
+process to admit an updated DLL. Fdo neither downloads nor bundles the
+DLL. Without explicit configuration the Windows Standard Device fails
+before `HelloDevice` rather than selecting another exchange. This option
+does not enable Windows DH for FDO 2.0 or for the modern assets.
+
+Use `CreateFdo11WithCoseRsaPssKey` and `ExtendFdo11WithCoseRsaPssKey`
+for a voucher using RSA-PSS COSE_Key throughout. The key permits
+signature verification only. The library rejects declarations that
+allow key transport or identify a different signature algorithm.
+
+For a version-101 RSA Owner certificate, use
+`CreateFdo11WithRsaOwnerCertificateChain` and `ExtendFdo11WithRsaCertificateChain`.
+If the leaf has a Key Usage extension, it must permit digital signatures.
+A PKCS#1 leaf that does not permit key encipherment cannot be used for
+OAEP; configure the Device to use finite-field DH where supported. The
+optional `Fdo11OwnerCertificateTrust` policy validates the current Owner's
+leaf-first chain against the configured private root.
+
+For other host-defined FDO 1.1 modules, call `ConfigureServiceInfoModules`
+on the Device and Owner reuse or replacement sessions before starting.
+Use it instead of the read-only metadata APIs. The Device advertises
+the configured names in `devmod`. The Owner selects matching modules
+in configuration order and waits for each selected handler to finish.
+A missing required module or a negative activation acknowledgment
+prevents Done. On replacement, neither credential activation nor Owner
+commit starts in that case.
+
+Handlers receive ordered, authenticated CBOR values after a transfer
+has been assembled. The library owns the module prefixes, activation
+acknowledgments, message size limits, and continuation in both directions.
+An unconfigured Device acknowledges an unknown module as unavailable.
+Device handlers receive `active` notifications; they must not emit that
+key. Owner handlers receive application values and the validated initial
+`devmod` inventory, but not activation acknowledgments. To send a final
+application value, return a nonterminal step and mark the module complete
+on the next response. Set `Deactivate` on the completed step to send
+`active=false` before starting the next module. The callbacks run
+synchronously. Do not reenter
+the session or hold on to input buffers without copying them. Hosts
+authorize and reconcile any application side effects separately from
+credential replacement. This interface does not implement any application
+module or change FDO 2.0.
 
 ## Paired Owner registration and Device discovery
 
@@ -118,9 +276,9 @@ requests to the session, bounds bodies while reading, and confirms each
 response handoff. The Owner and server verify the ordered voucher entries,
 the pinned manufacturer key, the Device certificate chain, and the final
 Owner's signature. The server cannot verify the Device's voucher HMAC without
-the Device secret. The paired roles require at least one voucher entry, support
-the ECDSA and RSA Owner key types described above, and require explicit
-selection of the provisional wire profile.
+the Device secret. TO0 registration requires at least one voucher entry.
+The provisional profile switch applies to version 200; version 101 uses
+its own message formats and direct registration.
 
 For direct registration, the host's `IFdoRendezvousRegistrationStore` keeps
 one record per Device GUID. Protect all fields, bound storage, and publish
@@ -131,7 +289,7 @@ handoff, serialize that handoff with replacements. Reconcile before
 retrying if a callback fails, the request is canceled, or the response
 handoff is uncertain. Any of those outcomes can leave a stored record.
 
-For delegated registration, configure `IFdoAtomicRendezvousRegistrationStore`
+For version-200 delegated registration, configure `IFdoAtomicRendezvousRegistrationStore`
 and opt in at both roles. The server verifies the Delegate's authority to
 sign the redirect. The host supplies the source observed on the `OwnerSign`
 request and authorizes the write separately; the source address identifies a
@@ -147,12 +305,12 @@ choose a lifetime that leaves time for storage.
 
 `FdoDeviceRendezvousSession.RunAsync` obtains an
 `FdoDeviceRendezvousResult` after proving possession of the Device attestation
-key. Its `CandidateAddress` is untrusted: the Device host applies network
-policy and chooses a transport before connecting. Pass the result to
-`FdoDeviceSessionOptions.RendezvousResult`; it can be used by only one TO2
-session. The Device verifies the exact signed redirect with the
-voucher-proven Owner key before deriving the protected enrollment channel.
-A failed TO1 does not enable rendezvous bypass.
+key. Its candidates are untrusted: the Device host applies network policy
+and chooses a transport before connecting. Use `CandidateAddress` only when
+there is one candidate. Pass the result to the matching TO2 session as
+described above; it can be used by only one session. TO2 verifies the exact
+signed redirect with the voucher-proven Owner key before deriving the
+protected channel. A failed TO1 does not enable rendezvous bypass.
 
 For multiple blobs, enable `AllowMultipleDelegatedRedirects` on the
 Rendezvous server and use `FdoDeviceRendezvousSession.RunBatchAsync` or
@@ -186,6 +344,23 @@ constraints, bypass, and extensions. `Parse` also rejects delays.
 Input is limited to 65,535 bytes, 256 directives, and 16 instructions per
 directive.
 
+For version 101, `ParseFdo11Directives` also preserves CoAP over TCP
+(`coap+tcp`) and UDP (`coap`) Device discovery routes, using port 5683
+when the directive omits the port. Signed TO1 redirects preserve CoAP and
+secure CoAP as Owner transport identifiers, with defaults 5683 and 5684.
+These are untrusted candidates for a host-supplied transport, not a built-in
+CoAP binding. Do not pass them to the HTTP or bare-stream runner. The
+host must authorize and authenticate the selected endpoint as applicable;
+certificate hash directives are not accepted on plaintext CoAP routes.
+
+Version-101 Device candidates also retain `RVUserInput`, the Wi-Fi network
+name and password, and `RVMedium` in `NetworkSelection`. Do not log the
+password. Apply these instructions with host network policy before opening
+an authorized transport. An unavailable medium can be declined without
+connecting. The HTTP step runner will not accept an approved attempt with
+network-selection instructions; a host must drive that attempt itself.
+Owner candidates and version-200 parsing do not use these instructions.
+
 `FdoRendezvousInfo.ParseDirectives` returns the same candidates grouped by
 directive and also accepts the `RVDelaysec` instruction (13) as a uint32
 value. It rejects a delay-only directive and every other unsupported
@@ -213,10 +388,11 @@ each attempt, report the outcome, and never change the scheme or follow a
 redirect. Cancellation before the run starts reports stop without a request.
 A TO1 network failure or disallowed HTTP status reports failed without a
 retry; a redirect, malformed response, or unexpected local failure reports
-stop. This authorization covers the URI only: the client resolves names
-through the system resolver. A host that must control DNS, TLS server name, or
-the admitted address drives the plan itself with its own
-`IFdoRendezvousTransport`.
+stop. By default the authorization covers the URI and the client resolves
+names. To admit each resolved address separately, bind the host's address
+snapshot as described under [transport and encoding](#transport-and-encoding).
+Use your own `IFdoRendezvousTransport` if the TLS server name must differ
+from the selected URI.
 
 The parser does not resolve names or connect. The roles don't schedule TO0
 refresh, discover `rvserver.local` automatically, or resume a failed run.
@@ -225,6 +401,11 @@ state. The paired wire forms and protocol defaults are recorded in the
 [design](FdoIntegrationDesign.md#provisional-wire-decisions).
 
 ## Paired Device and Owner enrollment
+
+This section describes the version-200 enrollment APIs and `fdo.csr`.
+For version 101, use the [FDO 1.1 role sequence](#fdo-11-wire-version-101-unreleased)
+and the version-101 replacement and ServiceInfo guidance under
+[voucher transfer](#voucher-transfer).
 
 `FdoDeviceSession` runs one exchange through a host-supplied
 `IFdoDeviceTransport`. `FdoOwnerSession` processes the corresponding encoded
@@ -432,7 +613,9 @@ starting a new session.
 
 ## Framework target
 
-The library targets `net10.0` and `net11.0`. Managed and NativeAOT runs cover
+The library targets `net10.0` and `net11.0` for both protocol versions
+in the development branch. The planned `netstandard2.1` asset is not enabled.
+Managed and NativeAOT runs cover
 selected paths on Windows x64 and Linux x64. Hosted NativeAOT runs also
 cover selected paired paths on macOS arm64, including CTR. Windows and
 macOS reject paired finite-field DH; the exact-width DH cases run on
@@ -450,7 +633,7 @@ remain incomplete; unsupported combinations are not silently downgraded.
 See the [design](FdoIntegrationDesign.md).
 
 <details>
-<summary>Cryptographic implementation notes</summary>
+<summary>FDO 2.0 cryptographic implementation notes</summary>
 
 FDO's session key derivation uses a one-byte counter and a two-byte output
 length. The .NET `SP800108HmacCounterKdf` uses four bytes for each, so it
@@ -587,11 +770,13 @@ NativeAOT compatibility for untested paths.
 
 `FdoHttp` runs the paired Device TO2, Device Initialize, Owner TO0, and Device
 TO1 roles over HTTP or HTTPS. Each call creates a client and token scope for
-one run. The paired TO2 role encrypts its protected messages before passing
-them to the private HTTP path. The internal generic HTTP sender still rejects
-protected request types 86, 88, and 90. The generic sender never sends an
-FDO 2.0 Error. The paired runner ends the run when it receives an Error or
-redirect.
+one run. TO2 roles encrypt protected messages before handing them to the
+transport. The paired runner ends the run when it receives an Error or redirect.
+
+### FDO 2.0 Error handling
+
+The internal generic HTTP sender rejects protected request types 86,
+88, and 90 and never sends an FDO 2.0 Error.
 
 TO2 sends an FDO 2.0 Error only after key exchange. The role seals it on
 the live channel, consumes the next directional counter, and uses the
@@ -622,7 +807,10 @@ TO0 has one separate terminal response. If the delegated `OwnerSign`
 submission passes voucher, nonce, hash, chain, signature, and configured
 trust checks but the Delegate lacks Redirect permission, the Rendezvous
 server can return Error 104 with HTTP 500. It doesn't call admission or
-write a registration. Other pre-key rejections don't send a protocol Error.
+write a registration. Other version-200 pre-key rejections don't send a
+protocol Error.
+
+### Shared HTTP hosting
 
 For an HTTP 302 or 307 response to `TO1.HelloRV`, the runner throws an
 `FdoTransportException` with `Failure` set to
@@ -642,8 +830,25 @@ the host configures `FdoHttpPrivateTrust` for that run. The custom root doesn't
 replace hostname validation or fall back to platform roots. The runner
 doesn't offer a trust bypass or client-certificate configuration.
 The host selects the endpoint and applies network policy. The client resolves
-names without exposing or pinning the resulting addresses, so address-based
-restrictions must be enforced on the network path. HTTP alone does not
+names by default. For Device TO1 and Owner TO0, resolve and pass an ordered
+address snapshot to `BindDnsAddresses` before creating the attempt plan.
+The HTTP step runners expose each resolved IP to the host's admission
+callback and connect only to that address. The original DNS
+name still supplies the HTTP authority and TLS server name. The host must
+refresh the snapshot when needed. After an uncertain TO0 run, reconcile
+the outcome before the plan offers another address.
+
+For FDO 1.1 TO2 over HTTP(S), the host can pass an approved
+`resolvedAddress` to `RunFdo11DeviceReuseAsync` or
+`RunFdo11DeviceReplacementAsync` alongside the original DNS URI. Try the
+DNS results in order, before a distinct IP literal from the same
+redirect entry. The runner connects to just the selected address and
+keeps the DNS name for HTTP and TLS. It does not select a second address,
+reuse a Device session, or authorize retry after an uncertain transfer.
+Reconcile any possible writes before deciding whether to start a new
+TO2 session. A TO1 route remains untrusted until TO2 verifies the signed
+redirect. For HTTP runners that do not bind an address, enforce
+address-based restrictions on the network path. HTTP alone does not
 authenticate a manufacturing station or protect the bearer token; use it only
 where the host establishes an equivalent trusted environment. A host that needs
 another transport or TLS policy must implement the existing role transport
@@ -660,11 +865,13 @@ and successful responses require `application/cbor`, a valid message type,
 and the initial authorization token. Later responses may repeat that token
 but cannot change it.
 
-`FdoHttpServerSession.ForOwner`, `ForManufacturer`, and `ForRendezvous` bind
-one server role to one run. The host supplies the raw request target, all
+`FdoHttpServerSession.ForManufacturer` and `ForRendezvous` use the role's
+configured version. For TO2, use `ForOwner` for version 200 or
+`ForFdo11OwnerReuse` or `ForFdo11OwnerReplacement` for version 101.
+Each binds one server role to one run. The host supplies the raw request target, all
 authorization and content-type values, a request-framed body stream, and the
-validated content length when known. The binding requires `POST`, the
-provisional `/fdo/200/msg/{message-type}` route, one `application/cbor`
+validated content length when known. The binding requires `POST`, the matching `/fdo/200/msg/{message-type}` or
+`/fdo/101/msg/{message-type}` route, one `application/cbor`
 content type, and the correct session token. Supply `pathPrefix` in the
 client's escaped path form, without the trailing slash. The built-in
 client takes that prefix from its base URI's `AbsolutePath`; the binding
@@ -678,16 +885,65 @@ requests to the same binding and protect tokens from disclosure.
 Use the response's `StatusCode` and return its `Authorization` value in
 the `Authorization` header. If `EncodedBody` isn't empty, send it as
 `application/cbor` and put `MessageType` in the `Message-Type` header.
+
+### FDO 1.1 Error handling
+
+If an unadmitted version-101 `DI.SetHMAC`, `TO0.OwnerSign` or `TO1.ProveToRV`
+request reaches an active binding with a bad token, its HTTP 500 carries
+Error 1 without the active token. No role turn runs. The response has
+`IsTerminal` set (do not confirm it) and `EndsBinding` unset (retain the
+legitimate binding under its existing deadline). The host still owns
+request routing. TO2 authorization rejection does not send a clear Error.
+
+Before `ProveDevice`, the TO2 Owner can send clear Errors for supported
+Hello or voucher-entry rejections. A well-formed `ProveDevice` with
+matching Device identity and challenge but a bad signature gets one
+terminal clear Error 255, code 101. Do not confirm handoff or retain
+the binding. The Device treats this as an untrusted abort, not peer
+authentication. Malformed or mismatched proofs still end the exchange
+without an FDO body or frame. The Owner never derives keys from a
+rejected proof. After `SetupDevice`, Errors must use the protected
+channel; the Device does not fall back to cleartext.
+
+After confirming handoff of the final FDO 1.1 DI, TO0, or TO1 response,
+the HTTP host can keep the binding and token for a bounded interval to
+receive one Error naming that response. Route it to the same binding.
+It returns an empty acknowledgment and closes; it does not undo a
+voucher or registration write. `IsComplete` records handoff, not peer
+acceptance.
+
+For version-101 TO2, the Owner HTTP factories also accept
+`acceptFinalError: true`. Use this only if the host can retain the token
+and binding for a bounded interval after sending Done2 and dispose them
+when the interval expires. This keeps the protected channel open for one
+authenticated Error naming Done2. It doesn't accept plaintext or reopen
+the enrollment. A Device that authenticates Done2 but rejects its contents
+reports the Error on the protected channel and does not expose a completed
+credential. A failed authentication sends no Error. The Owner does not undo
+a replacement voucher commit.
+
+### Response handoff for both versions
+
 Serialize request handling with response handoff. After sending a complete
 nonterminal response, call `ConfirmResponseSent`; do not confirm a response
 whose `IsTerminal` is true. Confirmation records the handoff, not peer
 receipt. Dispose the binding if delivery fails or is uncertain,
 and reconcile retained state before retrying. Remove the token when the
-run ends. If your host permits an `RVMore` repeat of the final page,
+run ends. If your version-200 host permits an `RVMore` repeat of the final page,
 don't remove its token just because `IsComplete` becomes true. Retain the
 same binding and token within the configured session lifetime so the
 server can check eligibility for one exact repeat.
 The binding owns its role session but doesn't host the HTTP listener.
+
+### FDO 1.1 stream completion
+
+The version-101 stream server overloads take a `finalErrorWindow`. By
+default the server returns after sending the final response. A positive
+window reads at most one tokenless Error naming that response and sends
+no acknowledgment. After Done2, the Error must be protected. Clean EOF
+or the deadline ends the wait, while a correlated report surfaces as a
+peer Error. The stream must honor read cancellation. Close it when the
+run ends; do not reuse it after the optional read.
 
 <details>
 <summary>Message encoding and ServiceInfo limits</summary>

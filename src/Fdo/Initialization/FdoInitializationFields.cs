@@ -19,6 +19,7 @@ internal static class FdoInitializationFields
     private const int P384KeyType = 11;
     private static readonly FdoCborCodec Cbor = new();
     private static readonly FdoPublicKeyCodec Keys = new();
+    private static readonly FdoPublicKeyCodec Fdo11Keys = new(allowFdo11CoseKey: true);
 
     public static void RequireFdo20(ReadOnlyMemory<byte> flags)
     {
@@ -46,9 +47,9 @@ internal static class FdoInitializationFields
         return decoded.KeyType;
     }
 
-    public static int GetKeyType(ReadOnlyMemory<byte> encodedKey)
+    public static int GetKeyType(ReadOnlyMemory<byte> encodedKey, ushort protocolVersion = 200)
     {
-        using FdoPublicKeyCodec.DecodedKey decoded = Keys.Decode(encodedKey);
+        using FdoPublicKeyCodec.DecodedKey decoded = (protocolVersion == 101 ? Fdo11Keys : Keys).Decode(encodedKey);
         return decoded.KeyType;
     }
 
@@ -82,9 +83,11 @@ internal static class FdoInitializationFields
         _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "The Device HMAC algorithm is not supported."),
     };
 
-    public static int GetDeviceKeyType(ReadOnlyMemory<byte> encodedChain)
+    public static int GetDeviceKeyType(ReadOnlyMemory<byte> encodedChain) =>
+        GetDeviceKeyType(new FdoX5ChainCodec().Decode(encodedChain));
+
+    public static int GetDeviceKeyType(IReadOnlyList<ReadOnlyMemory<byte>> certificates)
     {
-        IReadOnlyList<ReadOnlyMemory<byte>> certificates = new FdoX5ChainCodec().Decode(encodedChain);
         int keyType = 0;
         for (int i = 0; i < certificates.Count; i++)
         {
@@ -106,11 +109,25 @@ internal static class FdoInitializationFields
         AsymmetricAlgorithm manufacturerKey,
         IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
         ReadOnlyMemory<byte>? encodedRendezvousInfo,
-        bool restrictedRsa = false)
+        bool restrictedRsa = false,
+        ushort protocolVersion = 200)
     {
-        ArgumentNullException.ThrowIfNull(deviceInfo);
-        ArgumentNullException.ThrowIfNull(manufacturerKey);
-        ArgumentNullException.ThrowIfNull(deviceCertificates);
+        FdoGuard.ThrowIfNull(manufacturerKey);
+        ReadOnlyMemory<byte> encodedKey = manufacturerKey switch
+        {
+            ECDsa ec => Keys.Encode(ec),
+            RSA rsa => Keys.EncodeRsa(rsa, restrictedRsa),
+            _ => throw new NotSupportedException("The manufacturer key must be a supported ECDSA or RSA key."),
+        };
+        return CreateProposal(deviceInfo, encodedKey, deviceCertificates, encodedRendezvousInfo, protocolVersion);
+    }
+
+    public static (ReadOnlyMemory<byte> HeaderTag, ReadOnlyMemory<byte> EncodedChain) CreateProposal(
+        string deviceInfo, ReadOnlyMemory<byte> encodedKey, IReadOnlyList<ReadOnlyMemory<byte>> deviceCertificates,
+        ReadOnlyMemory<byte>? encodedRendezvousInfo, ushort protocolVersion)
+    {
+        FdoGuard.ThrowIfNull(deviceInfo);
+        FdoGuard.ThrowIfNull(deviceCertificates);
         if (Encoding.UTF8.GetByteCount(deviceInfo) > ushort.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(deviceInfo));
@@ -121,20 +138,14 @@ internal static class FdoInitializationFields
             : CreateLocalRendezvous();
         ReadOnlyMemory<byte> chain = new FdoX5ChainCodec().Encode(deviceCertificates);
         int deviceKeyType = GetDeviceKeyType(chain);
-        ReadOnlyMemory<byte> encodedKey = manufacturerKey switch
-        {
-            ECDsa ec => Keys.Encode(ec),
-            RSA rsa => Keys.EncodeRsa(rsa, restrictedRsa),
-            _ => throw new NotSupportedException("The manufacturer key must be a supported ECDSA or RSA key."),
-        };
-        int manufacturerKeyType = GetKeyType(encodedKey);
+        int manufacturerKeyType = GetKeyType(encodedKey, protocolVersion);
         FdoDeviceHmacAlgorithm hmac = SelectHmac(deviceKeyType, manufacturerKeyType);
         FdoHashValue chainHash = new FdoCertificateChainHash().Compute(DigestAlgorithm(hmac), chain);
 
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(6);
-        writer.WriteInt32(200);
-        writer.WriteByteString(RandomNumberGenerator.GetBytes(16));
+        writer.WriteUInt32(protocolVersion);
+        writer.WriteByteString(FdoRandom.GetBytes(16));
         writer.WriteEncodedValue(rendezvous.Span);
         writer.WriteTextString(deviceInfo);
         writer.WriteEncodedValue(encodedKey.Span);
@@ -144,7 +155,23 @@ internal static class FdoInitializationFields
         var wrapper = new CborWriter(CborConformanceMode.Canonical);
         wrapper.WriteByteString(header.Span);
         ReadOnlyMemory<byte> headerTag = Cbor.ValidateAndCopy(wrapper.Encode());
-        _ = ReadHeader(headerTag);
+        if (protocolVersion == 101)
+        {
+            _ = Fdo11VoucherHeader.Decode(headerTag, Cbor);
+            if (deviceCertificates.Count == 1)
+            {
+                var chainWriter = new CborWriter(CborConformanceMode.Canonical);
+                chainWriter.WriteStartArray(1);
+                chainWriter.WriteEncodedValue(chain.Span);
+                chainWriter.WriteEndArray();
+                chain = Cbor.ValidateAndCopy(chainWriter.Encode());
+            }
+        }
+        else
+        {
+            _ = ReadHeader(headerTag);
+        }
+
         return (headerTag, chain);
     }
 

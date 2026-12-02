@@ -10,6 +10,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Cryptography;
+using Fdo.Ownership;
 using Fdo.Rendezvous;
 using AuthenticationFixture = Fdo.Tests.Cryptography.FdoTo2OwnerDeviceAuthenticatorTests.Fixture;
 
@@ -80,12 +81,14 @@ internal sealed class RendezvousFixture
     public FdoRendezvousServerSession CreateServer(
         FdoRendezvousProtocol protocol, IFdoAtomicRendezvousRegistrationStore? atomic = null,
         IFdoRendezvousRegistrationAdmission? admission = null, FdoDelegateOfflineRevocationPolicy? offlineRevocation = null,
-        bool multiple = false) =>
+        bool multiple = false, ushort version = 200, Fdo11OwnerCertificateTrust? ownerCertificateTrust = null) =>
         new(new FdoRendezvousServerOptions
         {
+            ProtocolVersion = version,
             TrustedManufacturerKey = TrustedManufacturerKey ?? Authentication.Voucher.ManufacturerKey,
             DeviceTrustAnchor = DeviceTrustAnchor ?? Authentication.RootCertificate.RawData,
             DeviceRevocationMode = X509RevocationMode.NoCheck,
+            Fdo11OwnerCertificateTrust = ownerCertificateTrust,
             RegistrationStore = atomic is null ? Store : null,
             AtomicRegistrationStore = atomic,
             RegistrationAdmission = admission,

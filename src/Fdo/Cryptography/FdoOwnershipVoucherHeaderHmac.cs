@@ -46,7 +46,7 @@ internal static class FdoOwnershipVoucherHeaderHmac
         ReadOnlyMemory<byte> encodedHeaderTag,
         FdoHashValue expectedHmac)
     {
-        ArgumentNullException.ThrowIfNull(expectedHmac);
+        FdoGuard.ThrowIfNull(expectedHmac);
         ReadOnlyMemory<byte> header = Cbor.ReadByteStringPayload(encodedHeaderTag);
         return expectedHmac.MatchesHmac(expectedAlgorithm, deviceHmacSecret, header.Span);
     }

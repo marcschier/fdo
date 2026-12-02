@@ -2,6 +2,7 @@
 
 using System;
 using System.Formats.Cbor;
+using Fdo.Transport;
 
 namespace Fdo.Cryptography;
 
@@ -19,7 +20,7 @@ internal enum FdoSignatureOperation
 }
 
 /// <summary>
-/// Builds the RFC 9052 COSE_Sign1 signing input with the FDO 2.0 external_aad.
+/// Builds the COSE_Sign1 signing input using the selected FDO version's external_aad.
 /// It neither parses a COSE_Sign1 message nor signs or verifies a signature.
 /// </summary>
 internal static class FdoCoseSigningInput
@@ -60,12 +61,29 @@ internal static class FdoCoseSigningInput
     /// <param name="operation">The protocol operation being encoded or verified.</param>
     /// <param name="protectedHeader">The encoded COSE protected headers.</param>
     /// <param name="payload">The payload of the FDO message.</param>
+    /// <param name="protocolVersion">The version selected for this operation. The default is FDO 2.0.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The selected protocol version is not supported.</exception>
     public static byte[] CreateToBeSigned(
         FdoSignatureOperation operation,
         ReadOnlySpan<byte> protectedHeader,
-        ReadOnlySpan<byte> payload)
+        ReadOnlySpan<byte> payload,
+        FdoProtocolVersion? protocolVersion = null)
     {
-        byte[] externalAad = EncodeExternalAad(operation);
+        byte[] externalAad;
+        if (protocolVersion is null || protocolVersion == FdoProtocolVersion.V20)
+        {
+            externalAad = EncodeExternalAad(operation);
+        }
+        else if (protocolVersion == FdoProtocolVersion.V11)
+        {
+            _ = GetDomainTag(operation);
+            externalAad = Array.Empty<byte>();
+        }
+        else
+        {
+            throw new ArgumentOutOfRangeException(nameof(protocolVersion));
+        }
+
         var writer = new CborWriter(CborConformanceMode.Canonical);
         writer.WriteStartArray(4);
         writer.WriteTextString(Sign1Context);

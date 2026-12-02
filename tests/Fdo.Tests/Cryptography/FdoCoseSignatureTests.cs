@@ -11,6 +11,26 @@ namespace Fdo.Tests.Cryptography;
 public sealed class FdoCoseSignatureTests
 {
     [Test]
+    [Arguments(256)]
+    [Arguments(384)]
+    public async Task PortableDerVerificationAcceptsOnlyTheExactSignedBytes(int keySize)
+    {
+        using ECDsa key = ECDsa.Create(keySize == 256 ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384);
+        HashAlgorithmName hash = keySize == 256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
+        byte[] payload = [0x82, 0x01, 0x02];
+        byte[] der = key.SignData(payload, hash, DSASignatureFormat.Rfc3279DerSequence);
+        byte[] fixedField = key.SignData(payload, hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        byte[] trailing = [.. der, 0];
+        byte[] negative = Convert.FromHexString("3006020180020101");
+
+        await Assert.That(FdoEcdsaSignature.VerifyPortableDer(key, payload, der, hash)).IsTrue();
+        await Assert.That(FdoEcdsaSignature.VerifyPortableDer(key, [0x80], der, hash)).IsFalse();
+        await Assert.That(FdoEcdsaSignature.VerifyPortableDer(key, payload, trailing, hash)).IsFalse();
+        await Assert.That(FdoEcdsaSignature.VerifyPortableDer(key, payload, fixedField, hash)).IsFalse();
+        await Assert.That(FdoEcdsaSignature.VerifyPortableDer(key, payload, negative, hash)).IsFalse();
+    }
+
+    [Test]
     [Arguments(-7, "A10126")]
     [Arguments(-35, "A1013822")]
     [Arguments(-257, "A101390100")]

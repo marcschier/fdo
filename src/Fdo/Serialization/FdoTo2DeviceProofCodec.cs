@@ -58,7 +58,7 @@ internal sealed class FdoTo2DeviceProofCodec
         ReadOnlyMemory<byte> ownerNonce,
         ECDsa devicePrivateKey)
     {
-        ArgumentNullException.ThrowIfNull(devicePrivateKey);
+        FdoGuard.ThrowIfNull(devicePrivateKey);
         ReadOnlyMemory<byte> probe = _cbor.ValidateAndCopy(sentProbe);
         ReadOnlyMemory<byte> acknowledgement = _cbor.ValidateAndCopy(receivedAcknowledgement);
         FdoTo2InitialCodec.CheckedAcknowledgement checkedAck = _initial.CheckAcknowledgement(probe, acknowledgement);
@@ -113,7 +113,7 @@ internal sealed class FdoTo2DeviceProofCodec
         ReadOnlyMemory<byte> encodedProof,
         ECDsa devicePublicKey)
     {
-        ArgumentNullException.ThrowIfNull(devicePublicKey);
+        FdoGuard.ThrowIfNull(devicePublicKey);
         ReadOnlyMemory<byte> probe = _cbor.ValidateAndCopy(receivedProbe);
         ReadOnlyMemory<byte> acknowledgement = _cbor.ValidateAndCopy(sentAcknowledgement);
         FdoTo2InitialCodec.CheckedAcknowledgement checkedAck = _initial.CheckAcknowledgement(probe, acknowledgement);

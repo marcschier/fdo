@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <StartupObject>Fdo.WindowsDhWireProbe.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Fdo.WindowsDhPrototype\Fdo.WindowsDhPrototype.csproj" />
+    <Compile Include="..\Fdo.PackageConsumer\HttpReplacementProbe.cs" />
+    <Compile Include="..\Fdo.PackageConsumer\PrivateHttpsProbe.cs" />
+    <Compile Include="..\Fdo.PackageConsumer\StreamReplacementProbe.cs" />
+    <Compile Include="..\Fdo.RecoveryProbe\*.cs" />
+    <Compile Include="..\..\samples\Fdo.HttpLoopback\Program.cs" />
+    <Compile Include="..\..\samples\Shared\ManufacturingFixture.cs" />
+  </ItemGroup>
+</Project>
