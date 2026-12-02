@@ -963,6 +963,16 @@ produced a credential matching the Owner's commit. Both roles used the
 same prototype. This is not independent peer evidence or approval to
 deploy the DLL, and it does not enable DH in the shipping Windows asset.
 
+The [Windows upstream peer run][standard-windows-symcrypt-go-peer] used
+the same test-only Standard prototype as Owner on Windows .NET 8. The
+pinned Go Device completed DI and protected replacement with both
+`DHKEXid14` and `DHKEXid15`; the harness checked the committed voucher
+against the credential saved by the Device. The Windows Go build
+disabled only the unused Linux TPM CLI helper. The protocol and
+software-key implementation were unchanged. These cases used
+RSA2048RESTR and 3072-bit RSAPKCS, not independent RSA-PSS. They do
+not approve deployment or change the packed Windows asset.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1065,6 +1075,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-live-dh]: https://github.com/marcschier/fdo/actions/runs/46844033180/job/143331636347
 [standard-windows-symcrypt-share-checks]: https://github.com/marcschier/fdo/actions/runs/46844944551/job/143334751456
 [standard-windows-symcrypt-wire]: https://github.com/marcschier/fdo/actions/runs/46846128537/job/143338762075
+[standard-windows-symcrypt-go-peer]: https://github.com/marcschier/fdo/actions/runs/46847249094/job/143343169090
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989

@@ -5,8 +5,12 @@
 `bash interop/build-go-peer-v11.sh <output-binary>` prepares the
 [unmodified upstream Go example](https://github.com/fido-device-onboard/go-fdo/tree/65061850e1c91a2cfe83c2dea748989a7e70c110)
 with Go 1.26.10. The builder checks the source archive digest and does not
-apply any of the patches below. Use a separate artifact directory to try
-the certificate-backed Device Initialize exchange without running TO1 or TO2:
+apply any of the patches below. When cross-building for the Windows
+DH prototype, it overlays only the CLI's Linux-only TPM helper with a
+software-key-only stub. The normal Linux build is unchanged.
+
+Use a separate artifact directory to try the certificate-backed Device
+Initialize exchange without running TO1 or TO2:
 
 ```bash
 bash interop/build-go-peer-v11.sh "$PWD/bin/interop-v11/fdo-go-peer"
