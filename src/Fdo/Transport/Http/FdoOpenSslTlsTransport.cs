@@ -2,6 +2,7 @@
 
 #if NETSTANDARD2_1
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -67,13 +68,14 @@ internal static class FdoOpenSslTlsTransport
             throw new PlatformNotSupportedException("The private TLS transport requires Linux OpenSSL 3.");
         }
 
-        if (string.IsNullOrWhiteSpace(targetHost) || targetHost.IndexOf('\0') >= 0)
+        if (string.IsNullOrWhiteSpace(targetHost) || targetHost.Contains('\0'))
         {
             throw new ArgumentException("A TLS verification name is required.", nameof(targetHost));
         }
 
-        using NetworkStream network = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, token)
+        NetworkStream network = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, token)
             .ConfigureAwait(false);
+        await using var networkLifetime = network.ConfigureAwait(false);
         nint context = SSL_CTX_new(TLS_client_method());
         Require(context != 0, "allocate a context");
         nint tls = 0;
@@ -153,12 +155,12 @@ internal static class FdoOpenSslTlsTransport
 
             if (tlsBio != 0)
             {
-                BIO_free(tlsBio);
+                _ = BIO_free(tlsBio);
             }
 
             if (networkBio != 0)
             {
-                BIO_free(networkBio);
+                _ = BIO_free(networkBio);
             }
 
             SSL_CTX_free(context);
@@ -217,7 +219,7 @@ internal static class FdoOpenSslTlsTransport
 
             responseBlocked?.Invoke();
             responseBlocked = null;
-            int length = await network.ReadAsync(buffer, 0, capacity, token).ConfigureAwait(false);
+            int length = await network.ReadAsync(buffer.AsMemory(0, capacity), token).ConfigureAwait(false);
             if (length == 0)
             {
                 Require(BIO_ctrl(bio, ShutdownBioWriter, 0, 0) == 1, "signal the end of TLS input");
@@ -241,7 +243,7 @@ internal static class FdoOpenSslTlsTransport
                 throw new IOException("Could not read the OpenSSL BIO's pending ciphertext.");
             }
 
-            await network.WriteAsync(buffer, 0, count, token).ConfigureAwait(false);
+            await network.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
         }
     }
 
@@ -299,11 +301,13 @@ internal static class FdoOpenSslTlsTransport
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
     private static extern nint SSL_ctrl(nint tls, int command, nint value,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
     private static extern int SSL_set1_host(nint tls, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -312,6 +316,7 @@ internal static class FdoOpenSslTlsTransport
 
     [DllImport(Crypto, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
     private static extern int X509_VERIFY_PARAM_set1_ip_asc(nint parameters,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string address);
 

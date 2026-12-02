@@ -102,7 +102,7 @@ internal static class FdoWindowsCertificatePath
 #if FDO_STANDARD_CHAIN_FIXTURES
             if (dnsName is null)
             {
-                result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, BaseChainPolicy, 0, out chain);
+                result = BuildAndVerify(engine, leaf, issuers, flags, parameters, BaseChainPolicy, 0, out chain);
             }
             else
             {
@@ -117,12 +117,12 @@ internal static class FdoWindowsCertificatePath
                     };
                     byte* oid = serverUsage;
                     parameters.RequestedUsage = new UsageMatch { Usage = new OidList { Count = 1, Items = &oid } };
-                    result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, SslChainPolicy,
+                    result = BuildAndVerify(engine, leaf, issuers, flags, parameters, SslChainPolicy,
                         (nint)(&ssl), out chain);
                 }
             }
 #else
-            result = BuildAndVerify(engine, leaf, issuers, flags, in parameters, BaseChainPolicy, 0, out chain);
+            result = BuildAndVerify(engine, leaf, issuers, flags, parameters, BaseChainPolicy, 0, out chain);
 #endif
 
             if (result == 0)
@@ -162,7 +162,7 @@ internal static class FdoWindowsCertificatePath
     }
 
     private static unsafe uint BuildAndVerify(nint engine, nint leaf, nint issuers, uint flags,
-        in ChainParameters parameters, nint policyId, nint extra, out nint chain)
+        ChainParameters parameters, nint policyId, nint extra, out nint chain)
     {
         var policy = new PolicyParameters { Size = (uint)sizeof(PolicyParameters), Extra = extra };
         var status = new PolicyStatus { Size = (uint)sizeof(PolicyStatus) };

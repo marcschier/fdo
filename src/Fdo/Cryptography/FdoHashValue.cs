@@ -205,7 +205,7 @@ internal sealed class FdoHashValue
         for (int i = 0; i < digest.Length; i++)
         {
             hex[2 * i] = digits[digest[i] >> 4];
-            hex[2 * i + 1] = digits[digest[i] & 15];
+            hex[(2 * i) + 1] = digits[digest[i] & 15];
         }
 
         return new string(hex);

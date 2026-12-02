@@ -52,6 +52,9 @@ internal sealed class FdoHttpClient : IDisposable
     /// <param name="tlsPins">Optional FDO 1.1 leaf pin, applied after normal certificate validation.</param>
     /// <param name="resolvedEndpoint">An optional host-selected address for this client.</param>
     /// <exception cref="NotSupportedException">An authority pin needs peer-chain evidence.</exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// On the Standard asset, private CA trust requires Windows or Linux.
+    /// </exception>
     public static FdoHttpClient CreatePaired(
         FdoHttpPrivateTrust? privateTrust = null, Fdo11RendezvousTlsPins? tlsPins = null,
         IPEndPoint? resolvedEndpoint = null)

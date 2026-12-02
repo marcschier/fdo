@@ -110,11 +110,13 @@ internal sealed class FdoStandardHttpExchange(
             {
                 using X509Certificate2? anchor = tls && !root.IsEmpty ? FdoDerEncoding.LoadCertificate(root) : null;
                 SslClientAuthenticationOptions? tlsOptions = tls ? CreatePlatformTlsOptions(host, anchor) : null;
-                using NetworkStream stream = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, deadline.Token)
+                NetworkStream stream = await FdoSocketConnect.OpenPortableStreamAsync(endpoint, deadline.Token)
                     .ConfigureAwait(false);
+                await using var streamLifetime = stream.ConfigureAwait(false);
                 if (tlsOptions is not null)
                 {
-                    using var secure = new SslStream(stream, leaveInnerStreamOpen: true);
+                    var secure = new SslStream(stream, leaveInnerStreamOpen: true);
+                    await using var secureLifetime = secure.ConfigureAwait(false);
                     await secure.AuthenticateAsClientAsync(tlsOptions, deadline.Token).ConfigureAwait(false);
                     SslApplicationProtocol protocol = secure.NegotiatedApplicationProtocol;
                     if (protocol != default && protocol != SslApplicationProtocol.Http11)
@@ -185,7 +187,7 @@ internal sealed class FdoStandardHttpExchange(
     private static async Task<FdoBoundedHttpResponse.Response> SendOnceAsync(
         Stream stream, byte[] request, int bodyLimit, CancellationToken cancellationToken)
     {
-        await stream.WriteAsync(request, 0, request.Length, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(request.AsMemory(), cancellationToken).ConfigureAwait(false);
         return await FdoBoundedHttpResponse.ReadAsync(
             (buffer, token) => stream.ReadAsync(buffer, 0, buffer.Length, token),
             bodyLimit, cancellationToken, ReadBody).ConfigureAwait(false);

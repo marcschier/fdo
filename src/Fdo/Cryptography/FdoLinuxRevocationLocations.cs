@@ -116,7 +116,7 @@ internal static class FdoLinuxRevocationLocations
 
         string encoded = Uri.EscapeDataString(Convert.ToBase64String(requestDer));
         string path = responder.AbsolutePath;
-        string separator = path.EndsWith("/", StringComparison.Ordinal) ? string.Empty : "/";
+        string separator = path.EndsWith('/') ? string.Empty : "/";
         var builder = new UriBuilder(responder) { Path = path + separator + encoded };
         return builder.Uri;
     }

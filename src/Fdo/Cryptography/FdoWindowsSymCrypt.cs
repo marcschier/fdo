@@ -20,7 +20,7 @@ internal sealed class FdoWindowsSymCrypt
     private static readonly object ConfigurationLock = new();
     private static FdoWindowsSymCrypt? s_provider;
 
-    // Keep the module alive for the lifetime of the delegates.
+    /// <summary>Keeps the native module alive for the lifetime of the delegates.</summary>
     private readonly ModuleHandle _module;
     private readonly AllocateGroup _allocateGroup;
     private readonly SelectGroup _selectGroup;

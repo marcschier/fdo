@@ -3,6 +3,7 @@
 #if NETSTANDARD2_1
 using System;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -571,6 +572,7 @@ internal static class FdoStandardEcdh
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
         private static extern Context EVP_PKEY_CTX_new_from_name(IntPtr context,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string name, IntPtr properties);
 
@@ -584,6 +586,7 @@ internal static class FdoStandardEcdh
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
         private static extern int EVP_PKEY_CTX_set_group_name(Context context,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
@@ -593,6 +596,7 @@ internal static class FdoStandardEcdh
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [SuppressMessage("Globalization", "CA2101", Justification = "The OpenSSL ABI requires UTF-8.")]
         private static extern int EVP_PKEY_get_octet_string_param(Key key,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] output, nuint capacity, out nuint length);
 

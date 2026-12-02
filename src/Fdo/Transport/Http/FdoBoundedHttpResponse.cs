@@ -19,10 +19,9 @@ internal static class FdoBoundedHttpResponse
     private const string ContentLength = "Content-Length";
     private const string TransferEncoding = "Transfer-Encoding";
     private const string ContentEncoding = "Content-Encoding";
-    private static readonly HashSet<string> s_retainedFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ContentLength, TransferEncoding, ContentEncoding, "Content-Type", "Message-Type", "Authorization", "Location",
-    };
+    private static readonly HashSet<string> s_retainedFields = new(
+        [ContentLength, TransferEncoding, ContentEncoding, "Content-Type", "Message-Type", "Authorization", "Location"],
+        StringComparer.OrdinalIgnoreCase);
 
     public static async Task<Response> ReadAsync(
         Func<byte[], CancellationToken, Task<int>> read, int bodyLimit, CancellationToken token,
@@ -166,7 +165,7 @@ internal static class FdoBoundedHttpResponse
             };
             if (!oversized)
             {
-                count = count * radix + digit;
+                count = (count * radix) + digit;
                 oversized = count > remaining;
             }
         }
@@ -293,7 +292,7 @@ internal static class FdoBoundedHttpResponse
 
     private static bool IsTokenCharacter(char character) =>
         character is >= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z' ||
-        "!#$%&'*+-.^_`|~".IndexOf(character) >= 0;
+        "!#$%&'*+-.^_`|~".Contains(character);
 
     private static async Task<byte[]> ReadUntilCloseAsync(
         Reader source, int bodyLimit, int status, CancellationToken token)

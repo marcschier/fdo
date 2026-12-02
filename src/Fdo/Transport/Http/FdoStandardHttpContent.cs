@@ -22,8 +22,8 @@ internal static class FdoStandardHttpContent
         }
 
         var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using CancellationTokenRegistration registration = cancellationToken.Register(
-            static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true), canceled);
+        await using var registration = cancellationToken.Register(
+            static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true), canceled).ConfigureAwait(false);
         if (await Task.WhenAny(opening, canceled.Task).ConfigureAwait(false) == opening)
         {
             return await opening.ConfigureAwait(false);
