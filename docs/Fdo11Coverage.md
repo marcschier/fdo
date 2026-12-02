@@ -578,7 +578,13 @@ loopback CRLs, `NoCheck` accepted without a fetch, cold `Offline`
 rejected without a fetch, and `Online` fetched once and distinguished
 good from revoked. Warm `Offline` preserved both verdicts without a
 second request. This does not qualify revocation across every CRL
-profile or certificate authority.
+profile or certificate authority. A [follow-up packed run][standard-packed-owner-ocsp]
+checked Linux fallback after an HTTP 404 CRL response. The public Owner
+admitted a voucher with signed good OCSP status and rejected one with
+signed revoked status. Cold `Offline` sent no request. After `Online`,
+`Offline` admitted the good voucher and continued to reject the revoked
+one without another request. The Windows consumer in that run still
+tested CRLs, not OCSP.
 
 The [missing-next-update CRL run][standard-linux-crl-no-next-update]
 verified that a CRL without `nextUpdate` can establish good status
@@ -1146,6 +1152,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-directory]: https://github.com/marcschier/fdo/actions/runs/46822622303
 [standard-voucher-policy]: https://github.com/marcschier/fdo/actions/runs/46823209555
 [standard-packed-owner-revocation]: https://github.com/marcschier/fdo/actions/runs/46837870797
+[standard-packed-owner-ocsp]: https://github.com/marcschier/fdo/actions/runs/46851516326/job/143357182413
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs

@@ -95,9 +95,10 @@ revoked voucher admission with signed CRLs. Both run DI over private CA
 HTTPS with and without ALPN and check that a wrong CA or name sends no
 POST. Both run protected FDO 1.1 TO2 replacement at an approved IP and
 check that losing `Done2` does not release a completed credential or
-replay `Done`. The Linux consumer also checks
-the `DHKEXid14` and `DHKEXid15` offers on the wire and completes
-replacement with RSA-PSS initial Owner keys.
+replay `Done`. The Linux consumer also checks signed good and revoked
+OCSP status when the CRL is unavailable, including `Offline` admission
+without another request. It verifies `DHKEXid14` and `DHKEXid15` offers
+on the wire and completes replacement with RSA-PSS initial Owner keys.
 A separate Linux .NET 8 job restores the same archive and runs all 19
 existing FDO 1.1 fixtures against the pinned upstream Go peer. Each
 fixture verifies the loaded Standard DLL hash. Four additional RSA-PSS
