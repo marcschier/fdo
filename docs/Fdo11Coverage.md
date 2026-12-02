@@ -353,6 +353,12 @@ with a `04` prefix. The ID and element bytes matched the raw SDK key
 and the binary certificate. This verifies that the two historical
 certificate forms carry the same key, not that either is trusted.
 
+The historical group certificate points to an [Intel CRL][intel-epid-crl].
+Intel still serves it over HTTPS, but the DER list has a `thisUpdate`
+of April 10, 2017, no `nextUpdate`, and no independently verified
+issuer chain in this check. HTTP availability does not establish
+freshness or supply current EPID member and signature revocation data.
+
 The [FIDO Alliance public conformance suite][fdo-functional] does not
 fill the proof gap. In [release v0.6.0][fdo-conformance-v060], the
 [signing code][fdo-conformance-sign] explicitly rejects both EPID
@@ -1276,6 +1282,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [epid-historical-sdk]: https://github.com/marcschier/fdo/actions/runs/46884169640/job/143470814007
 [epid-historical-issuer]: https://github.com/marcschier/fdo/actions/runs/46884973826/job/143473629576
 [epid-historical-x509]: https://github.com/marcschier/fdo/actions/runs/46885663297/job/143476042113
+[intel-epid-crl]: https://upgrades.intel.com/content/CRL/EPID.crl
 [fdo-functional]: https://fidoalliance.org/fdo-functional-certification/
 [fdo-conformance-v060]: https://github.com/fido-alliance/iot-fdo-conformance-tools/releases/tag/v0.6.0
 [fdo-conformance-sign]: https://github.com/fido-alliance/iot-fdo-conformance-tools/blob/f3c7e50e55fa74e2661aa5738a5b3fe6b8b871d0/core/shared/signing.crypto.go
