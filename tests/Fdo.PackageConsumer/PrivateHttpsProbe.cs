@@ -42,7 +42,7 @@ internal static class PrivateHttpsProbe
             RSASignaturePadding.Pkcs1);
         var addresses = new SubjectAlternativeNameBuilder();
         addresses.AddIpAddress(IPAddress.Loopback);
-        addresses.AddDnsName(PrivateReplacementProbe.OwnerHost);
+        addresses.AddDnsName(HttpReplacementProbe.OwnerHost);
         issuance.CertificateExtensions.Add(addresses.Build());
         issuance.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
@@ -96,7 +96,7 @@ internal static class PrivateHttpsProbe
         Console.WriteLine($"Packed Standard private HTTPS DI passed {alpn}; wrong CA and name sent no POST.");
         if (advertiseAlpn)
         {
-            await PrivateReplacementProbe.RunAsync(server, trust).ConfigureAwait(false);
+            await HttpReplacementProbe.RunPrivateHttpsAsync(server, trust).ConfigureAwait(false);
         }
     }
 

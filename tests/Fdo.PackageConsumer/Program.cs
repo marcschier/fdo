@@ -51,6 +51,7 @@ internal static class Program
 
         await HttpLoopback.Program.RunAsync().ConfigureAwait(false);
         Console.WriteLine("FDO 2.0 default DI over HTTP and voucher transfer passed.");
+        await HttpReplacementProbe.RunClearHttpAsync().ConfigureAwait(false);
         if (OperatingSystem.IsLinux())
         {
             await PrivateHttpsProbe.RunAsync().ConfigureAwait(false);

@@ -20,13 +20,13 @@ internal static partial class Program
 
     private static Task WriteRunAsync(
         RecoveryJournal journal, string boundary, CancellationToken cancellationToken) =>
-        RunReplacementFixtureAsync(journal, boundary, RunInProcessAsync, cancellationToken);
+        RunReplacementFixtureAsync(journal, boundary, RunInProcessAsync, Fdo11CipherSuite.A128Gcm, cancellationToken);
 
     internal static async Task RunReplacementFixtureAsync(
         RecoveryJournal journal, string boundary,
         Func<Fdo11OwnerReplacementSession, Fdo11DeviceReplacementSession, RecoveryJournal, string, CancellationToken,
             Task> exchange,
-        CancellationToken cancellationToken)
+        Fdo11CipherSuite cipherSuite, CancellationToken cancellationToken)
     {
         using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -55,7 +55,7 @@ internal static partial class Program
         journal.Record("active", credential.RunId, credential.EncodedVoucherHeaderTag.Span);
         var host = new ReplacementHost(journal, boundary, keys.Encode(replacementKey), credential.DeviceGuid);
         var device = Fdo11DeviceReplacementSession.CreateWithRendezvousBypass(
-            credential, 0, deviceKey, Metadata, host);
+            credential, 0, deviceKey, Metadata, host, cipherSuite);
         using Fdo11OwnerReplacementSession owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
             di.Voucher, manufacturerKey, keys.Encode(manufacturerKey), anchor.RawData, X509RevocationMode.NoCheck,
             replacementKey, Routes, host, 0);

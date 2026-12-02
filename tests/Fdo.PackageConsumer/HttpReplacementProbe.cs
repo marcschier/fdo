@@ -14,31 +14,51 @@ using Fdo.RecoveryProbe;
 using Fdo.Transport;
 using Fdo.Transport.Http;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 namespace Fdo.PackageConsumer;
 
-internal static class PrivateReplacementProbe
+internal static class HttpReplacementProbe
 {
     internal const string OwnerHost = "packed-standard-owner.invalid";
     private const string HelloPath = "/fdo/101/msg/60";
     private const string DonePath = "/fdo/101/msg/70";
 
-    public static async Task RunAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust)
+    public static async Task RunClearHttpAsync()
     {
-        await RunAsync(certificate, trust, dropDone2: false).ConfigureAwait(false);
-        await RunAsync(certificate, trust, dropDone2: true).ConfigureAwait(false);
+        foreach (Fdo11CipherSuite suite in new[]
+        {
+            Fdo11CipherSuite.AesCtr128HmacSha256,
+            Fdo11CipherSuite.AesCtr256HmacSha384,
+        })
+        {
+            await RunCasesAsync(CreateClearHttpServer, trust: null, suite).ConfigureAwait(false);
+        }
     }
 
-    private static async Task RunAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust, bool dropDone2)
+    public static Task RunPrivateHttpsAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust) =>
+        RunCasesAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true),
+            trust, Fdo11CipherSuite.A128Gcm);
+
+    private static async Task RunCasesAsync(
+        Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite)
+    {
+        await RunAsync(createServer, trust, suite, dropDone2: false).ConfigureAwait(false);
+        await RunAsync(createServer, trust, suite, dropDone2: true).ConfigureAwait(false);
+    }
+
+    private static async Task RunAsync(
+        Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-replacement-");
         try
         {
             await RecoveryProbe.Program.RunReplacementFixtureAsync(new RecoveryJournal(directory.FullName),
-                "packed-https", (owner, device, _, _, token) => ExchangeAsync(owner, device, token), timeout.Token)
-                .ConfigureAwait(false);
+                "packed-http", (owner, device, _, _, token) => ExchangeAsync(owner, device, token),
+                suite, timeout.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -52,7 +72,7 @@ internal static class PrivateReplacementProbe
             using var gate = new SemaphoreSlim(1, 1);
             var requests = new ConcurrentQueue<(string? Path, string Authority, string Authorization)>();
             bool dropped = false;
-            await using WebApplication app = PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true);
+            await using WebApplication app = createServer();
             app.Run(async context =>
             {
                 requests.Enqueue((context.Request.Path.Value, context.Request.Host.Value,
@@ -105,7 +125,7 @@ internal static class PrivateReplacementProbe
                 dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
                 device.Done2Authenticated == dropDone2)
             {
-                throw new InvalidOperationException("The packed HTTPS replacement did not reach the expected state.");
+                throw new InvalidOperationException("The packed HTTP replacement did not reach the expected state.");
             }
 
             bool completed = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? credential);
@@ -123,13 +143,22 @@ internal static class PrivateReplacementProbe
                 recorded.Any(request => request.Authority != address.Authority))
             {
                 throw new InvalidOperationException(
-                    "The packed HTTPS exchange changed authority, token, or Done count.");
+                    "The packed HTTP exchange changed authority, token, or Done count.");
             }
 
+            string label = $"Packed Standard protected TO2 ({address.Scheme}, {suite})";
             Console.WriteLine(dropDone2
-                ? "Packed Standard protected TO2 lost Done2 without replay or releasing a credential."
-                : "Packed Standard protected TO2 authenticated Done2 and matched the Owner commit.");
+                ? $"{label} lost Done2 without replay or releasing a credential."
+                : $"{label} authenticated Done2 and matched the Owner commit.");
         }
+    }
+
+    private static WebApplication CreateClearHttpServer()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        return builder.Build();
     }
 
     private static bool MatchesCommit(FdoDeviceInitializeCredential credential, FdoOwnerReplacementCommit commit) =>
