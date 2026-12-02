@@ -115,6 +115,8 @@ cases cover both profiles with SPKI and `COSE_Key` Manufacturer and
 current Owner keys. They use a test-only Go key decoder and do not
 qualify unmodified Go key parsing. The diagnostic artifact cannot be
 used for staging or publication.
+Separate Windows x64 and ARM64 Go jobs restore the same archive and
+exercise both finite-field DH groups with host-provisioned SymCrypt.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
 EPID 1.1 verifier against its own signature and revocation vectors.
@@ -138,10 +140,10 @@ bundle a native provider. Both Windows consumers download that same
 artifact, check its SHA-256, and verify that .NET 8 runs natively on
 the requested architecture. Windows x64 also verifies all three
 assembly signatures with `sn.exe -vf`. Neither consumer rebuilds `Fdo`.
-The Go peer job also checks that package digest
-and runs its FDO 1.1 matrix against the restored Standard DLL. Repeat
-qualification on the merged commit. Staging requires a tagged run that
-passes all three consumers and the Go peer matrix.
+Each Go job also checks that package digest and runs its FDO 1.1 cases
+against the restored Standard DLL. Repeat qualification on the merged
+commit. Staging requires a tagged run that passes all three consumers
+and the Go jobs on Linux, Windows x64, and Windows ARM64.
 
 1. Dispatch **CI** on the candidate branch with `preflight_release_version`
    set to the exact candidate version. This runs only the read-only version

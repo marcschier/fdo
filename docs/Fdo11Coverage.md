@@ -1089,10 +1089,13 @@ The [packed Windows DH run][standard-packed-windows-dh] used the same
 managed DLL on Windows x64 and ARM64 .NET 8. Both refused DH before
 configuration, rejected a relative path and a wrong digest, and then
 completed DH14 and DH15 with the approved module. The separate
-[Windows Go jobs][standard-production-dh-go] used the same production
-source in the non-packable fixture and completed both groups. The
-normal release artifact still needs qualification after the remaining
-release blockers close. See [host setup](FdoHosting.md) for deployment.
+[packed Windows Go jobs][standard-production-dh-go] loaded the same
+Standard DLL as the paired consumers. On Windows x64 and ARM64, the
+pinned native Go Device completed DI and replaced its credential with
+DH14/RSA2048RESTR and DH15/3072-bit RSAPKCS. Only the unused TPM CLI hook
+was adapted for Windows. The normal release artifact still needs
+qualification after the remaining release blockers close. See
+[host setup](FdoHosting.md) for deployment.
 
 A separate Windows x64 .NET 8 smoke loaded a `netstandard2.1` assembly
 with scratch-only P/Invoke bindings to the installed OpenSSL 3.5.9 DLL
@@ -1188,7 +1191,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-native-go]: https://github.com/marcschier/fdo/actions/runs/46866558345
 [standard-windows-symcrypt-load-pin]: https://github.com/marcschier/fdo/actions/runs/46867342200
 [standard-packed-windows-dh]: https://github.com/marcschier/fdo/actions/runs/46875319591
-[standard-production-dh-go]: https://github.com/marcschier/fdo/actions/runs/46875346353
+[standard-production-dh-go]: https://github.com/marcschier/fdo/actions/runs/46876301221
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
