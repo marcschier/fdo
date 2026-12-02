@@ -785,6 +785,15 @@ Standard DLL on Windows and Linux .NET 8. In both suites, an authenticated
 credential. This qualifies the packed Windows CNG and Linux OpenSSL CTR
 paths in a protected exchange, not Windows private HTTPS or finite-field DH.
 
+The [packed cipher matrix][standard-packed-cipher-matrix] repeated
+replacement over HTTP on Windows and Linux .NET 8 for all ten FDO 1.1
+cipher suites exposed by Fdo: two GCM, four CCM, two CBC/HMAC and two
+CTR/HMAC. Each case checked the cipher in `HelloDevice`, authenticated
+`Done2`, and matched the completed credential to the Owner's commit.
+Each also dropped `Done2` after commit and verified one `Done` request
+and no completed credential. These were paired Fdo roles, not an
+independent peer matrix for every cipher.
+
 The [packed Linux DH run][standard-packed-dh-to2] checked `DHKEXid14`
 and `DHKEXid15` in the actual `HelloDevice` requests from the Standard
 DLL. The 2048-bit RSA-PSS initial Owner used SPKI; the 3072-bit initial
@@ -1136,6 +1145,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-platform-tls-aia]: https://github.com/marcschier/fdo/actions/runs/46841327526/job/143322411823
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
+[standard-packed-cipher-matrix]: https://github.com/marcschier/fdo/actions/runs/46855552355
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-packed-go-peer]: https://github.com/marcschier/fdo/actions/runs/46835713369
 [standard-packed-full-peer-matrix]: https://github.com/marcschier/fdo/actions/runs/46838596827

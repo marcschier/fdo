@@ -89,8 +89,8 @@ branch with `diagnose_standard_package`. This packs three signed assets
 under a commit-suffixed diagnostic version. Linux and Windows .NET 8
 restore the same archive and verify that the loaded Standard DLL matches
 the packaged bytes. They run default FDO 2.0 Device Initialize over
-loopback HTTP, FDO 1.1 replacement recovery, both protected
-AES-CTR/HMAC suites with delivered and lost `Done2`, and good and
+loopback HTTP, FDO 1.1 replacement recovery, every exposed FDO 1.1 cipher
+suite with delivered and lost `Done2`, and good and
 revoked voucher admission with signed CRLs. Both run DI over private CA
 HTTPS with and without ALPN and check that a wrong CA or name sends no
 POST. Both run protected FDO 1.1 TO2 replacement at an approved IP and
