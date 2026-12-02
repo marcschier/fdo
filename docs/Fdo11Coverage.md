@@ -511,15 +511,23 @@ LF or CRLF and normalizes the body to DER before the same issuer, signature,
 scope and freshness checks. Wrong labels, invalid Base64, appended text,
 concatenated blocks and trailing bytes inside the decoded DER were rejected.
 
-Neither cache is wired into the shared voucher policy. The candidate
-requires a CRL with a next-update time and rejects redirects.
-[The .NET 10 revocation implementation][dotnet-linux-chain] can retain
-authenticated revocation from an expired CRL and consults OCSP when
-the CRL leaves status unknown. Its [CRL downloader][dotnet-linux-assets]
-uses OpenSSL's PEM reader instead of requiring a single standalone block,
-and its [CRL cache][dotnet-linux-crl-cache] persists to disk. Offline
-retention, fallback and differences in accepted inputs still need
-qualification before the Standard voucher policy can claim parity.
+The [Linux path revocation run][standard-linux-revocation-fallback]
+checks every non-root certificate. It consulted signed OCSP when a CRL
+was unavailable or left status unknown, but not when the CRL established
+good or revoked status. A verified expired CRL that lists the certificate
+now stays in the bounded process cache. `Offline` retains that revocation
+even with a cached good OCSP response. `Online` attempts to refresh the
+expired CRL and retains revocation if the download fails. A good leaf
+without a definitive intermediate status did not establish a good path.
+
+The Linux checker is not wired into the shared voucher policy.
+It requires a CRL with a next-update time and rejects redirects.
+[The .NET 10 revocation implementation][dotnet-linux-chain] uses
+[OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
+single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
+persists to disk. Cross-process offline reuse and differences in
+accepted inputs still need qualification before the Standard voucher
+policy can claim parity.
 
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
@@ -827,6 +835,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
 [standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669
 [standard-linux-pem-crl]: https://github.com/marcschier/fdo/actions/runs/46820473307
+[standard-linux-revocation-fallback]: https://github.com/marcschier/fdo/actions/runs/46820976514
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
