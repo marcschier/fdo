@@ -609,9 +609,17 @@ complete `Content-Length` and single `chunked` responses, preserving the
 status, FDO headers and exact CBOR bytes. It rejected duplicate lengths,
 mixed length and transfer coding, an oversized declared body, and
 truncation in both body formats. No case opened a second connection.
-This reader is test-only. It does not accept informational responses,
-close-delimited bodies, content encodings, chunk extensions or trailers,
-and does not qualify the production HTTP transport.
+
+The [expanded response framing run][standard-expanded-http-framing]
+linked `FdoBoundedHttpResponse` from the production source tree into
+the native TLS probe. On Windows x64, Linux x64 and Linux ARM64 .NET 8,
+it skipped bounded informational responses without using their FDO
+headers, read HTTP/1.0 and bodyless responses, and read a close-delimited
+body through TLS `close_notify`. It rejected an oversized close-delimited
+body, informational responses that advertise a body, a protocol upgrade,
+and too many informational responses. Content encodings, chunk extensions
+and trailers remain unsupported. The shipping HTTP client does not yet
+use this reader.
 
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
@@ -859,6 +867,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-private-chain]: https://github.com/marcschier/fdo/actions/runs/46739934157
 [standard-linux-private-tls]: https://github.com/marcschier/fdo/actions/runs/46742003553
 [standard-linux-tls-response]: https://github.com/marcschier/fdo/actions/runs/46742461043
+[standard-expanded-http-framing]: https://github.com/marcschier/fdo/actions/runs/46824541994
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
