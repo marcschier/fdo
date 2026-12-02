@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using OwnerKeyProfile = Fdo.RecoveryProbe.Program.OwnerKeyProfile;
 
 namespace Fdo.PackageConsumer;
 
@@ -34,6 +35,11 @@ internal static class HttpReplacementProbe
         {
             await RunCasesAsync(CreateClearHttpServer, trust: null, suite).ConfigureAwait(false);
         }
+
+        await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
+            OwnerKeyProfile.Rsa2048Restricted).ConfigureAwait(false);
+        await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
+            OwnerKeyProfile.RsaPkcs3072).ConfigureAwait(false);
     }
 
     public static Task RunPrivateHttpsAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust) =>
@@ -49,9 +55,9 @@ internal static class HttpReplacementProbe
     public static async Task RunFiniteFieldDhAsync(string evidence = "Packed Standard")
     {
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
-            rsaPssOwnerKeySize: 2048, evidence: evidence).ConfigureAwait(false);
+            OwnerKeyProfile.RsaPss2048, evidence).ConfigureAwait(false);
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
-            rsaPssOwnerKeySize: 3072, evidence: evidence).ConfigureAwait(false);
+            OwnerKeyProfile.RsaPss3072, evidence).ConfigureAwait(false);
     }
 
     private static async Task RunCasesAsync(
@@ -63,13 +69,17 @@ internal static class HttpReplacementProbe
 
     private static async Task RunAsync(
         Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2,
-        int rsaPssOwnerKeySize = 0, string evidence = "Packed Standard", string? rejectedHost = null)
+        OwnerKeyProfile keyProfile = OwnerKeyProfile.Ecdsa, string evidence = "Packed Standard",
+        string? rejectedHost = null)
     {
-        string? expectedExchange = rsaPssOwnerKeySize switch
+        (string expectedExchange, string? ownerKey) = keyProfile switch
         {
-            2048 => "DHKEXid14",
-            3072 => "DHKEXid15",
-            _ => null,
+            OwnerKeyProfile.Ecdsa => ("ECDH256", null),
+            OwnerKeyProfile.Rsa2048Restricted => ("ASYMKEX2048", "RSA2048RESTR"),
+            OwnerKeyProfile.RsaPkcs3072 => ("ASYMKEX3072", "RSAPKCS-3072"),
+            OwnerKeyProfile.RsaPss2048 => ("DHKEXid14", "RSA-PSS"),
+            OwnerKeyProfile.RsaPss3072 => ("DHKEXid15", "RSA-PSS"),
+            _ => throw new ArgumentOutOfRangeException(nameof(keyProfile)),
         };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-replacement-");
@@ -77,7 +87,7 @@ internal static class HttpReplacementProbe
         {
             await RecoveryProbe.Program.RunReplacementFixtureAsync(new RecoveryJournal(directory.FullName),
                 "packed-http", (owner, device, _, _, token) => ExchangeAsync(owner, device, token),
-                suite, rsaPssOwnerKeySize, timeout.Token).ConfigureAwait(false);
+                suite, keyProfile, timeout.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -164,7 +174,7 @@ internal static class HttpReplacementProbe
                 return;
             }
 
-            if (observedOffer != (expectedExchange ?? "ECDH256", (int)suite))
+            if (observedOffer != (expectedExchange, (int)suite))
             {
                 throw new InvalidOperationException(
                     $"HelloDevice did not offer the requested key exchange and {suite}.");
@@ -195,7 +205,7 @@ internal static class HttpReplacementProbe
                     "The packed HTTP exchange changed authority, token, or Done count.");
             }
 
-            string exchange = expectedExchange is null ? "" : $", {expectedExchange}, RSA-PSS";
+            string exchange = ownerKey is null ? "" : $", {expectedExchange}, {ownerKey}";
             string label = $"{evidence} protected TO2 ({address.Scheme}, {suite}{exchange})";
             Console.WriteLine(dropDone2
                 ? $"{label} lost Done2 without replay or releasing a credential."
