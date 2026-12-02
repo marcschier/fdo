@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
@@ -92,10 +93,10 @@ internal static class FdoOpenSslTlsTransport
             SSL_set_bio(tls, tlsBio, tlsBio);
             tlsBio = 0; // SSL_free now owns this half.
             byte[] transportBuffer = new byte[16 * 1024];
-            if (IPAddress.TryParse(targetHost, out IPAddress? address))
+            if (IPAddress.TryParse(targetHost, out IPAddress? serverAddress))
             {
                 nint parameters = SSL_get0_param(tls);
-                string ip = new IPAddress(address.GetAddressBytes()).ToString();
+                string ip = new IPAddress(serverAddress.GetAddressBytes()).ToString();
                 Require(parameters != 0 && X509_VERIFY_PARAM_set1_ip_asc(parameters, ip) == 1,
                     "set the verification address");
             }
