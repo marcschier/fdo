@@ -520,6 +520,16 @@ even with a cached good OCSP response. `Online` attempts to refresh the
 expired CRL and retains revocation if the download fails. A good leaf
 without a definitive intermediate status did not establish a good path.
 
+The [Linux disk cache run][standard-linux-revocation-disk] used an
+explicit private directory. A fresh checker instance reused a signed
+CRL, signed OCSP response or verified expired CRL that lists the
+certificate as revoked, without using the network. The checker
+reverified stored bytes and rejected a damaged CRL and an OCSP response
+for a different certificate. The store caps published entries at 128
+and 8 MiB total, and replaces entries under a writer lock. This run
+does not qualify independent processes, writer contention, or
+interruption during a write.
+
 The Linux checker is not wired into the shared voucher policy.
 It requires a CRL with a next-update time and rejects redirects.
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
@@ -836,6 +846,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669
 [standard-linux-pem-crl]: https://github.com/marcschier/fdo/actions/runs/46820473307
 [standard-linux-revocation-fallback]: https://github.com/marcschier/fdo/actions/runs/46820976514
+[standard-linux-revocation-disk]: https://github.com/marcschier/fdo/actions/runs/46821597076
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
