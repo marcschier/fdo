@@ -684,6 +684,15 @@ requests, final response handoff and voucher transfer. The Windows
 consumer loaded the same Standard DLL and passed its clear-HTTP and
 recovery checks; this run did not exercise Windows private HTTPS.
 
+The [packed ALPN run][standard-packed-private-alpn] repeated Linux
+private HTTPS with explicit HTTP/1.1 ALPN and with no selection. Both
+completed FDO 2.0 DI and voucher transfer. In each mode, a wrong CA or
+name stopped the connection before a POST. Standard OpenSSL offers
+only HTTP/1.1 and accepts no ALPN selection after a trusted handshake;
+it does not retry failed handshakes or accept a different selected
+protocol. Windows loaded the same diagnostic DLL but did not exercise
+private HTTPS.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -938,6 +947,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-bound-system-tls]: https://github.com/marcschier/fdo/actions/runs/46831229906
 [standard-diagnostic-package]: https://github.com/marcschier/fdo/actions/runs/46827727628
 [standard-packed-linux-tls]: https://github.com/marcschier/fdo/actions/runs/46829916704
+[standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078

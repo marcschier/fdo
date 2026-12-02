@@ -90,7 +90,8 @@ under a commit-suffixed diagnostic version. Linux and Windows .NET 8
 restore the same archive and verify that the loaded Standard DLL matches
 the packaged bytes. They run default FDO 2.0 Device Initialize over
 loopback HTTP and FDO 1.1 replacement recovery. Linux also runs DI
-over private CA HTTPS and checks that a wrong CA or name sends no POST.
+over private CA HTTPS with and without ALPN and checks that a wrong CA
+or name sends no POST.
 The diagnostic artifact cannot be used for staging or publication.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's
