@@ -22,6 +22,10 @@ public sealed class LinuxOcspTests
     [Arguments("expired", 2, false)]
     [Arguments("future", 2, false)]
     [Arguments("no-next-update", 4, false)]
+    [Arguments("old-good", 4, false)]
+    [Arguments("delegated-signer", 4, true)]
+    [Arguments("responder-without-eku", 0, false)]
+    [Arguments("responder-with-wrong-issuer", 0, false)]
     [Arguments("wrong-serial", 0, false)]
     [Arguments("wrong-signer", 0, false)]
     [Arguments("duplicate-id", 0, false)]
@@ -34,6 +38,7 @@ public sealed class LinuxOcspTests
         using RSA rootKey = RSA.Create(2048);
         using RSA issuerKey = RSA.Create(2048);
         using RSA leafKey = RSA.Create(2048);
+        using RSA responderKey = RSA.Create(2048);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using X509Certificate2 root = Authority("OCSP root", rootKey, 1)
             .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
@@ -44,11 +49,33 @@ public sealed class LinuxOcspTests
             RSASignaturePadding.Pkcs1);
         using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
 
-        X509Certificate2 signer = scenario == "wrong-signer" ? root : issuer;
-        byte[] response = WriteResponse(leaf, issuer, signer, now, scenario);
+        bool delegated = scenario is "delegated-signer" or "responder-without-eku" or "responder-with-wrong-issuer";
+        using X509Certificate2? responder = delegated
+            ? CreateResponder(responderKey, scenario == "responder-with-wrong-issuer" ? root : issuer,
+                now, scenario != "responder-without-eku")
+            : null;
+        X509Certificate2 signer = responder ?? (scenario == "wrong-signer" ? root : issuer);
+        byte[] response = WriteResponse(leaf, issuer, signer, now, scenario, delegated);
         if (scenario == "trailing-data")
         {
             response = [.. response, 0];
+        }
+
+        private static X509Certificate2 CreateResponder(
+            RSA key, X509Certificate2 issuer, DateTimeOffset now, bool includeOcspEku)
+        {
+            var request = new CertificateRequest("CN=OCSP responder", key, HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            if (includeOcspEku)
+            {
+                request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                    new OidCollection { new("1.3.6.1.5.5.7.3.9") }, false));
+            }
+
+            using X509Certificate2 certificate = request.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
+            return certificate.CopyWithPrivateKey(key);
         }
 
         var result = LinuxChain.VerifyOcsp([leaf.RawData, issuer.RawData], root.RawData, 0, response);
@@ -66,7 +93,8 @@ public sealed class LinuxOcspTests
     }
 
     private static byte[] WriteResponse(
-        X509Certificate2 leaf, X509Certificate2 issuer, X509Certificate2 signer, DateTimeOffset now, string scenario)
+        X509Certificate2 leaf, X509Certificate2 issuer, X509Certificate2 signer,
+        DateTimeOffset now, string scenario, bool includeSigner)
     {
         var status = new AsnWriter(AsnEncodingRules.DER);
         using (status.PushSequence())
@@ -92,8 +120,13 @@ public sealed class LinuxOcspTests
                 status.WriteNull(Context(scenario == "unknown" ? 2 : 0));
             }
 
-            status.WriteGeneralizedTime(scenario == "future" ? now.AddMinutes(10) : now.AddMinutes(-10),
-                omitFractionalSeconds: true);
+            DateTimeOffset thisUpdate = scenario switch
+            {
+                "future" => now.AddMinutes(10),
+                "old-good" => now.AddDays(-5),
+                _ => now.AddMinutes(-10),
+            };
+            status.WriteGeneralizedTime(thisUpdate, omitFractionalSeconds: true);
             if (scenario != "no-next-update")
             {
                 using (status.PushSequence(Context(0, constructed: true)))
@@ -139,6 +172,14 @@ public sealed class LinuxOcspTests
             basic.WriteEncodedValue(signed);
             WriteAlgorithm(basic, "1.2.840.113549.1.1.11");
             basic.WriteBitString(signature);
+            if (includeSigner)
+            {
+                using (basic.PushSequence(Context(0, constructed: true)))
+                using (basic.PushSequence())
+                {
+                    basic.WriteEncodedValue(signer.RawData);
+                }
+            }
         }
 
         var response = new AsnWriter(AsnEncodingRules.DER);
