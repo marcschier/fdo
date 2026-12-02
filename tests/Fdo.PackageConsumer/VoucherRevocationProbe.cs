@@ -120,7 +120,8 @@ internal static class VoucherRevocationProbe
         string verdict = revoked ? "revoked" : "good";
         if (useOcsp)
         {
-            Volatile.Write(ref ocsp, OcspFixture.WriteResponse(leaf, issuer, issuer, now, verdict, includeSigner: false));
+            Volatile.Write(ref ocsp,
+                OcspFixture.WriteResponse(leaf, issuer, issuer, now, verdict, includeSigner: false));
         }
         else
         {

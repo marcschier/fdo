@@ -224,8 +224,8 @@ internal static partial class Program
     private static async Task RunReverseDeviceLookupAsync(
         HttpListener listener, Uri address, FdoManufacturerInitializeVoucher original,
         AsymmetricAlgorithm manufacturerKey, X509Certificate2 trustAnchor, DateTimeOffset now,
-        string credentialPath, string? replacementExchange, bool runReuse, int deviceKeySize, RsaPssEncoding pssEncoding,
-        CancellationToken cancellationToken)
+        string credentialPath, string? replacementExchange, bool runReuse, int deviceKeySize,
+        RsaPssEncoding pssEncoding, CancellationToken cancellationToken)
     {
         const uint lifetime = 120;
         using AsymmetricAlgorithm ownerKey = CreateReverseOwnerKey(replacementExchange);
@@ -462,8 +462,9 @@ internal static partial class Program
             (RSA rsa, true) when pssEncoding == RsaPssEncoding.CoseKey =>
                 FdoManufacturerInitializeProposal.CreateFdo11WithCoseRsaPssKey(
                     ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo),
-            (RSA rsa, false) when pssEncoding == RsaPssEncoding.Spki => FdoManufacturerInitializeProposal.CreateFdo11RsaPss(
-                ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo),
+            (RSA rsa, false) when pssEncoding == RsaPssEncoding.Spki =>
+                FdoManufacturerInitializeProposal.CreateFdo11RsaPss(
+                    ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo),
             (RSA rsa, false) => FdoManufacturerInitializeProposal.CreateFdo11Rsa(
                 ReverseDeviceInfo, rsa, [certificate.RawData], rendezvousInfo, restricted: IsRestrictedRsa(rsa)),
             _ => throw new InvalidOperationException("The fixture does not support this Manufacturer key encoding."),
