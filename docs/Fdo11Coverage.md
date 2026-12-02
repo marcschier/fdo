@@ -728,6 +728,10 @@ Windows uses `SslStream` with the runtime's public chain policy, not the
 test-only OpenSSL projection. A [linked policy test][standard-windows-platform-policy]
 checked that the client configures only the explicit root, server
 authentication usage, and disabled issuer downloads before connecting.
+The [live missing-issuer test][standard-windows-platform-tls-aia]
+confirmed that a leaf-only server with a loopback issuer URL is
+rejected with an incomplete-chain error before the POST. The client
+made no connection to the issuer URL. OpenSSL ran only as the test server.
 The packed Windows consumer completed FDO 2.0 DI with and without ALPN,
 rejected a wrong CA and name before sending a POST, and completed
 approved-IP FDO 1.1 replacement. Losing `Done2` did not replay `Done`
@@ -1038,6 +1042,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
 [standard-windows-platform-private-https]: https://github.com/marcschier/fdo/actions/runs/46839948074
 [standard-windows-platform-policy]: https://github.com/marcschier/fdo/actions/runs/46839947986
+[standard-windows-platform-tls-aia]: https://github.com/marcschier/fdo/actions/runs/46841327526/job/143322411823
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
 [standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
