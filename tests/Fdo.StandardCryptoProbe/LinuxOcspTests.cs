@@ -61,26 +61,26 @@ public sealed class LinuxOcspTests
             response = [.. response, 0];
         }
 
-        private static X509Certificate2 CreateResponder(
-            RSA key, X509Certificate2 issuer, DateTimeOffset now, bool includeOcspEku)
-        {
-            var request = new CertificateRequest("CN=OCSP responder", key, HashAlgorithmName.SHA256,
-                RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-            if (includeOcspEku)
-            {
-                request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-                    new OidCollection { new("1.3.6.1.5.5.7.3.9") }, false));
-            }
-
-            using X509Certificate2 certificate = request.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
-            return certificate.CopyWithPrivateKey(key);
-        }
-
         var result = LinuxChain.VerifyOcsp([leaf.RawData, issuer.RawData], root.RawData, 0, response);
         await Assert.That((int)result.Verdict).IsEqualTo(expectedVerdict);
         await Assert.That(result.Cacheable).IsEqualTo(expectedCacheable);
+    }
+
+    private static X509Certificate2 CreateResponder(
+        RSA key, X509Certificate2 issuer, DateTimeOffset now, bool includeOcspEku)
+    {
+        var request = new CertificateRequest("CN=OCSP responder", key, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        if (includeOcspEku)
+        {
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                new OidCollection { new("1.3.6.1.5.5.7.3.9") }, false));
+        }
+
+        using X509Certificate2 certificate = request.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
+        return certificate.CopyWithPrivateKey(key);
     }
 
     private static CertificateRequest Authority(string name, RSA key, int pathLength)
