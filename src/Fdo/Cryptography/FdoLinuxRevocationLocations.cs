@@ -133,7 +133,7 @@ internal static class FdoLinuxRevocationLocations
         return Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) && IsHttpResource(uri) ? uri : null;
     }
 
-    private static bool IsHttpResource(Uri uri) =>
+    internal static bool IsHttpResource(Uri uri) =>
         uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttp && uri.Host.Length != 0 &&
         uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
 }
