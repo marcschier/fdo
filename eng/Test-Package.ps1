@@ -26,6 +26,52 @@ function Assert-ArchiveEntries([IO.Compression.ZipArchive]$archive, [string[]]$e
     }
 }
 
+function Assert-MatchingPortablePdb(
+    [System.Reflection.PortableExecutable.PEReader]$pe,
+    [IO.Compression.ZipArchiveEntry]$entry
+) {
+    $debug = $pe.ReadDebugDirectory()
+    $codeViews = @($debug | Where-Object Type -EQ 'CodeView')
+    $checksums = @($debug | Where-Object Type -EQ 'PdbChecksum')
+    if ($codeViews.Count -ne 1 -or !$codeViews[0].IsPortableCodeView -or $checksums.Count -ne 1) {
+        throw "Expected a unique Portable PDB identifier and checksum for $($entry.FullName)."
+    }
+
+    $codeView = $pe.ReadCodeViewDebugDirectoryData($codeViews[0])
+    $checksum = $pe.ReadPdbChecksumDebugDirectoryData($checksums[0])
+    if ($checksum.AlgorithmName -cne 'SHA256' -or $checksum.Checksum.Length -ne 32) {
+        throw "Expected a SHA-256 Portable PDB checksum for $($entry.FullName)."
+    }
+
+    $bytes = [IO.MemoryStream]::new()
+    $stream = $entry.Open()
+    try {
+        $stream.CopyTo($bytes)
+        $bytes.Position = 0
+        $provider = [System.Reflection.Metadata.MetadataReaderProvider]::FromPortablePdbStream(
+            $bytes, [System.Reflection.Metadata.MetadataStreamOptions]::LeaveOpen)
+        try {
+            $header = $provider.GetMetadataReader().DebugMetadataHeader
+            $actualId = [System.Reflection.Metadata.BlobContentId]::new($header.Id)
+            if ($actualId.Guid -ne $codeView.Guid -or $actualId.Stamp -ne $codeViews[0].Stamp -or $codeView.Age -ne 1) {
+                throw "The Portable PDB identifier for $($entry.FullName) does not match the assembly."
+            }
+
+            $data = $bytes.ToArray()
+            # Roslyn hashes the Portable PDB before writing the content-derived identifier.
+            [Array]::Clear($data, $header.IdStartOffset, $header.Id.Length)
+            $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($data))
+            $expected = [Convert]::ToHexString([byte[]]$checksum.Checksum)
+            if ($actual -cne $expected) {
+                throw "The Portable PDB checksum for $($entry.FullName) does not match the assembly."
+            }
+        } finally { $provider.Dispose() }
+    } finally {
+        $stream.Dispose()
+        $bytes.Dispose()
+    }
+}
+
 $nupkg = @(Get-ChildItem -LiteralPath $Directory -Filter Fdo.*.nupkg -File)
 $snupkg = @(Get-ChildItem -LiteralPath $Directory -Filter Fdo.*.snupkg -File)
 if ($nupkg.Count -ne 1 -or $snupkg.Count -ne 1 -or $nupkg.BaseName -cne $snupkg.BaseName) {
@@ -136,13 +182,15 @@ try {
                 if ([Convert]::ToHexString($name.GetPublicKeyToken()) -cne 'FE3A0A00127D3C83') {
                     throw "The $tfm assembly has an unexpected strong-name identity."
                 }
+
+                Assert-MatchingPortablePdb $pe ($symbols.GetEntry("lib/$tfm/Fdo.pdb"))
             } finally { $pe.Dispose() }
         } finally {
             $stream.Dispose()
             $bytes.Dispose()
         }
     }
-    Write-Output "Verified $($nupkg[0].Name): MIT, provenance, dependencies, signed assemblies, and symbols."
+    Write-Output "Verified $($nupkg[0].Name): MIT, provenance, dependencies, signed assemblies, and matching symbols."
 } finally {
     $symbols.Dispose()
     $package.Dispose()

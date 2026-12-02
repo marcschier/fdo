@@ -128,10 +128,11 @@ Before asking to merge or tag, dispatch **CI** on the exact candidate
 with `qualify_release_candidate` enabled. Linux packs once, inspects all
 three assets, and runs the standalone .NET 8 consumer. Inspection rejects
 duplicate archive entries, extra package or symbol files, and dependencies
-outside the target's expected set. The current package does not bundle a
-native provider. Windows downloads
-that same artifact, verifies the package SHA-256, and runs the consumer
-without rebuilding `Fdo`. The Go peer job also checks that package digest
+outside the target's expected set. It also checks each Portable PDB's
+identifier and SHA-256 against its assembly. The current package does not
+bundle a native provider. Windows downloads that same artifact, verifies
+the package SHA-256, and runs the consumer without rebuilding `Fdo`.
+The Go peer job also checks that package digest
 and runs its FDO 1.1 matrix against the restored Standard DLL. Repeat
 qualification on the merged commit. Staging requires a tagged run that
 passes both consumers and the Go peer matrix.
