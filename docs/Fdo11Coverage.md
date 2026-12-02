@@ -566,7 +566,14 @@ downloading the CRL does not restart that window. An older issuer-signed
 CRL can still establish revocation, but not good status. A future
 `thisUpdate` or a damaged signature does not establish revocation.
 
-The Linux checker rejects redirects.
+The [Linux redirect run][standard-linux-revocation-redirects] followed
+relative and absolute CRL and OCSP redirects at the original HTTP
+origin. The downloader allows at most five hops under one cancellation
+deadline and retains the response size limit. It rejects a change of
+scheme, host, or port, as well as credentials, fragments, and repeated
+`Location` fields, without contacting the redirect target. This policy
+is narrower than the modern .NET downloader's redirect handling.
+
 [The .NET 10 revocation implementation][dotnet-linux-chain] uses
 [OpenSSL's PEM reader][dotnet-linux-assets] instead of requiring a
 single standalone block, and its [CRL cache][dotnet-linux-crl-cache]
@@ -1008,6 +1015,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-voucher-ocsp]: https://github.com/marcschier/fdo/actions/runs/46817499502
 [standard-linux-revocation-requests]: https://github.com/marcschier/fdo/actions/runs/46818046227
 [standard-linux-revocation-retrieval]: https://github.com/marcschier/fdo/actions/runs/46818503977
+[standard-linux-revocation-redirects]: https://github.com/marcschier/fdo/actions/runs/46837021739
 [standard-linux-ocsp-cache]: https://github.com/marcschier/fdo/actions/runs/46819001891
 [standard-linux-crl-cache]: https://github.com/marcschier/fdo/actions/runs/46819527072
 [standard-linux-expired-crl]: https://github.com/marcschier/fdo/actions/runs/46820006669

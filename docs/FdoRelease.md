@@ -170,10 +170,14 @@ match the loaded Standard DLL to the archive entry by SHA-256. A probe
 assembly, a successful compile, or a .NET 8 app referencing the source
 project cannot substitute for this check.
 
-`0.2.0-preview` remains blocked by EPID10/11, portable crypto and transport,
-the required Error on a rejected TO2 Device proof, and the positive package
-consumer check. Do not merge for release, tag, stage, or publish a partial
-preview. Merge, tag, staging, and publication each require explicit approval.
+`0.2.0-preview` remains blocked by EPID10/11, production Windows Standard
+finite-field DH and private CA HTTPS, and the required protected Error on a
+rejected TO2 Device proof. Linux Standard revocation uses a separate cache
+and narrower redirect rules than modern .NET. See the [FDO 1.1 coverage
+matrix](Fdo11Coverage.md) for wire and compatibility gaps. The diagnostic
+package checks have passed; the exact release package still needs both
+standalone consumers. Do not merge for release, tag, stage, or publish a
+partial preview. Each action requires explicit approval.
 
 Review the [qualification limits](FdoQualification.md) and
 [changelog](../CHANGELOG.md) before approving any release.
