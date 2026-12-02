@@ -71,10 +71,17 @@ internal sealed class ManufacturingFixture :
 
     public ValueTask<FdoDeviceInitializeCredential> InitializeAsync(
         Uri authorizedStation,
+        CancellationToken cancellationToken) =>
+        InitializeAsync(authorizedStation, privateTrust: null, cancellationToken);
+
+    public ValueTask<FdoDeviceInitializeCredential> InitializeAsync(
+        Uri authorizedStation,
+        FdoHttpPrivateTrust? privateTrust,
         CancellationToken cancellationToken)
     {
         _stationAddress = authorizedStation;
-        return FdoHttp.RunDeviceInitializeAsync(CreateDevice(), authorizedStation, MaxMessageSize, cancellationToken);
+        return FdoHttp.RunDeviceInitializeAsync(
+            CreateDevice(), authorizedStation, MaxMessageSize, cancellationToken, privateTrust);
     }
 
     public void Transfer(FdoDeviceInitializeCredential credential)

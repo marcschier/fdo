@@ -44,7 +44,8 @@ if ($RestoreFromNuGetOrg) {
 }
 $repo = Split-Path -Parent $PSScriptRoot
 $consumer = Join-Path $repo 'tests/Fdo.PackageConsumer'
-Copy-Item -LiteralPath (Join-Path $consumer 'Fdo.PackageConsumer.csproj'), (Join-Path $consumer 'Program.cs') `
+Copy-Item -LiteralPath (Join-Path $consumer 'Fdo.PackageConsumer.csproj'), (Join-Path $consumer 'Program.cs'), `
+    (Join-Path $consumer 'PrivateHttpsProbe.cs') `
     -Destination $work
 $recovery = Join-Path $work 'Recovery'
 New-Item -Path $recovery -ItemType Directory | Out-Null

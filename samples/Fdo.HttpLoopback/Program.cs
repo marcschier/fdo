@@ -50,7 +50,7 @@ internal static class Program
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
     }
 
-    private static async Task ProcessAsync(
+    internal static async Task ProcessAsync(
         HttpContext context,
         FdoHttpServerSession binding,
         SemaphoreSlim gate)
