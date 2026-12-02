@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using LinuxChain = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath;
 using RevocationStatus = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationStatus;
 using RevocationLocations = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationLocations;
+using RevocationCache = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationCache;
 
 namespace Fdo.StandardCryptoProbe;
 
@@ -354,6 +355,115 @@ public sealed class LinuxOcspTests
                 LinuxChain.EncodeOcspRequest(target.RawData, signer.RawData));
             byte[] response = WriteResponse(target, signer, signer, now, result, includeSigner: false);
             return ServeEvidenceAsync(listener, get, "application/ocsp-response", response, deadline.Token);
+        }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task FreshCheckerRevalidatesPersistedEvidenceWithoutNetwork(bool crl, bool expiredRevoked)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        TimeSpan budget = TimeSpan.FromSeconds(8);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 issuer = Authority("Persistent revocation issuer", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=Persistent revocation device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        var location = new Uri($"http://{listener.LocalEndpoint}/status");
+        issuance.CertificateExtensions.Add(crl
+            ? CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([location.AbsoluteUri])
+            : CreateOcspAccess(location));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        using X509Certificate2 otherLeaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
+        byte[] anchor = issuer.RawData;
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData];
+        var expected = expiredRevoked ? LinuxChain.RevocationVerdict.Revoked : LinuxChain.RevocationVerdict.Good;
+
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-revocation-");
+        try
+        {
+            using (var original = new RevocationStatus(directory.FullName))
+            {
+                Task<LinuxChain.RevocationVerdict> online = original.CheckPathAsync(
+                    path, anchor, X509RevocationMode.Online, budget, deadline.Token);
+                byte[] evidence = crl
+                    ? PrivateChainTests.BuildVoucherCrl(issuer, leaf, now, expiredRevoked, expiredRevoked)
+                    : WriteResponse(leaf, issuer, issuer, now, "good", includeSigner: false);
+                Uri request = crl ? location : RevocationLocations.CreateOcspGetUri(
+                    location, LinuxChain.EncodeOcspRequest(leaf.RawData, anchor));
+                await ServeEvidenceAsync(listener, request,
+                    crl ? "application/pkix-crl" : "application/ocsp-response", evidence, deadline.Token);
+                await Assert.That(await online).IsEqualTo(expected);
+            }
+
+            using var reopened = new RevocationStatus(directory.FullName);
+            await Assert.That(await CheckOfflineAsync(path)).IsEqualTo(expected);
+            await Assert.That(await CheckOfflineAsync([otherLeaf.RawData]))
+                .IsEqualTo(LinuxChain.RevocationVerdict.Invalid);
+            FileInfo[] stored = directory.GetFiles("*.evidence");
+            await Assert.That(stored.Length).IsEqualTo(1);
+            byte[] unusable;
+            if (crl)
+            {
+                unusable = await File.ReadAllBytesAsync(stored[0].FullName, deadline.Token);
+                unusable[^1] ^= 1;
+            }
+            else
+            {
+                unusable = WriteResponse(otherLeaf, issuer, issuer, now, "good", includeSigner: false);
+            }
+
+            await File.WriteAllBytesAsync(stored[0].FullName, unusable, deadline.Token);
+            await Assert.That(await CheckOfflineAsync(path)).IsEqualTo(LinuxChain.RevocationVerdict.Invalid);
+            await Assert.That(listener.Pending()).IsFalse();
+
+            Task<LinuxChain.RevocationVerdict> CheckOfflineAsync(IReadOnlyList<ReadOnlyMemory<byte>> certificates) =>
+                reopened.CheckPathAsync(certificates, anchor, X509RevocationMode.Offline, budget, deadline.Token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task DiskEvidenceCacheEvictsOldestAtItsByteAndEntryLimits(bool limitByBytes)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-revocation-limit-");
+        try
+        {
+            var cache = new RevocationCache(directory.FullName);
+            const int limit = RevocationCache.MaximumBytes;
+            byte[] data = new byte[limitByBytes ? limit / 2 : 1];
+            int capacity = limitByBytes ? 2 : RevocationCache.MaximumEntries;
+            for (int i = 0; i <= capacity; i++)
+            {
+                string key = FormattableString.Invariant($"entry-{i:D3}");
+                _ = cache.KeepOrWrite(key, data, limit, _ => false);
+                File.SetLastWriteTimeUtc(Path.Combine(directory.FullName, key + ".evidence"),
+                    DateTime.UnixEpoch.AddSeconds(i));
+            }
+
+            await Assert.That(cache.Read("entry-000", limit)).IsNull();
+            await Assert.That(cache.Read("entry-001", limit)?.Length).IsEqualTo(data.Length);
+            await Assert.That(directory.GetFiles("*.evidence").Length).IsEqualTo(capacity);
+            await Assert.That(cache.KeepOrWrite("entry-001", [42], limit, _ => false)).IsFalse();
+            await Assert.That(cache.Read("entry-001", limit).AsSpan().SequenceEqual(new byte[] { 42 })).IsTrue();
+            await Assert.That(directory.GetFiles("*.evidence").Length).IsEqualTo(capacity);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
         }
     }
 

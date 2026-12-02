@@ -21,13 +21,22 @@ namespace Fdo.Cryptography;
 internal sealed class FdoLinuxRevocationStatus : IDisposable
 {
     private const int OcspResponseLimit = 64 * 1024;
-    private const int MaximumEntries = 128;
-    private const int MaximumCacheBytes = MaximumEntries * OcspResponseLimit;
+    private const int MaximumEntries = FdoLinuxRevocationCache.MaximumEntries;
+    private const int MaximumCacheBytes = FdoLinuxRevocationCache.MaximumBytes;
     private readonly FdoLinuxRevocationDownloader _ocspDownloader = new(OcspResponseLimit);
     private readonly FdoLinuxRevocationDownloader _crlDownloader = new();
     private readonly object _sync = new();
     private readonly List<Entry> _cache = [];
+    private readonly FdoLinuxRevocationCache? _disk;
     private int _cacheBytes;
+
+    public FdoLinuxRevocationStatus(string? cacheDirectory = null)
+    {
+        if (cacheDirectory is not null)
+        {
+            _disk = new FdoLinuxRevocationCache(cacheDirectory);
+        }
+    }
 
     public Task<Verdict> CheckOcspAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
@@ -142,11 +151,14 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
         ReadOnlyMemory<byte> target = path[depth];
         ReadOnlyMemory<byte> issuer = depth + 1 == path.Count ? root : path[depth + 1];
         var key = (source, CacheKey(target, issuer, root));
-        Entry? cached = ReadCache(key);
+        string diskKey = $"{(source == Source.Crl ? "crl" : "ocsp")}-{key.Item2}";
+        int diskLimit = source == Source.Crl ? MaximumCacheBytes : OcspResponseLimit;
+        Entry? cached = _disk is null ? ReadCache(key) : null;
+        byte[]? cachedResponse = _disk is null ? cached?.Response : _disk.Read(diskKey, diskLimit);
         bool retainedRevocation = false;
-        if (cached is not null)
+        if (cachedResponse is not null)
         {
-            var result = Verify(cached.Response);
+            var result = Verify(cachedResponse);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.Cacheable)
             {
@@ -154,7 +166,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             }
 
             retainedRevocation = source == Source.Crl && result.Verdict == Verdict.Revoked;
-            if (!retainedRevocation)
+            if (!retainedRevocation && cached is not null)
             {
                 RemoveCache(key, cached);
             }
@@ -210,7 +222,22 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             return retainedRevocation ? Verdict.Revoked : verified.Verdict;
         }
 
-        return Remember(new Entry(key, response, verified.Verdict), verified.Cacheable, Verify, cancellationToken);
+        if (_disk is null)
+        {
+            return Remember(new Entry(key, response, verified.Verdict), verified.Cacheable, Verify,
+                cancellationToken);
+        }
+
+        bool keptRevoked = _disk.KeepOrWrite(diskKey, response, diskLimit, existing =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool keep = (verified.Verdict == Verdict.Good || !verified.Cacheable) &&
+                Verify(existing) is { Cacheable: true, Verdict: Verdict.Revoked };
+            cancellationToken.ThrowIfCancellationRequested();
+            return keep;
+        });
+        cancellationToken.ThrowIfCancellationRequested();
+        return keptRevoked ? Verdict.Revoked : verified.Verdict;
 
         (Verdict Verdict, bool Cacheable) Verify(byte[] evidence) => source == Source.Crl
             ? FdoLinuxCertificatePath.VerifyCrlForValidatedPath(path, root, depth, evidence)
@@ -372,7 +399,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             hash.AppendData(part.Span);
         }
 
-        return Convert.ToBase64String(hash.GetHashAndReset());
+        return Convert.ToBase64String(hash.GetHashAndReset()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     private enum Source
