@@ -13,7 +13,7 @@ internal static class WindowsNativeLoadProbe
     private const uint SearchDllLoadDirectory = 0x00000100;
     private const uint SearchSystem32 = 0x00000800;
 
-    public static IDisposable OpenWithExport(string path, string export)
+    public static ModuleHandle OpenWithExport(string path, string export)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -58,10 +58,21 @@ internal static class WindowsNativeLoadProbe
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool FreeLibrary(IntPtr module);
 
-    private sealed class ModuleHandle : SafeHandleZeroOrMinusOneIsInvalid
+    internal sealed class ModuleHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public ModuleHandle() : base(ownsHandle: true)
         {
+        }
+
+        public T Resolve<T>(string export) where T : Delegate
+        {
+            nint address = GetProcAddress(this, export);
+            if (address == 0)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"The module does not export '{export}'.");
+            }
+
+            return Marshal.GetDelegateForFunctionPointer<T>(address);
         }
 
         protected override bool ReleaseHandle() => FreeLibrary(handle);

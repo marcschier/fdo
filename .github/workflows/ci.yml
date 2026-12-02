@@ -129,6 +129,20 @@ jobs:
             ./eng/Write-StandardNativeProbeSource.ps1 -Primitive Dh -OutputPath $dhSource `
               -WindowsOpenSslLibrary $openssl.FullName
             $properties += "-p:FdoPortableDhProbeSource=$dhSource"
+            $symCryptName = 'symcrypt-windows-amd64-release-103.13.0-286762b7.zip'
+            $symCryptArchive = Join-Path $env:RUNNER_TEMP $symCryptName
+            $symCryptDir = Join-Path $env:RUNNER_TEMP 'fdo-symcrypt-dh-probe'
+            Invoke-WebRequest `
+              -Uri "https://github.com/microsoft/SymCrypt/releases/download/v103.13.0/$symCryptName" `
+              -OutFile $symCryptArchive -TimeoutSec 60
+            $digest = (Get-FileHash -LiteralPath $symCryptArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne '90ea7631331d23a43e0abc7f7af89b44bda67cfa183a70a8b76d988d9d3036b8') {
+              throw 'The test-only SymCrypt release archive did not match its pinned SHA-256.'
+            }
+            Expand-Archive -LiteralPath $symCryptArchive -DestinationPath $symCryptDir
+            $env:FDO_STANDARD_SYMCRYPT_PROVIDER = (Get-Item -LiteralPath `
+              (Join-Path $symCryptDir 'dll/symcrypt.dll')).FullName
+            $properties += '-p:FdoWindowsSymCryptProbe=true'
           }
           dotnet test --project tests/Fdo.StandardCryptoProbe/Fdo.StandardCryptoProbe.csproj -c Release @properties
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

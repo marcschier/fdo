@@ -10,6 +10,8 @@
     <DefineConstants>$(DefineConstants);FDO_STANDARD_CRYPTO_PROBE</DefineConstants>
     <DefineConstants Condition="'$(FdoWindowsTlsProbeSource)' != ''"
       >$(DefineConstants);FDO_WINDOWS_OPENSSL_TLS_PROBE</DefineConstants>
+    <DefineConstants Condition="'$(FdoWindowsSymCryptProbe)' == 'true'"
+      >$(DefineConstants);FDO_WINDOWS_SYMCRYPT_PROBE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" PrivateAssets="all" />
