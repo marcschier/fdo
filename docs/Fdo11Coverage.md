@@ -345,6 +345,14 @@ rewrite the version bytes: they are part of what was signed. This
 check does not establish an approved issuer or authenticate either
 historical wrapper.
 
+The [historical X.509 probe][epid-historical-x509] checked the same
+group's certificate using the EPID public-key OID
+`1.2.840.113741.1.9.4.2`. Its DER public key encodes the group ID as
+an integer and each of the three group elements as an octet string
+with a `04` prefix. The ID and element bytes matched the raw SDK key
+and the binary certificate. This verifies that the two historical
+certificate forms carry the same key, not that either is trusted.
+
 The [FIDO Alliance public conformance suite][fdo-functional] does not
 fill the proof gap. In [release v0.6.0][fdo-conformance-v060], the
 [signing code][fdo-conformance-sign] explicitly rejects both EPID
@@ -1267,6 +1275,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [epid-pri-negotiation]: https://github.com/fido-device-onboard/pri-fidoiot/blob/ff5235be0220ef4dd30b57dc300c8d40de5167d4/protocol/src/main/java/org/fidoalliance/fdo/protocol/EpidService.java#L109-L209
 [epid-historical-sdk]: https://github.com/marcschier/fdo/actions/runs/46884169640/job/143470814007
 [epid-historical-issuer]: https://github.com/marcschier/fdo/actions/runs/46884973826/job/143473629576
+[epid-historical-x509]: https://github.com/marcschier/fdo/actions/runs/46885663297/job/143476042113
 [fdo-functional]: https://fidoalliance.org/fdo-functional-certification/
 [fdo-conformance-v060]: https://github.com/fido-alliance/iot-fdo-conformance-tools/releases/tag/v0.6.0
 [fdo-conformance-sign]: https://github.com/fido-alliance/iot-fdo-conformance-tools/blob/f3c7e50e55fa74e2661aa5738a5b3fe6b8b871d0/core/shared/signing.crypto.go
