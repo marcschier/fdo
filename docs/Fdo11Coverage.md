@@ -431,6 +431,16 @@ and applies the SSL name policy. When the policy accepts, the probe
 compares the selected leaf, intermediate and root DER to the explicit
 inputs. Neither the Windows nor the Linux probe changes system trust.
 
+The [Crypt32 voucher-chain run][standard-windows-voucher-chain] also
+checks the exact order of the supplied certificates, with or without
+the root in the voucher. On Windows x64 .NET 8, `NoCheck` accepted the
+path without fetching a CRL. `Offline` rejected the uncached path and
+did not open a connection. `Online` fetched a signed CRL from the
+fixture and distinguished a valid leaf from a revoked one. `Offline`
+then returned the same verdict from the cache, matching .NET's
+`X509Chain` in both cases. This qualifies the linked Windows chain
+implementation, not a complete Standard FDO asset.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -728,6 +738,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-native-to2]: https://github.com/marcschier/fdo/actions/runs/46746422347
 [standard-native-lost-done2]: https://github.com/marcschier/fdo/actions/runs/46747192443
 [standard-windows-private-chain]: https://github.com/marcschier/fdo/actions/runs/46741102625/job/142978211196
+[standard-windows-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46815729420/job/143236757371
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
