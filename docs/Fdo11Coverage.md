@@ -1016,6 +1016,19 @@ software-key implementation were unchanged. These cases used
 RSA2048RESTR and 3072-bit RSAPKCS, not independent RSA-PSS. They do
 not approve deployment or change the packed Windows asset.
 
+The [signed SymCrypt probe][standard-windows-symcrypt-signed] checked the
+Microsoft release ZIP and extracted x64 DLL against separate SHA-256
+pins, then required a valid Microsoft Corporation Authenticode
+signature. The hosted probe extracted only that DLL. Both DH groups
+completed with paired Windows .NET 8 roles and again with the pinned Go
+Device and .NET Owner. This verifies the test binary's publisher and
+identity, not the source-to-binary build or the Windows ARM64 release.
+[Microsoft's servicing guidance][symcrypt-servicing] recommends that
+application developers update their deployed copy. Production still
+needs an approved installation location, update owner, and
+shipping-package qualification; Windows Update does not service this
+separately provisioned copy.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1121,6 +1134,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-windows-symcrypt-wire]: https://github.com/marcschier/fdo/actions/runs/46846128537/job/143338762075
 [standard-windows-symcrypt-go-peer]: https://github.com/marcschier/fdo/actions/runs/46847249094/job/143343169090
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
+[symcrypt-servicing]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/README.md#versioning
+[standard-windows-symcrypt-signed]: https://github.com/marcschier/fdo/actions/runs/46858590526/job/143381964505
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
