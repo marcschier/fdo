@@ -471,6 +471,15 @@ and the exact certificate serial. They also checked that endpoint
 selection skips URLs with credentials or fragments and that the GET
 retains the responder authority and query. No request was sent.
 
+The [revocation download run][standard-linux-revocation-retrieval]
+then exercised the Standard HTTP client on loopback. It retrieved
+the exact CRL and OCSP response bytes, bounded both fixed-length and
+chunked responses, and canceled stalled reads using either the caller's
+token or the download time budget. A redirect was rejected without
+contacting the other endpoint. This is a conservative candidate policy:
+it does not qualify parity with the existing .NET redirect rules,
+the use of fetched evidence in the voucher policy, or offline caching.
+
 The [native Linux TLS probe][standard-linux-private-tls] uses the
 Standard socket connector and an OpenSSL client with only the configured
 private root. It passed on .NET 8 on Linux x64 and ARM64. The approved
@@ -772,6 +781,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-voucher-chain]: https://github.com/marcschier/fdo/actions/runs/46816562336
 [standard-linux-voucher-ocsp]: https://github.com/marcschier/fdo/actions/runs/46817499502
 [standard-linux-revocation-requests]: https://github.com/marcschier/fdo/actions/runs/46818046227
+[standard-linux-revocation-retrieval]: https://github.com/marcschier/fdo/actions/runs/46818503977
 [windows-chain-engine]: https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
 [net8-ssl-callback-order]: https://github.com/dotnet/runtime/blob/v8.0.34/src/libraries/System.Net.Security/src/System/Net/Security/SslStream.Protocol.cs#L1051-L1087
 [proof-rejection-ci]: https://github.com/marcschier/fdo/actions/runs/46622464100/job/142555658599
