@@ -559,6 +559,15 @@ before accessing the cache or revocation endpoint. Modern .NET continues
 to use `X509Chain`. At this checkpoint the production Standard compile
 still reported HTTP errors; this run did not build the Standard package.
 
+The [packed Owner revocation run][standard-packed-owner-revocation]
+verified the public FDO 1.1 Owner's voucher admission on Windows and
+Linux .NET 8 using the same Standard DLL. With unique issuer-signed
+loopback CRLs, `NoCheck` accepted without a fetch, cold `Offline`
+rejected without a fetch, and `Online` fetched once and distinguished
+good from revoked. Warm `Offline` preserved both verdicts without a
+second request. This does not qualify revocation across every CRL
+profile or certificate authority.
+
 The [missing-next-update CRL run][standard-linux-crl-no-next-update]
 verified that a CRL without `nextUpdate` can establish good status
 for less than three days from its signed `thisUpdate`. Reopening or
@@ -1026,6 +1035,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-linux-revocation-cross-process]: https://github.com/marcschier/fdo/actions/runs/46822096930
 [standard-linux-revocation-directory]: https://github.com/marcschier/fdo/actions/runs/46822622303
 [standard-voucher-policy]: https://github.com/marcschier/fdo/actions/runs/46823209555
+[standard-packed-owner-revocation]: https://github.com/marcschier/fdo/actions/runs/46837870797
 [dotnet-linux-chain]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslX509ChainProcessor.cs
 [dotnet-linux-assets]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCertificateAssetDownloader.cs
 [dotnet-linux-crl-cache]: https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/X509Certificates/OpenSslCrlCache.cs
