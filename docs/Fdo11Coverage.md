@@ -938,6 +938,14 @@ is a different module from the Windows CNG API. The run did not qualify
 live key generation, a packaged provider, or deployment and servicing.
 The DLL is downloaded only by the hosted test.
 
+The [fresh-key run][standard-windows-symcrypt-live-dh] used the Windows
+runtime RNG to sample 256- and 768-bit exponents with the top bit set.
+SymCrypt derived each public value natively; an independent OpenSSL
+test peer computed the same full-width shared secret for both groups.
+The test ran two fresh agreements per group and cleared temporary
+exponents and shared secrets. It does not qualify FDO wire behavior or
+approve either DLL for production Windows DH.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1037,6 +1045,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-cng-dh-import]: https://github.com/marcschier/fdo/actions/runs/46842144449/job/143325198967
 [windows-dh-key-blob]: https://learn.microsoft.com/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_dh_key_blob
 [standard-windows-symcrypt-dh]: https://github.com/marcschier/fdo/actions/runs/46843263096/job/143329010481
+[standard-windows-symcrypt-live-dh]: https://github.com/marcschier/fdo/actions/runs/46844033180/job/143331636347
 [symcrypt-dh-import]: https://github.com/microsoft/SymCrypt/blob/v103.13.0/lib/dlkey.c
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
