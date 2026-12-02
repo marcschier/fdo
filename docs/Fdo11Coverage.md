@@ -919,6 +919,15 @@ preserve the existing exact-width policy on the tested host. A
 host-provisioned OpenSSL route on Windows remains a candidate only if its
 binary provenance, load location, and servicing owner can be established.
 
+The [Windows CNG import run][standard-cng-dh-import] checked the
+[documented DH private-key blob][windows-dh-key-blob] with complete,
+known-valid group 14 and 15 fixture keys. On Windows .NET 8, CNG
+accepted the 256- and 768-bit fixture exponents and both sides returned
+the expected full-width raw secret. The fixture computed public values
+outside CNG using fixed, non-secret test inputs. This qualifies import and
+agreement, not live exact-width generation, constant-time derivation
+of the local public value, or production Windows DH.
+
 The [hosted Windows DH probe][standard-windows-openssl-dh] ran the
 existing DH14/15 implementation compiled against Standard on Windows x64
 with .NET 8.0.34. It used the runner's OpenSSL 3.6.5 DLL at
@@ -1015,6 +1024,8 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-checked-in-ctr-dh]: https://github.com/marcschier/fdo/actions/runs/46813329534
 [standard-checked-in-ecdh]: https://github.com/marcschier/fdo/actions/runs/46813935351
 [standard-cng-dh]: https://github.com/marcschier/fdo/actions/runs/46659103388/job/142683483287
+[standard-cng-dh-import]: https://github.com/marcschier/fdo/actions/runs/46842144449/job/143325198967
+[windows-dh-key-blob]: https://learn.microsoft.com/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_dh_key_blob
 [standard-windows-openssl-dh]: https://github.com/marcschier/fdo/actions/runs/46662921582/job/142697030272
 [standard-windows-native-load]: https://github.com/marcschier/fdo/actions/runs/46664568094/job/142702881989
 [standard-arm64-probe]: https://github.com/marcschier/fdo/actions/runs/46630778718
