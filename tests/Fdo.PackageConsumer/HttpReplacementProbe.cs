@@ -196,7 +196,7 @@ internal static class HttpReplacementProbe
         return hello.ReadTextString();
     }
 
-    private static WebApplication CreateClearHttpServer()
+    internal static WebApplication CreateClearHttpServer()
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
