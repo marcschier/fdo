@@ -4,7 +4,9 @@
 
 - Add opt-in FDO 1.1 Device Initialize, voucher transfer and signed return,
   TO0 registration, TO1 discovery, and protected TO2 reuse and replacement.
-  FDO 2.0 remains the default.
+  FDO 2.0 remains the default. The preview does not support EPID10 or EPID11.
+- Include a signed `netstandard2.1` assembly alongside `net10.0` and
+  `net11.0`. See the [qualified platforms](docs/FdoQualification.md).
 - Add version-101 TCP and TLS bindings, bounded authenticated ServiceInfo
   with host-defined handlers, and phase-aware Error reporting.
 - Add RSA Owner certificate-chain validation and RSA-PSS ownership over
@@ -21,8 +23,7 @@
   that .NET 8 loads the exact packed Standard assembly.
 
 See the [FDO 1.1 coverage matrix](docs/Fdo11Coverage.md) for verified paths
-and remaining release blockers. The Standard asset is not enabled. This
-entry describes unreleased changes.
+and known limits.
 
 ## 0.1.0-preview
 

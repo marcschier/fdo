@@ -613,13 +613,14 @@ starting a new session.
 
 ## Framework target
 
-The library targets `net10.0` and `net11.0` for both protocol versions
-in the development branch. The planned `netstandard2.1` asset is not enabled.
+The candidate package targets `netstandard2.1`, `net10.0`, and `net11.0`
+for both protocol versions. Standalone .NET 8 diagnostic runs exercised
+the Standard asset on Linux x64 and Windows x64 and ARM64.
 Managed and NativeAOT runs cover
 selected paths on Windows x64 and Linux x64. Hosted NativeAOT runs also
-cover selected paired paths on macOS arm64, including CTR. Windows and
-macOS reject paired finite-field DH; the exact-width DH cases run on
-Linux with OpenSSL 3. Read the
+cover selected paired paths on macOS arm64, including CTR. FDO 2.0 exact-width finite-field DH runs on
+Linux with OpenSSL 3. The Windows Standard FDO 1.1 DH option described
+above requires host-provisioned SymCrypt. Read the
 [qualification notes](FdoQualification.md) before choosing a platform
 or suite. A paired run doesn't establish independent interoperability,
 provider isolation, or end-to-end timing behavior.

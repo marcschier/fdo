@@ -6,7 +6,7 @@ keeps FDO 2.0 as the default and adds opt-in FDO 1.1. A local development
 package is not the proposed `0.2.0-preview` release.
 
 Install the SDK from `global.json` and the .NET 10 runtime. Use the .NET
-11 SDK to build both targets. From the repository root, run:
+11 SDK to build all three targets. From the repository root, run:
 
 ```powershell
 dotnet restore Fdo.slnx
@@ -16,7 +16,7 @@ dotnet format whitespace Fdo.slnx --verify-no-changes --no-restore
 pwsh -File eng/Test-SourceConventions.ps1
 dotnet test --project tests/Fdo.Tests/Fdo.Tests.csproj -c Release --no-build
 dotnet pack src/Fdo/Fdo.csproj -c Release --no-build -o bin/packages
-pwsh -File eng/Test-Package.ps1 -Directory bin/packages
+pwsh -File eng/Test-Package.ps1 -Directory bin/packages -RequireStandard
 ```
 
 Use an empty package output directory for each inspection. The inspector
@@ -47,8 +47,8 @@ builds and pack from a clean commit, not a dirty worktree.
 
 ## Publication gates
 
-To inventory downlevel compiler gaps while `netstandard2.1` is disabled,
-dispatch **CI** with `diagnose_standard` enabled. It compiles only the
+To isolate the `netstandard2.1` compile, dispatch **CI** with
+`diagnose_standard` enabled. It compiles only the
 production project against the Standard reference contract and reports
 any errors. That dispatch does not pack or qualify the Standard asset.
 The same dispatch runs CBC, GCM, CCM, bound-socket, and public HTTP
@@ -188,7 +188,7 @@ and the Go jobs on Linux, Windows x64, and Windows ARM64.
    verifies its contents and any repository signature, then restores
    from NuGet.org only and repeats the loaded-assembly and protocol checks.
 
-The next preview requires the remaining [FDO 1.1 qualification](Fdo11Coverage.md)
+The certificate-backed preview requires the applicable [FDO 1.1 checks](Fdo11Coverage.md)
 and [FDO 2.0 regression checks](FdoQualification.md). The single package
 must contain all three signed assets: `netstandard2.1`, `net10.0`, and
 `net11.0`. A standalone .NET 8 app must restore that exact package and
@@ -207,7 +207,7 @@ The FDO 1.1 `ProveDevice` signature rejection now sends one terminal
 Error before the Owner establishes the TO2 channel. A malformed proof
 still receives no FDO response. See [FDO 1.1 Error handling](FdoHosting.md#fdo-11-error-handling).
 
-**EPID10/11 still blocks `0.2.0-preview`.** The archived Intel SDK verifies
+**EPID10 and EPID11 are outside the scope of `0.2.0-preview`.** The archived Intel SDK verifies
 its own EPID 1.1 vectors. It does not qualify FDO-framed signing or
 verification for either variant, or supply deployment group trust and
 revocation material. Adopt a provider only after those inputs and
@@ -218,7 +218,7 @@ rules than modern .NET. See the [FDO 1.1 coverage matrix](Fdo11Coverage.md)
 for wire and compatibility gaps. The diagnostic package checks have
 passed; the exact release package still needs all three standalone consumers
 and the Go peer matrix. Do not merge for release, tag, stage, or publish
-a partial preview. Each action requires explicit approval.
+until the checks required for that step pass. Each action requires explicit approval.
 
 Review the [qualification limits](FdoQualification.md) and
 [changelog](../CHANGELOG.md) before approving any release.

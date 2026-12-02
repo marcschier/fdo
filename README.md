@@ -11,8 +11,10 @@ Licensed under the [MIT License](LICENSE).
 | [FDO 2.0][fdo20] (wire version 200) | Default. The [published `0.1.0-preview`][published] targets .NET 10 and 11 and covers selected paired paths. |
 | [FDO 1.1][fdo11] (wire version 101) | Opt-in on the development branch, not in `0.1.0-preview`. See the [coverage matrix](docs/Fdo11Coverage.md) for implemented paths, unchanged peer results, and gaps. |
 
-`0.2.0-preview` is unreleased. The library does not yet ship a
-`netstandard2.1` assembly or claim full qualification for either version.
+The `0.2.0-preview` candidate includes `netstandard2.1`, `net10.0`,
+and `net11.0`. It covers selected certificate-backed exchanges and does
+not support EPID10 or EPID11. It does not claim full qualification for
+either protocol version.
 
 ## What it does
 
