@@ -11,6 +11,7 @@
     <RestoreFallbackFolders></RestoreFallbackFolders>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Fdo" Version="[$(FdoPackageVersion)]" />
   </ItemGroup>
 </Project>

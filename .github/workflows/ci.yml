@@ -11,6 +11,10 @@ on:
         description: Diagnose the Standard production compile and run isolated .NET 8 tests
         type: boolean
         default: false
+      diagnose_standard_package:
+        description: Pack a diagnostic-only Standard candidate and run isolated Linux and Windows .NET 8 consumers
+        type: boolean
+        default: false
       diagnose_epid:
         description: Run the pinned EPID 1.1 verifier's SDK-format vectors without building Fdo
         type: boolean
@@ -28,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}${{ inputs.preflight_release_version && '-release-preflight' || inputs.diagnose_standard && '-standard-diagnostics' || '' }}
+  group: ci-${{ github.ref }}${{ inputs.preflight_release_version && '-release-preflight' || inputs.diagnose_standard_package && '-standard-package-diagnostics' || inputs.diagnose_standard && '-standard-diagnostics' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -194,11 +198,87 @@ jobs:
             throw 'Not all named EPID 1.1 SDK cases ran.'
           }
 
+  standard-diagnostic-package:
+    name: Build and verify the diagnostic Standard package on Linux .NET 8
+    if: github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && inputs.diagnose_standard_package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      package-sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.404
+            11.0.100
+      - name: Pack a non-release version and test only its restored Standard asset
+        id: pack
+        shell: pwsh
+        run: |
+          $version = "0.0.0-standard-diagnostic.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
+          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages `
+            -p:FdoEnableStandardDiagnostic=true "-p:PackageVersion=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./eng/Test-Package.ps1 -Directory bin/diagnostic-packages -ExpectedVersion $version `
+            -ExpectedCommit $env:GITHUB_SHA -RequireStandard
+          $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$digest" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: fdo-standard-diagnostic-package
+          path: bin/diagnostic-packages/Fdo.*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  standard-diagnostic-consumer-windows:
+    name: Verify the same diagnostic Standard package on Windows .NET 8
+    needs: standard-diagnostic-package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.100
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.standard-diagnostic-package.outputs.artifact-id }}
+          path: bin/diagnostic-packages
+          digest-mismatch: error
+      - name: Restore and run against the exact Linux diagnostic package
+        shell: pwsh
+        env:
+          EXPECTED_PACKAGE_SHA256: ${{ needs.standard-diagnostic-package.outputs.package-sha256 }}
+        run: |
+          $version = "0.0.0-standard-diagnostic.$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
+          $package = Get-Item -LiteralPath "bin/diagnostic-packages/Fdo.$version.nupkg"
+          $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:EXPECTED_PACKAGE_SHA256) {
+            throw 'The downloaded diagnostic package differs from the Linux-tested package.'
+          }
+          ./eng/Test-StandardPackageConsumer.ps1 -Package $package.FullName `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-standard-diagnostic-consumer')
+
   managed:
     name: Managed (${{ matrix.os }})
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_epid)
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_standard_package
+        && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -255,7 +335,8 @@ jobs:
     name: NativeAOT (${{ matrix.rid }}, ${{ matrix.tfm }})
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_epid)
+      (!inputs.preflight_release_version && !inputs.diagnose_standard && !inputs.diagnose_standard_package
+        && !inputs.diagnose_epid)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -297,7 +378,7 @@ jobs:
     if: >-
       github.repository == 'marcschier/fdo' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-       (github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version
+       (github.event_name == 'workflow_dispatch' && !inputs.preflight_release_version && !inputs.diagnose_standard_package
         && inputs.qualify_release_candidate))
     runs-on: ubuntu-latest
     timeout-minutes: 15

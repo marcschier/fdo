@@ -19,7 +19,9 @@ namespace Fdo.HttpLoopback;
 
 internal static class Program
 {
-    private static async Task Main()
+    private static Task Main() => RunAsync();
+
+    internal static async Task RunAsync()
     {
         using var fixture = new ManufacturingFixture();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -38,9 +40,9 @@ internal static class Program
         await gate.WaitAsync(timeout.Token).ConfigureAwait(false);
         gate.Release();
 
-        if (!manufacturer.DoneHandoffConfirmed)
+        if (credential.ProtocolVersion != 200 || !manufacturer.DoneHandoffConfirmed)
         {
-            throw new InvalidOperationException("The HTTP server did not confirm the response handoff.");
+            throw new InvalidOperationException("The default FDO 2.0 HTTP initialization did not complete.");
         }
 
         fixture.Transfer(credential);

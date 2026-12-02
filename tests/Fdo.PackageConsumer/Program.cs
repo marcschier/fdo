@@ -4,11 +4,9 @@ using System;
 using System.IO;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
-using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Initialization;
 using Fdo.Rendezvous;
-using Fdo.Samples;
 
 namespace Fdo.PackageConsumer;
 
@@ -51,36 +49,13 @@ internal static class Program
             throw new InvalidOperationException("The package did not preserve the consumer's TimeProvider.");
         }
 
-        using var fixture = new ManufacturingFixture();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using FdoManufacturerInitializeSession manufacturer = fixture.CreateManufacturer();
-        FdoDeviceInitializeCredential credential =
-            await fixture.InitializeAsync(new Station(manufacturer), timeout.Token).ConfigureAwait(false);
-        if (credential.ProtocolVersion != 200 || !manufacturer.DoneHandoffConfirmed)
-        {
-            throw new InvalidOperationException("The default Device Initialize exchange did not complete as FDO 2.0.");
-        }
-
-        fixture.Transfer(credential);
-        Console.WriteLine("FDO 2.0 default DI and voucher transfer passed.");
+        await HttpLoopback.Program.RunAsync().ConfigureAwait(false);
+        Console.WriteLine("FDO 2.0 default DI over HTTP and voucher transfer passed.");
         return await RecoveryProbe.Program.Main([]).ConfigureAwait(false);
     }
 
     private sealed class ConsumerClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
-    }
-
-    private sealed class Station(FdoManufacturerInitializeSession manufacturer) : IFdoDeviceInitializeTransport
-    {
-        public async ValueTask<FdoDeviceInitializeResponse> SendAsync(
-            ushort protocolVersion, FdoDeviceInitializeMessageType messageType,
-            ReadOnlyMemory<byte> encodedBody, CancellationToken cancellationToken)
-        {
-            FdoDeviceInitializeResponse response = await manufacturer.ProcessAsync(
-                protocolVersion, messageType, encodedBody, cancellationToken).ConfigureAwait(false);
-            manufacturer.ConfirmResponseSent();
-            return response;
-        }
     }
 }

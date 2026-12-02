@@ -196,6 +196,11 @@ internal sealed class FdoHttpClient : IDisposable
     public Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, int bodyLimit, CancellationToken cancellationToken)
     {
+        if (bodyLimit is < 1 or > ushort.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bodyLimit));
+        }
+
 #if NETSTANDARD2_1
         if (_direct is not null &&
             (_client is null || request.RequestUri?.Scheme == Uri.UriSchemeHttp))
