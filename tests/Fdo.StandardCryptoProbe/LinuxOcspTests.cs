@@ -532,6 +532,76 @@ public sealed class LinuxOcspTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task LinuxSharedVoucherPolicyPreservesRevocationModes(bool revoked)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new PlatformNotSupportedException();
+        }
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 issuer = Authority("Linux voucher policy issuer", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 unrelated = Authority("Unrelated voucher root", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=Linux voucher policy device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        var crlUri = new Uri($"http://{listener.LocalEndpoint}/issuer.crl");
+        issuance.CertificateExtensions.Add(
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([crlUri.AbsoluteUri]));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        byte[] issuedCrl = PrivateChainTests.BuildVoucherCrl(issuer, leaf, now, revoked, expired: false);
+
+        DirectoryInfo home = CreateUserCacheFixture();
+        try
+        {
+            string xdg = Path.Combine(home.FullName, "xdg");
+            await Assert.That(await CheckAsync("NoCheck", issuer)).IsEqualTo(0);
+            await Assert.That(await CheckAsync("Offline", issuer)).IsEqualTo(3);
+            await Assert.That(await CheckAsync("Online", unrelated)).IsEqualTo(3);
+            await Assert.That(Directory.Exists(xdg)).IsFalse();
+            await Assert.That(listener.Pending()).IsFalse();
+
+            Task<int> online = CheckAsync("Online", issuer);
+            await ServeEvidenceAsync(listener, crlUri, "application/pkix-crl", issuedCrl, deadline.Token);
+            int expected = revoked ? 3 : 0;
+            await Assert.That(await online).IsEqualTo(expected);
+            await Assert.That(await CheckAsync("Offline", issuer)).IsEqualTo(expected);
+            await Assert.That(await CheckAsync("NoCheck", issuer)).IsEqualTo(0);
+            await Assert.That(listener.Pending()).IsFalse();
+
+            async Task<int> CheckAsync(string mode, X509Certificate2 anchor)
+            {
+                using Process probe = StartCacheProbe(
+                    ["voucher-policy", mode,
+                        Convert.ToBase64String(leaf.RawData), Convert.ToBase64String(anchor.RawData)],
+                    info => info.Environment["XDG_CACHE_HOME"] = xdg);
+                try
+                {
+                    await probe.WaitForExitAsync(deadline.Token);
+                    return probe.ExitCode;
+                }
+                finally
+                {
+                    await StopCacheProbeAsync(probe);
+                }
+            }
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     [Arguments("leaf-link")]
     [Arguments("ancestor-link")]
     [Arguments("writable-ancestor")]

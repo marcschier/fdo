@@ -68,6 +68,13 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             return Verdict.Good;
         }
 
+        return await CheckValidatedPathAsync(path, root, mode, budget, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<Verdict> CheckValidatedPathAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root,
+        X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken)
+    {
         if (budget <= TimeSpan.Zero || budget.TotalMilliseconds > int.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(budget));

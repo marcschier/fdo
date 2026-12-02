@@ -164,16 +164,17 @@ public sealed class PrivateChainTests
         IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData];
         byte[] anchor = root.RawData;
         await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.NoCheck)).IsEqualTo(0U);
-        await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Offline)).IsNotEqualTo(0U);
+        await Assert.That(ValidateVoucherPath(X509RevocationMode.NoCheck)).IsTrue();
+        await Assert.That(ValidateVoucherPath(X509RevocationMode.Offline)).IsFalse();
         await Assert.That(listener.Pending()).IsFalse();
 
-        Task<uint> online = Task.Run(() => FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Online),
-            deadline.Token);
+        Task<bool> online = Task.Run(() => ValidateVoucherPath(X509RevocationMode.Online), deadline.Token);
         await ServeCrlAsync(listener, new Uri(uri), crl, deadline.Token);
 
         const uint revokedError = 0x80092010; // CRYPT_E_REVOKED
         uint expected = revoked ? revokedError : 0U;
-        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo(expected);
+        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo(!revoked);
+        await Assert.That(ValidateVoucherPath(X509RevocationMode.Offline)).IsEqualTo(!revoked);
         uint offline = FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.Offline);
         await Assert.That(offline).IsEqualTo(expected);
         using var chain = new X509Chain();
@@ -188,6 +189,19 @@ public sealed class PrivateChainTests
         await Assert.That(platformReportsRevoked).IsEqualTo(revoked);
         await Assert.That(FdoWindowsCertificatePath.Verify(path, anchor, X509RevocationMode.NoCheck)).IsEqualTo(0U);
         await Assert.That(listener.Pending()).IsFalse();
+
+        bool ValidateVoucherPath(X509RevocationMode mode)
+        {
+            try
+            {
+                new FdoPinnedCertificatePath(anchor, mode).Validate(path, "Device");
+                return true;
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
     }
 
     [Test]

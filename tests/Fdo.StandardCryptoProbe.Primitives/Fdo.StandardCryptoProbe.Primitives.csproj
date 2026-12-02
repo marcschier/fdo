@@ -26,6 +26,8 @@
     <Compile Include="..\..\src\Fdo\Cryptography\IFdoPairedKeyExchange.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoEcdhKeyExchange.cs;..\..\src\Fdo\Cryptography\FdoStandardEcdh.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoWindowsCertificatePath.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoDerEncoding.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoPinnedCertificatePath.cs" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.cs"
              Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.Ocsp.cs" />

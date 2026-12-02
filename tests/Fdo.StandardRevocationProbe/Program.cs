@@ -3,6 +3,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,6 +55,22 @@ internal static class Program
             {
                 Console.Error.WriteLine(exception.Message);
                 return 1;
+            }
+        }
+
+        if (args is ["voucher-policy", string modeName, string device, string root] &&
+            Enum.TryParse(modeName, out X509RevocationMode mode))
+        {
+            try
+            {
+                var policy = new FdoPinnedCertificatePath(Convert.FromBase64String(root), mode);
+                policy.Validate([Convert.FromBase64String(device)], "Device");
+                return 0;
+            }
+            catch (CryptographicException exception)
+            {
+                Console.Error.WriteLine(exception.Message);
+                return 3;
             }
         }
 
