@@ -14,7 +14,8 @@ case "${2:-}" in
     --fdo11-reuse-mixed-inverse-reverse|--fdo11-replace|--fdo11-replace-gcm256|\
     --fdo11-replace-asym|--fdo11-replace-dh|--fdo11-replace-reverse|--fdo11-replace-mixed-reverse|\
     --fdo11-replace-rsa-reverse|--fdo11-replace-rsa3072-reverse|\
-    --fdo11-replace-dh14-reverse|--fdo11-replace-dh15-reverse) ;;
+    --fdo11-replace-dh14-reverse|--fdo11-replace-dh15-reverse|\
+    --fdo11-replace-pss256-reverse|--fdo11-replace-pss384-reverse) ;;
     *) echo "Unsupported peer fixture mode." >&2; exit 2 ;;
 esac
 

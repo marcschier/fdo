@@ -13,7 +13,8 @@ fi
 output="$(realpath -m "$1")"
 scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
 work="$(mktemp -d)"
-trap 'rm -f -- "$work/peer.tar.gz" "$work/windows-overlay.json"; rm -rf -- "$work/source"; rmdir -- "$work"' EXIT
+trap 'rm -f -- "$work/peer.tar.gz" "$work"/{windows-overlay,pss-overlay}.json "$work/pss-key.go"
+      rm -rf -- "$work/source"; rmdir -- "$work"' EXIT
 mkdir -p "$(dirname "$output")" "$work/source"
 curl --fail --silent --show-error --location --max-time 60 \
     "https://codeload.github.com/fido-device-onboard/go-fdo/tar.gz/$revision" -o "$work/peer.tar.gz"
@@ -33,6 +34,29 @@ if [[ ${GOOS:-} == windows ]]; then
     python3 -c 'import json, sys; json.dump({"Replace": {sys.argv[1]: sys.argv[2]}}, sys.stdout)' \
         "$PWD/cmd/tpm.go" "$scripts/go-peer-windows-tpm.go" > "$work/windows-overlay.json"
     build_options=(-overlay "$work/windows-overlay.json")
+elif [[ ${FDO_GO_PSS_SPKI:-} == 1 ]]; then
+    python3 - "$work" "$scripts/go-peer-pss-spki.go" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+protocol = work / "source" / "protocol"
+original = protocol / "key.go"
+projected = work / "pss-key.go"
+source = original.read_text()
+anchor = "\tkey, err := x509.ParsePKIXPublicKey(der)"
+if source.count(anchor) != 1:
+    raise SystemExit("Expected one exact upstream SPKI parse call")
+route = "\tif pub.Type == RsaPssKeyType {\n"
+route += "\t\tkey, err := parseFixturePssSPKI(der)\n"
+route += "\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n"
+route += "\t\tpub.key = key\n\t\treturn nil\n\t}\n"
+projected.write_text(source.replace(anchor, route + anchor))
+mapping = {str(original): str(projected), str(protocol / "fixture_pss.go"): sys.argv[2]}
+(work / "pss-overlay.json").write_text(json.dumps({"Replace": mapping}))
+PY
+    build_options=(-overlay "$work/pss-overlay.json")
 fi
 # Fetch dependencies for the CLI, not every module in its workspace graph.
 # Hosted runners have reported HTTP/2 stream resets from the Go module services.

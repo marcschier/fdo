@@ -152,6 +152,23 @@ try {
                 throw "Packed Standard peer fixtures failed: $($failures -join ', ')."
             }
             Write-Host "Passed all $($fixtures.Count) packed Standard FDO 1.1 peer fixtures."
+
+            $pssInputs = (New-Item -Path (Join-Path $work 'peer-pss-inputs') -ItemType Directory).FullName
+            Copy-Item -LiteralPath (Join-Path $inputs 'probe') -Destination $pssInputs -Recurse
+            $previousPss = $env:FDO_GO_PSS_SPKI
+            try {
+                $env:FDO_GO_PSS_SPKI = '1'
+                bash (Join-Path $repo 'interop/build-go-peer-v11.sh') (Join-Path $pssInputs 'fdo-go-peer')
+                if ($LASTEXITCODE) { throw "Go PSS fixture build failed: $LASTEXITCODE" }
+            } finally {
+                $env:FDO_GO_PSS_SPKI = $previousPss
+            }
+
+            foreach ($mode in '--fdo11-replace-pss256-reverse', '--fdo11-replace-pss384-reverse') {
+                Write-Host "Running packed Standard peer fixture $mode with the test-only SPKI decoder"
+                bash (Join-Path $repo 'interop/run-go-peer.sh') $pssInputs $mode
+                if ($LASTEXITCODE) { throw "Packed Standard PSS peer exchange $mode failed: $LASTEXITCODE" }
+            }
         } finally {
             $env:FDO_PEER_STANDARD_SHA256 = $previousHash
         }
