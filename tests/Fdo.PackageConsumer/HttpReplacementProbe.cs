@@ -43,6 +43,10 @@ internal static class HttpReplacementProbe
         RunCasesAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true),
             trust, Fdo11CipherSuite.A128Gcm);
 
+    public static Task RunSystemHttpsAsync(X509Certificate2 certificate) =>
+        RunAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true, OwnerHost),
+            trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false, evidence: "Packed Standard system-trust");
+
     public static async Task RunFiniteFieldDhAsync(string evidence = "Packed Standard")
     {
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,

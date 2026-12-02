@@ -4,6 +4,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -36,7 +37,7 @@ internal static class PrivateHttpsProbe
         using RSA rootKey = RSA.Create(2048);
         using RSA wrongRootKey = RSA.Create(2048);
         using RSA serverKey = RSA.Create(2048);
-        using X509Certificate2 root = CreateAuthority("FDO consumer TLS root", rootKey, now);
+        using X509Certificate2 root = CreateAuthority($"FDO consumer TLS root {Guid.NewGuid():N}", rootKey, now);
         using X509Certificate2 wrongRoot = CreateAuthority("Unrelated consumer TLS root", wrongRootKey, now);
         var issuance = new CertificateRequest("CN=FDO consumer TLS peer", serverKey, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
@@ -91,16 +92,103 @@ internal static class PrivateHttpsProbe
         }
 
         fixture.Transfer(credential);
-        await app.StopAsync(timeout.Token).ConfigureAwait(false);
         string alpn = advertiseAlpn ? "with ALPN" : "without ALPN";
         Console.WriteLine($"Packed Standard private HTTPS DI passed {alpn}; wrong CA and name sent no POST.");
+        if (advertiseAlpn && Environment.GetEnvironmentVariable("FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST") == "1")
+        {
+            if (!OperatingSystem.IsWindows() ||
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+            {
+                throw new InvalidOperationException("The system-trust test requires a GitHub-hosted Windows runner.");
+            }
+
+            await RunWindowsSystemTrustAsync(address, root, server, timeout.Token).ConfigureAwait(false);
+            if (Volatile.Read(ref requests) != 2)
+            {
+                throw new InvalidOperationException("A rejected system-trust connection sent a POST.");
+            }
+        }
+
+        await app.StopAsync(timeout.Token).ConfigureAwait(false);
         if (advertiseAlpn)
         {
             await HttpReplacementProbe.RunPrivateHttpsAsync(server, trust).ConfigureAwait(false);
         }
     }
 
-    internal static WebApplication CreateLoopbackServer(X509Certificate2 certificate, bool advertiseAlpn)
+    private static async Task RunWindowsSystemTrustAsync(
+        Uri loopback, X509Certificate2 root, X509Certificate2 server, CancellationToken token)
+    {
+        await RequireBoundSystemTrustRejectionAsync(HttpReplacementProbe.OwnerHost).ConfigureAwait(false);
+        using var rootCertificate = new X509Certificate2(root.RawData);
+        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
+        if (ContainsRoot())
+        {
+            throw new InvalidOperationException("The fresh fixture root is already in the current user's store.");
+        }
+
+        try
+        {
+            store.Add(rootCertificate);
+            await RequireBoundSystemTrustRejectionAsync("wrong-packed-standard-owner.invalid").ConfigureAwait(false);
+            await HttpReplacementProbe.RunSystemHttpsAsync(server).ConfigureAwait(false);
+        }
+        finally
+        {
+            store.Remove(rootCertificate);
+            if (ContainsRoot())
+            {
+                throw new InvalidOperationException("The temporary fixture root remains in the current user's store.");
+            }
+        }
+
+        Console.WriteLine("Packed Standard approved-IP system HTTPS rejected untrusted CA and wrong name before POST.");
+
+        bool ContainsRoot()
+        {
+            X509Certificate2Collection certificates = store.Certificates;
+            try
+            {
+                return certificates.Any(certificate =>
+                    string.Equals(certificate.Thumbprint, rootCertificate.Thumbprint, StringComparison.Ordinal));
+            }
+            finally
+            {
+                foreach (X509Certificate2 certificate in certificates)
+                {
+                    certificate.Dispose();
+                }
+            }
+        }
+
+        async Task RequireBoundSystemTrustRejectionAsync(string host)
+        {
+            Uri target = new UriBuilder(loopback) { Host = host, Path = "/fdo/200/msg/10" }.Uri;
+            using var client = FdoHttpClient.CreatePaired(resolvedEndpoint:
+                new IPEndPoint(IPAddress.Loopback, target.Port));
+            using var request = new HttpRequestMessage(HttpMethod.Post, target)
+            {
+                Content = new ByteArrayContent([0x81, 0x41, 0xf6]),
+            };
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/cbor");
+            try
+            {
+                using HttpResponseMessage response = await client.SendAsync(
+                    request, ManufacturingFixture.MaxMessageSize, token).ConfigureAwait(false);
+            }
+            catch (HttpRequestException exception) when (exception.InnerException is AuthenticationException)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("Expected approved-IP system TLS to reject the certificate.");
+        }
+    }
+
+    internal static WebApplication CreateLoopbackServer(
+        X509Certificate2 certificate, bool advertiseAlpn, string? expectedServerName = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -110,6 +198,13 @@ internal static class PrivateHttpsProbe
             endpoint.UseHttps(options =>
             {
                 options.ServerCertificate = certificate;
+                if (expectedServerName is not null)
+                {
+                    options.ServerCertificateSelector = (_, name) =>
+                        string.Equals(name, expectedServerName, StringComparison.Ordinal) ? certificate :
+                        throw new InvalidOperationException("The direct HTTPS client did not send the Owner DNS name.");
+                }
+
                 if (!advertiseAlpn)
                 {
                     options.OnAuthenticate = (_, tls) => tls.ApplicationProtocols = null;
