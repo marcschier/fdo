@@ -254,16 +254,20 @@ public sealed class PrivateChainTests
     }
 
     [Test]
-    [Arguments("good-leaf", 0, 4)]
-    [Arguments("revoked-leaf", 0, 3)]
-    [Arguments("revoked-issuer", 1, 3)]
-    [Arguments("wrong-issuer", 0, 0)]
-    [Arguments("expired", 0, 0)]
-    [Arguments("tampered", 0, 0)]
-    [Arguments("trailing-data", 0, 0)]
+    [Arguments("good-leaf", 0, 4, 4)]
+    [Arguments("revoked-leaf", 0, 3, 3)]
+    [Arguments("revoked-issuer", 1, 3, 3)]
+    [Arguments("wrong-issuer", 0, 0, 0)]
+    [Arguments("expired", 0, 0, 0)]
+    [Arguments("expired-revoked", 0, 3, 0)]
+    [Arguments("expired-revoked", 1, 3, 0)]
+    [Arguments("expired-revoked-tampered", 0, 0, 0)]
+    [Arguments("future-revoked", 0, 0, 0)]
+    [Arguments("tampered", 0, 0, 0)]
+    [Arguments("trailing-data", 0, 0, 0)]
     [TUnit.Core.RunOn(TestOs.Linux)]
     public async Task LinuxOnlineFetchesCrlForExactDepthAndOfflineReusesOnlyVerifiedEvidence(
-        string scenario, int depth, int expected)
+        string scenario, int depth, int expectedOnline, int expectedOffline)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -290,8 +294,9 @@ public sealed class PrivateChainTests
         X509Certificate2 signer = depth == 1 || scenario == "wrong-issuer" ? root : issuer;
         X509Certificate2 target = depth == 1 ? issuer : leaf;
         byte[] response = BuildVoucherCrl(signer, target, now,
-            scenario.StartsWith("revoked-", StringComparison.Ordinal), scenario == "expired");
-        if (scenario == "tampered")
+            scenario.Contains("revoked", StringComparison.Ordinal),
+            scenario.StartsWith("expired", StringComparison.Ordinal), notYetValid: scenario == "future-revoked");
+        if (scenario.EndsWith("tampered", StringComparison.Ordinal))
         {
             response[^1] ^= 1;
         }
@@ -310,8 +315,9 @@ public sealed class PrivateChainTests
         await Assert.That(listener.Pending()).IsFalse();
         Task<RevocationVerdict> online = CheckAsync(depth, X509RevocationMode.Online);
         await ServeCrlAsync(listener, depth == 1 ? issuerUri : leafUri, response, deadline.Token);
-        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo((RevocationVerdict)expected);
-        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline)).IsEqualTo((RevocationVerdict)expected);
+        await Assert.That(await online.WaitAsync(deadline.Token)).IsEqualTo((RevocationVerdict)expectedOnline);
+        await Assert.That(await CheckAsync(depth, X509RevocationMode.Offline))
+            .IsEqualTo((RevocationVerdict)expectedOffline);
         await Assert.That(await CheckAsync(1 - depth, X509RevocationMode.Offline))
             .IsEqualTo(RevocationVerdict.Invalid);
         await Assert.That(await status.CheckOcspAsync(path, anchor, depth, X509RevocationMode.Offline,
@@ -347,7 +353,8 @@ public sealed class PrivateChainTests
     }
 
     private static byte[] BuildVoucherCrl(
-        X509Certificate2 issuer, X509Certificate2 target, DateTimeOffset now, bool revoked, bool expired)
+        X509Certificate2 issuer, X509Certificate2 target, DateTimeOffset now, bool revoked, bool expired,
+        bool notYetValid = false)
     {
         var builder = new CertificateRevocationListBuilder();
         if (revoked)
@@ -356,8 +363,9 @@ public sealed class PrivateChainTests
         }
 
         DateTimeOffset nextUpdate = expired ? now.AddMinutes(-1) : now.AddHours(1);
+        DateTimeOffset thisUpdate = notYetValid ? now.AddMinutes(30) : now.AddMinutes(-30);
         return builder.Build(issuer, BigInteger.One, nextUpdate, HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1, thisUpdate: now.AddMinutes(-30));
+            RSASignaturePadding.Pkcs1, thisUpdate: thisUpdate);
     }
 
     private static CertificateRequest Authority(string name, RSA key, int pathLength)

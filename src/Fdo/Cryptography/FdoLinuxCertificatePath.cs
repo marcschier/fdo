@@ -16,7 +16,9 @@ internal static partial class FdoLinuxCertificatePath
     private const int SslServerPurpose = 2;
     private const uint CheckLeafCrl = 4;
     private const int UnableToGetCrl = 3;
+    private const int CrlHasExpired = 12;
     private const int CertificateRevoked = 23;
+    private static readonly VerifyCallback s_allowExpiredCrl = AllowExpiredCrl;
 
     internal enum RevocationVerdict
     {
@@ -57,7 +59,15 @@ internal static partial class FdoLinuxCertificatePath
     internal static (RevocationVerdict Verdict, bool Cacheable) VerifyCrlForValidatedPath(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth, ReadOnlyMemory<byte> crl)
     {
-        return VerifyCore(path, depth, root, [crl], null) switch
+        ReadOnlyMemory<byte>[] evidence = [crl];
+        int result = VerifyCore(path, depth, root, evidence, null);
+        if (result == CrlHasExpired &&
+            VerifyCore(path, depth, root, evidence, null, allowExpiredCrl: true) == CertificateRevoked)
+        {
+            return (RevocationVerdict.Revoked, false);
+        }
+
+        return result switch
         {
             0 => (RevocationVerdict.Good, true),
             CertificateRevoked => (RevocationVerdict.Revoked, true),
@@ -66,7 +76,8 @@ internal static partial class FdoLinuxCertificatePath
     }
 
     private static int VerifyCore(IReadOnlyList<ReadOnlyMemory<byte>> certificates, int start,
-        ReadOnlyMemory<byte> root, IReadOnlyList<ReadOnlyMemory<byte>>? revocationLists, string? dnsName)
+        ReadOnlyMemory<byte> root, IReadOnlyList<ReadOnlyMemory<byte>>? revocationLists, string? dnsName,
+        bool allowExpiredCrl = false)
     {
         if (!FdoPlatform.IsLinux())
         {
@@ -132,12 +143,17 @@ internal static partial class FdoLinuxCertificatePath
                 throw new CryptographicException("OpenSSL could not configure certificate validation parameters.");
             }
 
+            if (allowExpiredCrl)
+            {
+                X509_STORE_CTX_set_verify_cb(context, s_allowExpiredCrl);
+            }
+
             int result = X509_verify_cert(context);
             int error = X509_STORE_CTX_get_error(context);
-            if (result == 1 && error == 0)
+            if (result == 1 && (error == 0 || (allowExpiredCrl && error == CrlHasExpired)))
             {
                 RequireExactPath(context, certificates, start, root.Span);
-                return 0;
+                return allowExpiredCrl ? CrlHasExpired : 0;
             }
 
             if (result == 0 && error > 0)
@@ -175,6 +191,11 @@ internal static partial class FdoLinuxCertificatePath
             }
         }
     }
+
+    // Let OpenSSL reach signature verification and the serial lookup; no other failure is overridden.
+    private static int AllowExpiredCrl(int accepted, nint context) =>
+        accepted != 0 || (X509_STORE_CTX_get_error(context) == CrlHasExpired &&
+            X509_STORE_CTX_get_error_depth(context) == 0) ? 1 : 0;
 
     internal static void AddTrustedRoot(nint store, ReadOnlySpan<byte> rootDer)
     {
@@ -339,6 +360,17 @@ internal static partial class FdoLinuxCertificatePath
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int X509_STORE_CTX_get_error(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int X509_STORE_CTX_get_error_depth(nint context);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int VerifyCallback(int accepted, nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void X509_STORE_CTX_set_verify_cb(nint context, VerifyCallback callback);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
