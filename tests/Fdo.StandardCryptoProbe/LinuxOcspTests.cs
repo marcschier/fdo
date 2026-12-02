@@ -4,7 +4,9 @@ extern alias PortablePrimitives;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Formats.Asn1;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -363,7 +365,7 @@ public sealed class LinuxOcspTests
     [Arguments(true, false)]
     [Arguments(true, true)]
     [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
-    public async Task FreshCheckerRevalidatesPersistedEvidenceWithoutNetwork(bool crl, bool expiredRevoked)
+    public async Task IndependentProcessRevalidatesPersistedEvidenceWithoutNetwork(bool crl, bool expiredRevoked)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -403,9 +405,8 @@ public sealed class LinuxOcspTests
                 await Assert.That(await online).IsEqualTo(expected);
             }
 
-            using var reopened = new RevocationStatus(directory.FullName);
-            await Assert.That(await CheckOfflineAsync(path)).IsEqualTo(expected);
-            await Assert.That(await CheckOfflineAsync([otherLeaf.RawData]))
+            await Assert.That(await CheckOfflineAsync(leaf.RawData)).IsEqualTo(expected);
+            await Assert.That(await CheckOfflineAsync(otherLeaf.RawData))
                 .IsEqualTo(LinuxChain.RevocationVerdict.Invalid);
             FileInfo[] stored = directory.GetFiles("*.evidence");
             await Assert.That(stored.Length).IsEqualTo(1);
@@ -421,16 +422,106 @@ public sealed class LinuxOcspTests
             }
 
             await File.WriteAllBytesAsync(stored[0].FullName, unusable, deadline.Token);
-            await Assert.That(await CheckOfflineAsync(path)).IsEqualTo(LinuxChain.RevocationVerdict.Invalid);
+            await Assert.That(await CheckOfflineAsync(leaf.RawData)).IsEqualTo(LinuxChain.RevocationVerdict.Invalid);
             await Assert.That(listener.Pending()).IsFalse();
 
-            Task<LinuxChain.RevocationVerdict> CheckOfflineAsync(IReadOnlyList<ReadOnlyMemory<byte>> certificates) =>
-                reopened.CheckPathAsync(certificates, anchor, X509RevocationMode.Offline, budget, deadline.Token);
+            async Task<LinuxChain.RevocationVerdict> CheckOfflineAsync(byte[] certificate)
+            {
+                using Process reader = StartCacheProbe("offline", directory.FullName,
+                    Convert.ToBase64String(certificate), Convert.ToBase64String(anchor));
+                try
+                {
+                    string? output = await reader.StandardOutput.ReadLineAsync(deadline.Token);
+                    await reader.WaitForExitAsync(deadline.Token);
+                    await Assert.That(reader.ExitCode).IsEqualTo(0);
+                    return (LinuxChain.RevocationVerdict)int.Parse(output ?? "", CultureInfo.InvariantCulture);
+                }
+                finally
+                {
+                    await StopCacheProbeAsync(reader);
+                }
+            }
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task InterruptedDiskCacheWriterLeavesPublishedEvidenceAndReleasesLock()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-revocation-writer-");
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            const int limit = RevocationCache.MaximumBytes;
+            var cache = new RevocationCache(directory.FullName);
+            _ = cache.KeepOrWrite("fixture", [7], limit, _ => false);
+            using Process writer = StartCacheProbe("hold-writer", directory.FullName);
+            try
+            {
+                await Assert.That(await writer.StandardOutput.ReadLineAsync(deadline.Token)).IsEqualTo("locked");
+                await Assert.That(cache.Read("fixture", limit).AsSpan().SequenceEqual(new byte[] { 7 })).IsTrue();
+                bool blocked = false;
+                try
+                {
+                    _ = cache.KeepOrWrite("fixture", [8], limit, _ => false);
+                }
+                catch (CryptographicException exception) when (exception.InnerException is IOException)
+                {
+                    blocked = true;
+                }
+
+                await Assert.That(blocked).IsTrue();
+            }
+            finally
+            {
+                await StopCacheProbeAsync(writer);
+            }
+
+            var reopened = new RevocationCache(directory.FullName);
+            string pending = Path.Combine(directory.FullName, "write.pending");
+            await Assert.That(File.Exists(pending)).IsTrue();
+            await Assert.That(reopened.Read("fixture", limit).AsSpan().SequenceEqual(new byte[] { 7 })).IsTrue();
+            _ = reopened.KeepOrWrite("fixture", [9], limit, _ => false);
+            await Assert.That(reopened.Read("fixture", limit).AsSpan().SequenceEqual(new byte[] { 9 })).IsTrue();
+            await Assert.That(File.Exists(pending)).IsFalse();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static Process StartCacheProbe(params string[] args)
+    {
+        string host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var startInfo = new ProcessStartInfo(host) { UseShellExecute = false, RedirectStandardOutput = true };
+        string testAssembly = typeof(LinuxOcspTests).Assembly.Location;
+        startInfo.ArgumentList.Add("exec");
+        startInfo.ArgumentList.Add("--runtimeconfig");
+        startInfo.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".runtimeconfig.json"));
+        startInfo.ArgumentList.Add("--depsfile");
+        startInfo.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".deps.json"));
+        startInfo.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Fdo.StandardRevocationProbe.dll"));
+        foreach (string arg in args)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the revocation probe.");
+    }
+
+    private static async Task StopCacheProbeAsync(Process process)
+    {
+        if (!process.HasExited)
+        {
+            process.Kill();
+        }
+
+        await process.WaitForExitAsync();
     }
 
     [Test]

@@ -38,6 +38,7 @@
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"
              Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <InternalsVisibleTo Include="Fdo.StandardCryptoProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />
+    <InternalsVisibleTo Include="Fdo.StandardRevocationProbe" Condition="'$(FdoNativeTransportProbe)' != 'true'" />
     <InternalsVisibleTo Include="Fdo.Tests" Key="$(FdoPublicKey)" Condition="'$(FdoNativeTransportProbe)' == 'true'" />
   </ItemGroup>
 </Project>
