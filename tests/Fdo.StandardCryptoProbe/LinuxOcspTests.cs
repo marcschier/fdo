@@ -3,12 +3,19 @@
 extern alias PortablePrimitives;
 
 using System;
+using System.Collections.Generic;
 using System.Formats.Asn1;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using LinuxChain = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath;
+using OcspStatus = PortablePrimitives::Fdo.Cryptography.FdoLinuxOcspStatus;
 using RevocationLocations = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationLocations;
 
 namespace Fdo.StandardCryptoProbe;
@@ -153,6 +160,97 @@ public sealed class LinuxOcspTests
         var result = LinuxChain.VerifyOcsp([leaf.RawData, issuer.RawData], root.RawData, 0, response);
         await Assert.That((int)result.Verdict).IsEqualTo(expectedVerdict);
         await Assert.That(result.Cacheable).IsEqualTo(expectedCacheable);
+    }
+
+    [Test]
+    [Arguments("good", 4, 4)]
+    [Arguments("revoked", 3, 3)]
+    [Arguments("unknown", 1, 0)]
+    [Arguments("expired", 2, 0)]
+    [Arguments("damaged-signature", 0, 0)]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task OnlineFetchesSignedOcspAndOfflineReusesOnlyEligibleEvidence(
+        string scenario, int onlineVerdict, int offlineVerdict)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        TimeSpan budget = TimeSpan.FromSeconds(8);
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 issuer = Authority("OCSP cache issuer", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 wrongAnchor = Authority("Unrelated anchor", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=OCSP cache Device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        var responder = new Uri($"http://{listener.LocalEndpoint}/status");
+        issuance.CertificateExtensions.Add(CreateOcspAccess(responder));
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [2]);
+        using X509Certificate2 otherLeaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), [3]);
+        IReadOnlyList<ReadOnlyMemory<byte>> path = [leaf.RawData];
+        using var status = new OcspStatus();
+        byte[] anchor = issuer.RawData;
+
+        Task<LinuxChain.OcspVerdict> CheckAsync(X509RevocationMode mode) =>
+            status.CheckAsync(path, anchor, 0, mode, budget, deadline.Token);
+
+        await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(0);
+        var invalidPath = await status.CheckAsync(path, wrongAnchor.RawData, 0, X509RevocationMode.Online,
+            budget, deadline.Token);
+        await Assert.That((int)invalidPath).IsEqualTo(0);
+        await Assert.That(listener.Pending()).IsFalse();
+
+        Task<LinuxChain.OcspVerdict> online = CheckAsync(X509RevocationMode.Online);
+        using (Socket peer = await listener.AcceptSocketAsync(deadline.Token))
+        {
+            await using var stream = new NetworkStream(peer);
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            byte[] expected = LinuxChain.EncodeOcspRequest(leaf.RawData, anchor);
+            Uri get = RevocationLocations.CreateOcspGetUri(responder, expected);
+            string? request = await reader.ReadLineAsync(deadline.Token);
+            await Assert.That(request).IsEqualTo($"GET {get.PathAndQuery} HTTP/1.1");
+            string? line;
+            do
+            {
+                line = await reader.ReadLineAsync(deadline.Token);
+            }
+            while (!string.IsNullOrEmpty(line));
+            await Assert.That(line).IsEqualTo(string.Empty);
+
+            byte[] response = WriteResponse(leaf, issuer, issuer, now, scenario, includeSigner: false);
+            const string responsePrefix = "HTTP/1.1 200 OK\r\nContent-Type: application/ocsp-response\r\n";
+            byte[] headers = Encoding.ASCII.GetBytes(
+                responsePrefix + FormattableString.Invariant($"Content-Length: {response.Length}\r\n\r\n"));
+            await stream.WriteAsync(headers, deadline.Token);
+            await stream.WriteAsync(response, deadline.Token);
+        }
+
+        await Assert.That((int)await online).IsEqualTo(onlineVerdict);
+        await Assert.That((int)await CheckAsync(X509RevocationMode.Offline)).IsEqualTo(offlineVerdict);
+        var otherStatus = await status.CheckAsync([otherLeaf.RawData], anchor, 0, X509RevocationMode.Offline,
+            budget, deadline.Token);
+        await Assert.That((int)otherStatus).IsEqualTo(0);
+        if (offlineVerdict != 0)
+        {
+            await Assert.That((int)await CheckAsync(X509RevocationMode.Online)).IsEqualTo(onlineVerdict);
+        }
+
+        await Assert.That(listener.Pending()).IsFalse();
+    }
+
+    private static X509Extension CreateOcspAccess(Uri responder)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier("1.3.6.1.5.5.7.48.1");
+            writer.WriteCharacterString(UniversalTagNumber.IA5String, responder.AbsoluteUri, Context(6));
+        }
+
+        return new X509Extension("1.3.6.1.5.5.7.1.1", writer.Encode(), false);
     }
 
     private static X509Certificate2 CreateResponder(
