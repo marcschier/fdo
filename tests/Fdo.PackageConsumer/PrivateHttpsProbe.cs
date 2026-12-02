@@ -42,6 +42,7 @@ internal static class PrivateHttpsProbe
             RSASignaturePadding.Pkcs1);
         var addresses = new SubjectAlternativeNameBuilder();
         addresses.AddIpAddress(IPAddress.Loopback);
+        addresses.AddDnsName(PrivateReplacementProbe.OwnerHost);
         issuance.CertificateExtensions.Add(addresses.Build());
         issuance.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
@@ -53,21 +54,7 @@ internal static class PrivateHttpsProbe
         using var binding = FdoHttpServerSession.ForManufacturer(manufacturer, ManufacturingFixture.MaxMessageSize);
         using var gate = new SemaphoreSlim(1, 1);
         int requests = 0;
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, endpoint =>
-        {
-            endpoint.Protocols = HttpProtocols.Http1;
-            endpoint.UseHttps(options =>
-            {
-                options.ServerCertificate = server;
-                if (!advertiseAlpn)
-                {
-                    options.OnAuthenticate = (_, tls) => tls.ApplicationProtocols = null;
-                }
-            });
-        }));
-        await using WebApplication app = builder.Build();
+        await using WebApplication app = CreateLoopbackServer(server, advertiseAlpn);
         app.Run(context =>
         {
             ITlsApplicationProtocolFeature negotiated = context.Features.Get<ITlsApplicationProtocolFeature>()
@@ -107,6 +94,29 @@ internal static class PrivateHttpsProbe
         await app.StopAsync(timeout.Token).ConfigureAwait(false);
         string alpn = advertiseAlpn ? "with ALPN" : "without ALPN";
         Console.WriteLine($"Packed Standard private HTTPS DI passed {alpn}; wrong CA and name sent no POST.");
+        if (advertiseAlpn)
+        {
+            await PrivateReplacementProbe.RunAsync(server, trust).ConfigureAwait(false);
+        }
+    }
+
+    internal static WebApplication CreateLoopbackServer(X509Certificate2 certificate, bool advertiseAlpn)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, endpoint =>
+        {
+            endpoint.Protocols = HttpProtocols.Http1;
+            endpoint.UseHttps(options =>
+            {
+                options.ServerCertificate = certificate;
+                if (!advertiseAlpn)
+                {
+                    options.OnAuthenticate = (_, tls) => tls.ApplicationProtocols = null;
+                }
+            });
+        }));
+        return builder.Build();
     }
 
     private static async Task RequireTlsRejectionAsync(Uri address, FdoHttpPrivateTrust trust, CancellationToken token)

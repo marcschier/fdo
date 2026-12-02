@@ -1,0 +1,139 @@
+// Copyright (c) marcschier. Licensed under the MIT License.
+
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+using Fdo.Enrollment;
+using Fdo.Initialization;
+using Fdo.RecoveryProbe;
+using Fdo.Transport;
+using Fdo.Transport.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace Fdo.PackageConsumer;
+
+internal static class PrivateReplacementProbe
+{
+    internal const string OwnerHost = "packed-standard-owner.invalid";
+    private const string HelloPath = "/fdo/101/msg/60";
+    private const string DonePath = "/fdo/101/msg/70";
+
+    public static async Task RunAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust)
+    {
+        await RunAsync(certificate, trust, dropDone2: false).ConfigureAwait(false);
+        await RunAsync(certificate, trust, dropDone2: true).ConfigureAwait(false);
+    }
+
+    private static async Task RunAsync(X509Certificate2 certificate, FdoHttpPrivateTrust trust, bool dropDone2)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("fdo-packed-replacement-");
+        try
+        {
+            await RecoveryProbe.Program.RunReplacementFixtureAsync(new RecoveryJournal(directory.FullName),
+                "packed-https", (owner, device, _, _, token) => ExchangeAsync(owner, device, token), timeout.Token)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        async Task ExchangeAsync(Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device,
+            CancellationToken token)
+        {
+            using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
+            using var gate = new SemaphoreSlim(1, 1);
+            var requests = new ConcurrentQueue<(string? Path, string Authority, string Authorization)>();
+            bool dropped = false;
+            await using WebApplication app = PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true);
+            app.Run(async context =>
+            {
+                requests.Enqueue((context.Request.Path.Value, context.Request.Host.Value,
+                    context.Request.Headers.Authorization.ToString()));
+                if (dropDone2 && context.Request.Path == DonePath)
+                {
+                    CancellationToken aborted = context.RequestAborted;
+                    await gate.WaitAsync(aborted).ConfigureAwait(false);
+                    try
+                    {
+                        FdoHttpServerResponse response = await binding.ProcessAsync(
+                            HttpLoopback.Program.CreateRequest(context.Request), aborted).ConfigureAwait(false);
+                        if (response.MessageType != (ushort)FdoTo2MessageType.Done2 ||
+                            owner.CommittedReplacement is null || binding.IsComplete)
+                        {
+                            throw new InvalidOperationException("The Owner did not commit before producing Done2.");
+                        }
+
+                        dropped = true;
+                        context.Abort();
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+
+                    return;
+                }
+
+                await HttpLoopback.Program.ProcessAsync(context, binding, gate).ConfigureAwait(false);
+            });
+            await app.StartAsync(token).ConfigureAwait(false);
+            Uri address = new UriBuilder(app.Urls.Single()) { Host = OwnerHost }.Uri;
+            bool networkFailure = false;
+            try
+            {
+                await FdoHttp.RunFdo11DeviceReplacementAsync(device, address, IPAddress.Loopback, trust, token)
+                    .ConfigureAwait(false);
+            }
+            catch (FdoTransportException exception) when (dropDone2 && exception.Failure == FdoTransportFailure.Network)
+            {
+                networkFailure = true;
+            }
+
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            gate.Release();
+            await app.StopAsync(token).ConfigureAwait(false);
+
+            if (owner.CommittedReplacement is not { } commit || device.ActivatedReplacement is null ||
+                dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
+                device.Done2Authenticated == dropDone2)
+            {
+                throw new InvalidOperationException("The packed HTTPS replacement did not reach the expected state.");
+            }
+
+            bool completed = device.TryGetCompletedCredential(out FdoDeviceInitializeCredential? credential);
+            if (completed == dropDone2 || (completed &&
+                (credential is null || !MatchesCommit(credential, commit))))
+            {
+                throw new InvalidOperationException("The Device exposed a credential inconsistent with Done2.");
+            }
+
+            var recorded = requests.ToArray();
+            if (recorded.Length < 3 || recorded[0].Path != HelloPath || recorded[0].Authorization.Length != 0 ||
+                recorded[^1].Path != DonePath || recorded.Count(request => request.Path == DonePath) != 1 ||
+                !recorded[1].Authorization.StartsWith("Bearer ", StringComparison.Ordinal) ||
+                recorded.Skip(1).Any(request => request.Authorization != recorded[1].Authorization) ||
+                recorded.Any(request => request.Authority != address.Authority))
+            {
+                throw new InvalidOperationException(
+                    "The packed HTTPS exchange changed authority, token, or Done count.");
+            }
+
+            Console.WriteLine(dropDone2
+                ? "Packed Standard protected TO2 lost Done2 without replay or releasing a credential."
+                : "Packed Standard protected TO2 authenticated Done2 and matched the Owner commit.");
+        }
+    }
+
+    private static bool MatchesCommit(FdoDeviceInitializeCredential credential, FdoOwnerReplacementCommit commit) =>
+        credential.ProtocolVersion == 101 &&
+        credential.DeviceGuid.Span.SequenceEqual(commit.ReplacementDeviceGuid.Span) &&
+        credential.EncodedVoucherHeaderTag.Span.SequenceEqual(commit.EncodedVoucherHeaderTag.Span);
+}

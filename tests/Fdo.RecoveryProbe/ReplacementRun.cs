@@ -18,8 +18,15 @@ internal static partial class Program
     private static readonly FdoDeviceMetadata Metadata = new("test", "test", "1", "fixture", ":", "elf");
     private const string ReplacementSecretReference = "replacement-key-ref";
 
-    private static async Task WriteRunAsync(
-        RecoveryJournal journal, string boundary, CancellationToken cancellationToken)
+    private static Task WriteRunAsync(
+        RecoveryJournal journal, string boundary, CancellationToken cancellationToken) =>
+        RunReplacementFixtureAsync(journal, boundary, RunInProcessAsync, cancellationToken);
+
+    internal static async Task RunReplacementFixtureAsync(
+        RecoveryJournal journal, string boundary,
+        Func<Fdo11OwnerReplacementSession, Fdo11DeviceReplacementSession, RecoveryJournal, string, CancellationToken,
+            Task> exchange,
+        CancellationToken cancellationToken)
     {
         using ECDsa caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -52,6 +59,13 @@ internal static partial class Program
         using Fdo11OwnerReplacementSession owner = Fdo11OwnerReplacementSession.CreateForInitialOwner(
             di.Voucher, manufacturerKey, keys.Encode(manufacturerKey), anchor.RawData, X509RevocationMode.NoCheck,
             replacementKey, Routes, host, 0);
+        await exchange(owner, device, journal, boundary, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task RunInProcessAsync(
+        Fdo11OwnerReplacementSession owner, Fdo11DeviceReplacementSession device, RecoveryJournal journal,
+        string boundary, CancellationToken cancellationToken)
+    {
         var transport = new To2Transport(async (version, type, body, token) =>
         {
             FdoOwnerResponse response = await owner.ProcessAsync(version, type, body, token).ConfigureAwait(false);

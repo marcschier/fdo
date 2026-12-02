@@ -59,16 +59,8 @@ internal static class Program
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            HttpRequest request = context.Request;
-            FdoHttpServerResponse response = await binding.ProcessAsync(new FdoHttpServerRequest
-            {
-                Method = request.Method,
-                Target = request.HttpContext.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget,
-                AuthorizationValues = request.Headers.Authorization.Select(value => value ?? string.Empty).ToArray(),
-                ContentTypeValues = request.Headers.ContentType.Select(value => value ?? string.Empty).ToArray(),
-                ContentLength = request.ContentLength,
-                Body = request.Body
-            }, cancellationToken).ConfigureAwait(false);
+            FdoHttpServerResponse response = await binding.ProcessAsync(
+                CreateRequest(context.Request), cancellationToken).ConfigureAwait(false);
             HttpResponse http = context.Response;
             http.StatusCode = response.StatusCode;
             ReadOnlyMemory<byte> body = response.EncodedBody;
@@ -101,4 +93,14 @@ internal static class Program
             gate.Release();
         }
     }
+
+    internal static FdoHttpServerRequest CreateRequest(HttpRequest request) => new()
+    {
+        Method = request.Method,
+        Target = request.HttpContext.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget,
+        AuthorizationValues = request.Headers.Authorization.Select(value => value ?? string.Empty).ToArray(),
+        ContentTypeValues = request.Headers.ContentType.Select(value => value ?? string.Empty).ToArray(),
+        ContentLength = request.ContentLength,
+        Body = request.Body
+    };
 }
