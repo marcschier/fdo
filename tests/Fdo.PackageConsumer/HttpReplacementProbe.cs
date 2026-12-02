@@ -30,11 +30,7 @@ internal static class HttpReplacementProbe
 
     public static async Task RunClearHttpAsync()
     {
-        foreach (Fdo11CipherSuite suite in new[]
-        {
-            Fdo11CipherSuite.AesCtr128HmacSha256,
-            Fdo11CipherSuite.AesCtr256HmacSha384,
-        })
+        foreach (Fdo11CipherSuite suite in Enum.GetValues<Fdo11CipherSuite>())
         {
             await RunCasesAsync(CreateClearHttpServer, trust: null, suite).ConfigureAwait(false);
         }
@@ -94,16 +90,16 @@ internal static class HttpReplacementProbe
             using var binding = FdoHttpServerSession.ForFdo11OwnerReplacement(owner);
             using var gate = new SemaphoreSlim(1, 1);
             var requests = new ConcurrentQueue<(string? Path, string Authority, string Authorization)>();
-            string? observedExchange = null;
+            (string Exchange, int Cipher)? observedOffer = null;
             bool dropped = false;
             await using WebApplication app = createServer();
             app.Run(async context =>
             {
                 requests.Enqueue((context.Request.Path.Value, context.Request.Host.Value,
                     context.Request.Headers.Authorization.ToString()));
-                if (expectedExchange is not null && context.Request.Path == HelloPath)
+                if (context.Request.Path == HelloPath)
                 {
-                    observedExchange = await ReadOfferedExchangeAsync(context.Request).ConfigureAwait(false);
+                    observedOffer = await ReadOfferAsync(context.Request).ConfigureAwait(false);
                 }
 
                 if (dropDone2 && context.Request.Path == DonePath)
@@ -168,9 +164,15 @@ internal static class HttpReplacementProbe
                 return;
             }
 
+            if (observedOffer != (expectedExchange ?? "ECDH256", (int)suite))
+            {
+                throw new InvalidOperationException(
+                    $"HelloDevice did not offer the requested key exchange and {suite}.");
+            }
+
             if (owner.CommittedReplacement is not { } commit || device.ActivatedReplacement is null ||
                 dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
-                device.Done2Authenticated == dropDone2 || observedExchange != expectedExchange)
+                device.Done2Authenticated == dropDone2)
             {
                 throw new InvalidOperationException("The packed HTTP replacement did not reach the expected state.");
             }
@@ -201,7 +203,7 @@ internal static class HttpReplacementProbe
         }
     }
 
-    private static async Task<string> ReadOfferedExchangeAsync(HttpRequest request)
+    private static async Task<(string Exchange, int Cipher)> ReadOfferAsync(HttpRequest request)
     {
         const int maxHelloBytes = 256;
         if (request.ContentLength is not (>= 1 and <= maxHelloBytes))
@@ -218,7 +220,7 @@ internal static class HttpReplacementProbe
         hello.SkipValue();
         hello.SkipValue();
         hello.SkipValue();
-        return hello.ReadTextString();
+        return (hello.ReadTextString(), hello.ReadInt32());
     }
 
     internal static WebApplication CreateClearHttpServer()
