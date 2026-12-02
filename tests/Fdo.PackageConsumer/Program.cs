@@ -55,7 +55,7 @@ internal static class Program
         await VoucherRevocationProbe.RunAsync().ConfigureAwait(false);
         if (OperatingSystem.IsLinux())
         {
-            await HttpReplacementProbe.RunLinuxDhAsync().ConfigureAwait(false);
+            await HttpReplacementProbe.RunFiniteFieldDhAsync().ConfigureAwait(false);
         }
 
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())

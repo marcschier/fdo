@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Fdo.WindowsDhPrototype</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Formats.Cbor" />
+    <PackageReference Include="Microsoft.Bcl.TimeProvider" />
+    <PackageReference Include="System.Formats.Asn1" />
+    <Compile Include="..\..\src\Fdo\**\*.cs"
+             Exclude="..\..\src\Fdo\bin\**;..\..\src\Fdo\obj\**;..\..\src\Fdo\Cryptography\FdoKeyExchangeSuites.cs" />
+    <Compile Include="$(FdoSymCryptWireProbeSource)" />
+    <Compile Include="..\Fdo.StandardCryptoProbe.Primitives\SymCryptDhNative.cs" />
+    <Compile Include="..\Fdo.StandardCryptoProbe.Primitives\WindowsNativeLoadProbe.cs" />
+  </ItemGroup>
+  <Target Name="RequireSymCryptWireProjection" BeforeTargets="CoreCompile">
+    <Error Condition="'$(FdoSymCryptWireProbeSource)' == '' Or !Exists('$(FdoSymCryptWireProbeSource)')"
+           Text="A generated FDO 1.1 wire-probe source file is required." />
+  </Target>
+</Project>

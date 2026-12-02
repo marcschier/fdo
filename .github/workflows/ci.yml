@@ -160,6 +160,12 @@ jobs:
               --treenode-filter '/*/*/*/*OverStandardNativeTls'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+          if ($IsWindows) {
+            $wireSource = Join-Path $env:RUNNER_TEMP 'FdoKeyExchangeSuites.SymCryptProbe.cs'
+            ./eng/Write-WindowsSymCryptWireProbeSource.ps1 -OutputPath $wireSource
+            dotnet run --project tests/Fdo.WindowsDhWireProbe -c Release "-p:FdoSymCryptWireProbeSource=$wireSource"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Check the hosted OpenSSL DH provider
         if: runner.os != 'Windows'
         shell: pwsh

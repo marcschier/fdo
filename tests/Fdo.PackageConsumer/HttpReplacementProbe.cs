@@ -43,12 +43,12 @@ internal static class HttpReplacementProbe
         RunCasesAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true),
             trust, Fdo11CipherSuite.A128Gcm);
 
-    public static async Task RunLinuxDhAsync()
+    public static async Task RunFiniteFieldDhAsync(string evidence = "Packed Standard")
     {
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
-            rsaPssOwnerKeySize: 2048).ConfigureAwait(false);
+            rsaPssOwnerKeySize: 2048, evidence: evidence).ConfigureAwait(false);
         await RunAsync(CreateClearHttpServer, trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false,
-            rsaPssOwnerKeySize: 3072).ConfigureAwait(false);
+            rsaPssOwnerKeySize: 3072, evidence: evidence).ConfigureAwait(false);
     }
 
     private static async Task RunCasesAsync(
@@ -60,7 +60,7 @@ internal static class HttpReplacementProbe
 
     private static async Task RunAsync(
         Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2,
-        int rsaPssOwnerKeySize = 0)
+        int rsaPssOwnerKeySize = 0, string evidence = "Packed Standard")
     {
         string? expectedExchange = rsaPssOwnerKeySize switch
         {
@@ -169,7 +169,7 @@ internal static class HttpReplacementProbe
             }
 
             string exchange = expectedExchange is null ? "" : $", {expectedExchange}, RSA-PSS";
-            string label = $"Packed Standard protected TO2 ({address.Scheme}, {suite}{exchange})";
+            string label = $"{evidence} protected TO2 ({address.Scheme}, {suite}{exchange})";
             Console.WriteLine(dropDone2
                 ? $"{label} lost Done2 without replay or releasing a credential."
                 : $"{label} authenticated Done2 and matched the Owner commit.");
