@@ -4,7 +4,6 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -92,6 +91,7 @@ internal static class PrivateHttpsProbe
         }
 
         fixture.Transfer(credential);
+        await app.StopAsync(timeout.Token).ConfigureAwait(false);
         string alpn = advertiseAlpn ? "with ALPN" : "without ALPN";
         Console.WriteLine($"Packed Standard private HTTPS DI passed {alpn}; wrong CA and name sent no POST.");
         if (advertiseAlpn && Environment.GetEnvironmentVariable("FDO_PACKAGE_CONSUMER_WINDOWS_SYSTEM_TRUST") == "1")
@@ -103,24 +103,19 @@ internal static class PrivateHttpsProbe
                 throw new InvalidOperationException("The system-trust test requires a GitHub-hosted Windows runner.");
             }
 
-            await RunWindowsSystemTrustAsync(address, root, server, timeout.Token).ConfigureAwait(false);
-            if (Volatile.Read(ref requests) != 2)
-            {
-                throw new InvalidOperationException("A rejected system-trust connection sent a POST.");
-            }
+            await RunWindowsSystemTrustAsync(root, server).ConfigureAwait(false);
         }
 
-        await app.StopAsync(timeout.Token).ConfigureAwait(false);
         if (advertiseAlpn)
         {
             await HttpReplacementProbe.RunPrivateHttpsAsync(server, trust).ConfigureAwait(false);
         }
     }
 
-    private static async Task RunWindowsSystemTrustAsync(
-        Uri loopback, X509Certificate2 root, X509Certificate2 server, CancellationToken token)
+    private static async Task RunWindowsSystemTrustAsync(X509Certificate2 root, X509Certificate2 server)
     {
-        await RequireBoundSystemTrustRejectionAsync(HttpReplacementProbe.OwnerHost).ConfigureAwait(false);
+        await HttpReplacementProbe.RunSystemHttpsAsync(server, rejectedHost: HttpReplacementProbe.OwnerHost)
+            .ConfigureAwait(false);
         using var rootCertificate = new X509Certificate2(root.RawData);
         using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
@@ -132,7 +127,8 @@ internal static class PrivateHttpsProbe
         try
         {
             store.Add(rootCertificate);
-            await RequireBoundSystemTrustRejectionAsync("wrong-packed-standard-owner.invalid").ConfigureAwait(false);
+            await HttpReplacementProbe.RunSystemHttpsAsync(server, rejectedHost: "wrong-packed-standard-owner.invalid")
+                .ConfigureAwait(false);
             await HttpReplacementProbe.RunSystemHttpsAsync(server).ConfigureAwait(false);
         }
         finally
@@ -161,29 +157,6 @@ internal static class PrivateHttpsProbe
                     certificate.Dispose();
                 }
             }
-        }
-
-        async Task RequireBoundSystemTrustRejectionAsync(string host)
-        {
-            Uri target = new UriBuilder(loopback) { Host = host, Path = "/fdo/200/msg/10" }.Uri;
-            using var client = FdoHttpClient.CreatePaired(resolvedEndpoint:
-                new IPEndPoint(IPAddress.Loopback, target.Port));
-            using var request = new HttpRequestMessage(HttpMethod.Post, target)
-            {
-                Content = new ByteArrayContent([0x81, 0x41, 0xf6]),
-            };
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/cbor");
-            try
-            {
-                using HttpResponseMessage response = await client.SendAsync(
-                    request, ManufacturingFixture.MaxMessageSize, token).ConfigureAwait(false);
-            }
-            catch (HttpRequestException exception) when (exception.InnerException is AuthenticationException)
-            {
-                return;
-            }
-
-            throw new InvalidOperationException("Expected approved-IP system TLS to reject the certificate.");
         }
     }
 

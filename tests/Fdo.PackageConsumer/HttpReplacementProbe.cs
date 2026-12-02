@@ -6,6 +6,8 @@ using System.Formats.Cbor;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,9 +45,11 @@ internal static class HttpReplacementProbe
         RunCasesAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true),
             trust, Fdo11CipherSuite.A128Gcm);
 
-    public static Task RunSystemHttpsAsync(X509Certificate2 certificate) =>
-        RunAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true, OwnerHost),
-            trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false, evidence: "Packed Standard system-trust");
+    public static Task RunSystemHttpsAsync(X509Certificate2 certificate, string? rejectedHost = null) =>
+        RunAsync(() => PrivateHttpsProbe.CreateLoopbackServer(certificate, advertiseAlpn: true,
+                expectedServerName: rejectedHost is null ? OwnerHost : null),
+            trust: null, Fdo11CipherSuite.A128Gcm, dropDone2: false, evidence: "Packed Standard system-trust",
+            rejectedHost: rejectedHost);
 
     public static async Task RunFiniteFieldDhAsync(string evidence = "Packed Standard")
     {
@@ -64,7 +68,7 @@ internal static class HttpReplacementProbe
 
     private static async Task RunAsync(
         Func<WebApplication> createServer, FdoHttpPrivateTrust? trust, Fdo11CipherSuite suite, bool dropDone2,
-        int rsaPssOwnerKeySize = 0, string evidence = "Packed Standard")
+        int rsaPssOwnerKeySize = 0, string evidence = "Packed Standard", string? rejectedHost = null)
     {
         string? expectedExchange = rsaPssOwnerKeySize switch
         {
@@ -131,8 +135,9 @@ internal static class HttpReplacementProbe
                 await HttpLoopback.Program.ProcessAsync(context, binding, gate).ConfigureAwait(false);
             });
             await app.StartAsync(token).ConfigureAwait(false);
-            Uri address = new UriBuilder(app.Urls.Single()) { Host = OwnerHost }.Uri;
+            Uri address = new UriBuilder(app.Urls.Single()) { Host = rejectedHost ?? OwnerHost }.Uri;
             bool networkFailure = false;
+            bool tlsRejected = false;
             try
             {
                 await FdoHttp.RunFdo11DeviceReplacementAsync(device, address, IPAddress.Loopback, trust, token)
@@ -142,10 +147,27 @@ internal static class HttpReplacementProbe
             {
                 networkFailure = true;
             }
+            catch (FdoTransportException exception) when (rejectedHost is not null &&
+                exception.Failure == FdoTransportFailure.Network &&
+                exception.InnerException is HttpRequestException { InnerException: AuthenticationException })
+            {
+                tlsRejected = true;
+            }
 
             await gate.WaitAsync(token).ConfigureAwait(false);
             gate.Release();
             await app.StopAsync(token).ConfigureAwait(false);
+
+            if (rejectedHost is not null)
+            {
+                if (!tlsRejected || !requests.IsEmpty || owner.CommitStarted ||
+                    device.ActivatedReplacement is not null || device.TryGetCompletedCredential(out _))
+                {
+                    throw new InvalidOperationException("The rejected HTTPS connection advanced the TO2 exchange.");
+                }
+
+                return;
+            }
 
             if (owner.CommittedReplacement is not { } commit || device.ActivatedReplacement is null ||
                 dropped != dropDone2 || networkFailure != dropDone2 || binding.IsComplete == dropDone2 ||
