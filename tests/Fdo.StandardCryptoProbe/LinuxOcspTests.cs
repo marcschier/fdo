@@ -9,12 +9,101 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using LinuxChain = PortablePrimitives::Fdo.Cryptography.FdoLinuxCertificatePath;
+using RevocationLocations = PortablePrimitives::Fdo.Cryptography.FdoLinuxRevocationLocations;
 
 namespace Fdo.StandardCryptoProbe;
 
 [UnsupportedOSPlatform("browser")]
 public sealed class LinuxOcspTests
 {
+    [Test]
+    [TUnit.Core.RunOn(TUnit.Core.Enums.OS.Linux)]
+    public async Task OcspGetCarriesTheExactIssuerHashesAndCertificateSerial()
+    {
+        using RSA issuerKey = RSA.Create(2048);
+        using RSA leafKey = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 issuer = Authority("OCSP issuer", issuerKey, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        var issuance = new CertificateRequest("CN=OCSP Device", leafKey, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        byte[] serial = [0x00, 0x85, 0x17];
+        using X509Certificate2 leaf = issuance.Create(issuer, now.AddHours(-1), now.AddHours(1), serial);
+
+        var responder = new Uri("http://ocsp.invalid/service/?channel=fixture");
+        byte[] encoded = LinuxChain.EncodeOcspRequest(leaf.RawData, issuer.RawData);
+        Uri get = RevocationLocations.CreateOcspGetUri(responder, encoded);
+        await Assert.That(get.GetLeftPart(UriPartial.Authority)).IsEqualTo(responder.GetLeftPart(UriPartial.Authority));
+        await Assert.That(get.Query).IsEqualTo(responder.Query);
+        string expectedPath = "/service/" + Uri.EscapeDataString(Convert.ToBase64String(encoded));
+        await Assert.That(get.AbsolutePath).IsEqualTo(expectedPath);
+        byte[] requestBytes = Convert.FromBase64String(Uri.UnescapeDataString(get.Segments[^1]));
+        var der = new AsnReader(requestBytes, AsnEncodingRules.DER);
+        AsnReader request = der.ReadSequence();
+        AsnReader tbs = request.ReadSequence();
+        AsnReader requests = tbs.ReadSequence();
+        AsnReader onlyRequest = requests.ReadSequence();
+        AsnReader identifier = onlyRequest.ReadSequence();
+        AsnReader algorithm = identifier.ReadSequence();
+        await Assert.That(algorithm.ReadObjectIdentifier()).IsEqualTo("1.3.14.3.2.26");
+        if (algorithm.HasData)
+        {
+            algorithm.ReadNull();
+        }
+
+        algorithm.ThrowIfNotEmpty();
+        await Assert.That(identifier.ReadOctetString().AsSpan()
+            .SequenceEqual(SHA1.HashData(issuer.SubjectName.RawData))).IsTrue();
+        await Assert.That(identifier.ReadOctetString().AsSpan()
+            .SequenceEqual(SHA1.HashData(issuer.GetPublicKey()))).IsTrue();
+        await Assert.That(identifier.ReadIntegerBytes().Span.SequenceEqual(serial)).IsTrue();
+        identifier.ThrowIfNotEmpty();
+        onlyRequest.ThrowIfNotEmpty();
+        requests.ThrowIfNotEmpty();
+        tbs.ThrowIfNotEmpty();
+        request.ThrowIfNotEmpty();
+        der.ThrowIfNotEmpty();
+    }
+
+    [Test]
+    public async Task RevocationLocationsDistinguishCrlAndOcspFromIssuerDownloads()
+    {
+        using RSA key = RSA.Create(2048);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var request = new CertificateRequest("CN=Revocation locations", key, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        const string crl = "http://crl.invalid/primary.crl";
+        const string ocsp = "http://ocsp.invalid/primary";
+        request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(
+            ["https://crl.invalid/not-selected", "http://user@crl.invalid/p", crl, "http://crl.invalid/second.crl"]));
+        var aia = new AsnWriter(AsnEncodingRules.DER);
+        using (aia.PushSequence())
+        {
+            WriteAccess("1.3.6.1.5.5.7.48.2", "http://issuer.invalid/download.der");
+            WriteAccess("1.3.6.1.5.5.7.48.1", "http://ocsp.invalid/ignore#fragment");
+            WriteAccess("1.3.6.1.5.5.7.48.1", ocsp);
+            WriteAccess("1.3.6.1.5.5.7.48.1", "http://ocsp.invalid/second");
+        }
+
+        request.CertificateExtensions.Add(new X509Extension("1.3.6.1.5.5.7.1.1", aia.Encode(), false));
+        using X509Certificate2 certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        using X509Certificate2 withoutLocations = Authority("No locations", key, 0)
+            .CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+        await Assert.That(RevocationLocations.FindCrl(certificate)?.AbsoluteUri).IsEqualTo(crl);
+        await Assert.That(RevocationLocations.FindOcsp(certificate)?.AbsoluteUri).IsEqualTo(ocsp);
+        await Assert.That(RevocationLocations.FindCrl(withoutLocations)).IsNull();
+        await Assert.That(RevocationLocations.FindOcsp(withoutLocations)).IsNull();
+
+        void WriteAccess(string method, string uri)
+        {
+            using (aia.PushSequence())
+            {
+                aia.WriteObjectIdentifier(method);
+                aia.WriteCharacterString(UniversalTagNumber.IA5String, uri, Context(6));
+            }
+        }
+    }
+
     [Test]
     [Arguments("good", 4, true)]
     [Arguments("revoked", 3, true)]

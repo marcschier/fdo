@@ -10,6 +10,7 @@
     <AssemblyOriginatorKeyFile>$(FdoStrongNameKey)</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Formats.Asn1" />
     <Compile Include="..\..\src\Fdo\Compatibility\FdoGuard.cs" />
     <Compile Include="..\..\src\Fdo\Compatibility\FdoIncrementalHash.cs" />
     <Compile Include="..\..\src\Fdo\Compatibility\FdoPlatform.cs" />
@@ -28,6 +29,7 @@
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.cs"
              Condition="'$(FdoWindowsTlsProbeSource)' == ''" />
     <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxCertificatePath.Ocsp.cs" />
+    <Compile Include="..\..\src\Fdo\Cryptography\FdoLinuxRevocationLocations.cs" />
     <Compile Include="$(FdoPortableDhProbeSource)" Condition="'$(FdoPortableDhProbeSource)' != ''" />
     <Compile Remove="LinuxPrivateTlsProbe.cs" Condition="'$(FdoWindowsTlsProbeSource)' != ''" />
     <Compile Include="$(FdoWindowsTlsProbeSource);$(FdoWindowsTlsChainProbeSource)"

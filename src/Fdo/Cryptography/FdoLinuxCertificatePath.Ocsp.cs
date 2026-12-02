@@ -22,6 +22,64 @@ internal static partial class FdoLinuxCertificatePath
         Good,
     }
 
+    public static unsafe byte[] EncodeOcspRequest(ReadOnlySpan<byte> certificate, ReadOnlySpan<byte> issuer)
+    {
+        if (!FdoPlatform.IsLinux())
+        {
+            throw new PlatformNotSupportedException("The OpenSSL OCSP request encoder requires Linux.");
+        }
+
+        nint target = 0;
+        nint authority = 0;
+        nint request = 0;
+        nint id = 0;
+        try
+        {
+            target = Decode(certificate);
+            authority = Decode(issuer);
+            request = OCSP_REQUEST_new();
+            id = OCSP_cert_to_id(0, target, authority);
+            if (request == 0 || id == 0 || OCSP_request_add0_id(request, id) == 0)
+            {
+                throw new CryptographicException("OpenSSL could not create the OCSP request.");
+            }
+
+            id = 0; // The request owns its CertID after add0 succeeds.
+            int length = i2d_OCSP_REQUEST(request, null);
+            if (length is < 1 or > 255)
+            {
+                throw new CryptographicException("OpenSSL returned an invalid OCSP request length.");
+            }
+
+            var encoded = new byte[length];
+            fixed (byte* start = encoded)
+            {
+                byte* cursor = start;
+                if (i2d_OCSP_REQUEST(request, &cursor) != length || cursor != start + length)
+                {
+                    throw new CryptographicException("OpenSSL did not encode the complete OCSP request.");
+                }
+            }
+
+            return encoded;
+        }
+        finally
+        {
+            if (id != 0)
+            {
+                OCSP_CERTID_free(id);
+            }
+
+            if (request != 0)
+            {
+                OCSP_REQUEST_free(request);
+            }
+
+            FreeCertificate(authority);
+            FreeCertificate(target);
+        }
+    }
+
     public static unsafe (OcspVerdict Verdict, bool Cacheable) VerifyOcsp(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth, ReadOnlySpan<byte> responseDer)
     {
@@ -183,5 +241,21 @@ internal static partial class FdoLinuxCertificatePath
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int OCSP_check_validity(nint thisUpdate, nint nextUpdate, nint drift, nint maximumAge);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint OCSP_REQUEST_new();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern void OCSP_REQUEST_free(nint request);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern nint OCSP_request_add0_id(nint request, nint id);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern unsafe int i2d_OCSP_REQUEST(nint request, byte** output);
 }
 #endif
