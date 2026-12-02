@@ -7,16 +7,18 @@ import re
 import struct
 import sys
 import tarfile
+from pathlib import Path
 
 
 RELEASE_SHA256 = "5a45136fa1a59ef4da2e2db3f748e4c6ac9591cfd7cf629b2a6ae202a05c5210"
 SNAPSHOT = "epid-verification-service-v1.1.9/cryptoMaterial.tgz"
 GROUP = "cryptoMaterial/static/prod/epid11/000004DB/"
 FIELDS = ("pubkey.crt.bin", "pubkey.crt", "sigrl.signed", "sigrl")
+SDK_FIELDS = ("pubkey", "sigrl", "sigrl.signed")
 SIGNED_LIST = re.compile(r"cryptoMaterial/static/prod/epid11/([0-9A-F]{8})/sigrl[.]signed")
 
 
-def check_archive(archive_path):
+def check_archive(archive_path, output):
     with open(archive_path, "rb") as archive:
         digest = hashlib.sha256()
         for chunk in iter(lambda: archive.read(1024 * 1024), b""):
@@ -26,17 +28,18 @@ def check_archive(archive_path):
         archive.seek(0)
         with tarfile.open(fileobj=archive, mode="r:gz") as release:
             with release.extractfile(SNAPSHOT) as snapshot:
-                verify_material(snapshot)
+                verify_material(snapshot, output)
 
 
-def verify_material(snapshot):
+def verify_material(snapshot, output):
     fields = {}
+    required = set(FIELDS) | set(SDK_FIELDS)
     signed_lists = 0
     with tarfile.open(fileobj=snapshot, mode="r|gz") as material:
         for entry in material:
             list_match = SIGNED_LIST.fullmatch(entry.name)
             sample = entry.name.removeprefix(GROUP) if entry.name.startswith(GROUP) else None
-            if list_match is None and sample not in FIELDS:
+            if list_match is None and sample not in required:
                 continue
             if not entry.isfile() or not 1 <= entry.size <= 65535:
                 raise ValueError(f"Unexpected historical archive entry: {entry.name}")
@@ -45,12 +48,12 @@ def verify_material(snapshot):
             if list_match is not None:
                 verify_signed_list(data, int(list_match[1], 16))
                 signed_lists += 1
-            if sample in FIELDS:
+            if sample in required:
                 if sample in fields:
                     raise ValueError(f"Duplicate historical data: {entry.name}")
                 fields[sample] = data
 
-    if signed_lists != 11 or set(fields) != set(FIELDS):
+    if signed_lists != 11 or set(fields) != required:
         raise ValueError("The historical signed lists or required group inputs are missing.")
     sigma10, sigma11, signed, raw = (fields[name] for name in FIELDS)
     if signed[4:-64] != raw:
@@ -70,6 +73,9 @@ def verify_material(snapshot):
             raise ValueError(f"The historical {label} negotiation bytes changed.")
         print(f"Verified {label} eB: {length} bytes.")
     print(f"Verified {signed_lists} historical signed-list structures, not current revocation status.")
+    output.mkdir()
+    for name in SDK_FIELDS:
+        (output / name).write_bytes(fields[name])
 
 
 def verify_signed_list(data, group):
@@ -81,6 +87,6 @@ def verify_signed_list(data, group):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: Test-EpidNegotiationArchive.py <verifier release tar.gz>")
-    check_archive(sys.argv[1])
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: Test-EpidNegotiationArchive.py <verifier release tar.gz> <new SDK fixture directory>")
+    check_archive(sys.argv[1], Path(sys.argv[2]))

@@ -211,7 +211,7 @@ jobs:
           curl --fail --silent --show-error --location --proto-redir '=https' --max-time 60 \
             'https://github.com/fido-device-onboard/release-fidoiot/releases/download/v1.1.9/epid-verification-service-v1.1.9.tar.gz' \
             --output "$archive"
-          python3 eng/Test-EpidNegotiationArchive.py "$archive"
+          python3 eng/Test-EpidNegotiationArchive.py "$archive" "$RUNNER_TEMP/epid-sdk-fixture"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Intel-EPID-SDK/epid-sdk
@@ -227,7 +227,7 @@ jobs:
           cmake -S epid-sdk -B $build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DCMAKE_C_FLAGS=-Wno-error=array-parameter
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build $build --target verifier_test --parallel 2
+          cmake --build $build --target verifier_test verifier --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tests = @(
             'VerifyAcceptsSigWithBaseNameAllRl'
@@ -244,6 +244,16 @@ jobs:
           if ($ran.Count -ne $tests.Count -or (Compare-Object $tests @($ran.name))) {
             throw 'Not all named EPID 1.1 SDK cases ran.'
           }
+      - name: Check that the SDK admits the historical group and raw list
+        shell: bash
+        run: |
+          build="$RUNNER_TEMP/epid-sdk-build"
+          fixture="$RUNNER_TEMP/epid-sdk-fixture"
+          cc -std=c99 -Wall -Wextra -Werror -Iepid-sdk/epid/defs/include -Iepid-sdk/epid/verifier/include \
+            eng/Test-EpidHistoricalInputs.c "$build/epid/verifier/libverifier.a" \
+            "$build/epid/internal/common/libcommon.a" "$build/epid/internal/ippmath/libipp_math.a" \
+            "$build/ext/ipp-crypto/libipp-crypto.a" -lm -o "$build/historical-inputs"
+          "$build/historical-inputs" "$fixture/pubkey" "$fixture/sigrl" "$fixture/sigrl.signed"
 
   standard-windows-dh-go-build:
     name: Build the pinned upstream Go Device for the Windows DH probe
