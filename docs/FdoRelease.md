@@ -94,7 +94,9 @@ AES-CTR/HMAC suites with delivered and lost `Done2`. Linux also runs DI
 over private CA HTTPS with and without ALPN and checks that a wrong CA
 or name sends no POST. Linux also runs protected FDO 1.1 TO2 replacement
 at an approved IP and checks that losing `Done2` does not release a
-completed credential or replay `Done`.
+completed credential or replay `Done`. The Linux consumer also checks
+the `DHKEXid14` and `DHKEXid15` offers on the wire and completes
+replacement with RSA-PSS initial Owner keys.
 The diagnostic artifact cannot be used for staging or publication.
 
 Dispatch **CI** with `diagnose_epid` to check the pinned Intel SDK's

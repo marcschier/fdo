@@ -713,6 +713,15 @@ Standard DLL on Windows and Linux .NET 8. In both suites, an authenticated
 credential. This qualifies the packed Windows CNG and Linux OpenSSL CTR
 paths in a protected exchange, not Windows private HTTPS or finite-field DH.
 
+The [packed Linux DH run][standard-packed-dh-to2] checked `DHKEXid14`
+and `DHKEXid15` in the actual `HelloDevice` requests from the Standard
+DLL. The 2048-bit RSA-PSS initial Owner used SPKI; the 3072-bit initial
+Owner used `COSE_Key`. Both FDO 1.1 replacement exchanges authenticated
+`Done2` and produced credentials matching the Owner's commit. This
+exercises the packed Linux OpenSSL DH path with two FDO roles from the
+same library. It does not qualify an independent RSA-PSS peer or
+Windows DH.
+
 The [Device Initialize integration fixture][standard-native-di] uses
 the .NET 11 Device and Manufacturer implementations and production HTTP
 session code with a test-only Standard TLS transport. Both FDO 1.1 and
@@ -970,6 +979,7 @@ supplies, verifies, and services the Windows and macOS binaries for `Fdo`.
 [standard-packed-private-alpn]: https://github.com/marcschier/fdo/actions/runs/46832891738
 [standard-packed-private-to2]: https://github.com/marcschier/fdo/actions/runs/46833590077
 [standard-packed-ctr-to2]: https://github.com/marcschier/fdo/actions/runs/46834476279
+[standard-packed-dh-to2]: https://github.com/marcschier/fdo/actions/runs/46835072195
 [standard-windows-native-tls]: https://github.com/marcschier/fdo/actions/runs/46744018598/job/142988631627
 [standard-native-http-framing]: https://github.com/marcschier/fdo/actions/runs/46744732332
 [standard-native-di]: https://github.com/marcschier/fdo/actions/runs/46745450078
