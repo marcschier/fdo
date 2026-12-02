@@ -6,7 +6,6 @@ using System.Formats.Cbor;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -149,7 +148,7 @@ internal static class HttpReplacementProbe
             }
             catch (FdoTransportException exception) when (rejectedHost is not null &&
                 exception.Failure == FdoTransportFailure.Network &&
-                exception.InnerException is HttpRequestException { InnerException: AuthenticationException })
+                exception.GetBaseException() is AuthenticationException)
             {
                 tlsRejected = true;
             }
