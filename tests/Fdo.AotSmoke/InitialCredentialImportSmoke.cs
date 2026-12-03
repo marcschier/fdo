@@ -11,7 +11,6 @@ using Fdo.Enrollment;
 using Fdo.Initialization;
 using Fdo.Ownership;
 using Fdo.Rendezvous;
-using Fdo.Serialization;
 
 namespace Fdo.Tests.Initialization;
 
@@ -160,16 +159,19 @@ internal static class InitialCredentialImportSmoke
         internal Fdo11InitialDeviceCredentialOptions Options(
             IFdoDeviceInitializeHmacSecret handle,
             byte[]? header = null, byte[]? guid = null, byte[]? digest = null, byte[]? chain = null,
-            ECDsa? key = null, Guid? recordId = null) => new()
+            ECDsa? key = null, Guid? recordId = null)
         {
-            ProvisioningRecordId = recordId ?? RecordId,
-            EncodedVoucherHeaderTag = header ?? Header,
-            ExpectedDeviceGuid = guid ?? GuidBytes,
-            EncodedExpectedManufacturerKeyHash = digest ?? ManufacturerHash,
-            EncodedDeviceCertificateChain = chain ?? Chain,
-            AttestationKey = key ?? DeviceKey,
-            HmacSecret = handle,
-        };
+            return new Fdo11InitialDeviceCredentialOptions
+            {
+                ProvisioningRecordId = recordId ?? RecordId,
+                EncodedVoucherHeaderTag = header ?? Header,
+                ExpectedDeviceGuid = guid ?? GuidBytes,
+                EncodedExpectedManufacturerKeyHash = digest ?? ManufacturerHash,
+                EncodedDeviceCertificateChain = chain ?? Chain,
+                AttestationKey = key ?? DeviceKey,
+                HmacSecret = handle,
+            };
+        }
 
         internal FdoDeviceInitializeCredential Import(IFdoDeviceInitializeHmacSecret handle)
         {
