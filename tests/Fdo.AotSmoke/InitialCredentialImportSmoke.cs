@@ -221,6 +221,7 @@ internal static class InitialCredentialImportSmoke
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 RegistrationStore = store,
                 MaxWaitSeconds = 120,
+                TimeProvider = new FixtureClock(DateTimeOffset.UtcNow),
                 UseProvisionalPairedProfile = false,
             };
             using (var registrationServer = new FdoRendezvousServerSession(
@@ -418,6 +419,8 @@ internal static class InitialCredentialImportSmoke
     }
 
     /// <summary>Non-exporting secret handle reopened independently through the fixture host store.</summary>
+    /// <param name="secret">The fixture store's protected secret copy.</param>
+    /// <param name="algorithm">The algorithm declared by the store.</param>
     internal sealed class OpaqueHandle(byte[] secret, FdoDeviceHmacAlgorithm algorithm)
         : IFdoDeviceInitializeHmacSecret, IDisposable
     {
@@ -446,6 +449,11 @@ internal static class InitialCredentialImportSmoke
             CryptographicOperations.ZeroMemory(secret);
             Disposed = true;
         }
+    }
+
+    private sealed class FixtureClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed class Store : IFdoRendezvousRegistrationStore
