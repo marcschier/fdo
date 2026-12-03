@@ -7,6 +7,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Fdo.Cryptography;
+using Fdo.Enrollment;
 using Fdo.Serialization;
 using Fdo.Transport;
 
