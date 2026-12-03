@@ -14,7 +14,7 @@ using Fdo.Rendezvous;
 
 namespace Fdo.Tests.Initialization;
 
-// Public APIs only: also compiled outside the repository against the exact Standard package.
+/// <summary>Public-API fixture also compiled outside the repository against the exact Standard package.</summary>
 [UnsupportedOSPlatform("browser")]
 internal static class InitialCredentialImportSmoke
 {
@@ -55,7 +55,7 @@ internal static class InitialCredentialImportSmoke
     internal sealed class Fixture : IDisposable, IFdoDeviceInitializeHandler,
         IFdoManufacturerInitializeHandler, IFdoDeviceInitializeTransport
     {
-        // Two deliberately ordered directives, including a non-default RVDelaysec.
+        /// <summary>Two ordered directives, including a non-default RVDelaysec.</summary>
         internal static readonly byte[] Routes =
             Convert.FromHexString("828282054A696C6F63616C686F7374820D41078182054A696C6F63616C686F7374");
         private readonly byte[] _secret;
@@ -64,6 +64,7 @@ internal static class InitialCredentialImportSmoke
         private readonly X509Certificate2 _anchor;
         private readonly X509Certificate2 _leaf;
         private readonly X509Certificate2 _manufacturerCertificate;
+        private readonly X509Certificate2? _ownerCertificate;
         private readonly FdoManufacturerInitializeProposal _proposal;
         private readonly OpaqueHandle _diHandle;
         private FdoManufacturerInitializeSession? _manufacturer;
@@ -94,6 +95,12 @@ internal static class InitialCredentialImportSmoke
             var manufacturer = new CertificateRequest("CN=Initial import Manufacturer", ManufacturerKey,
                 Hash(manufacturerBits));
             _manufacturerCertificate = manufacturer.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
+            if (certificateManufacturer)
+            {
+                var owner = new CertificateRequest("CN=Initial import Owner", _owner, Hash(manufacturerBits));
+                _ownerCertificate = owner.CreateSelfSigned(now.AddHours(-1), now.AddHours(1));
+            }
+
             ReadOnlyMemory<byte>[] chain = includeRootCertificate
                 ? [_leaf.RawData, _anchor.RawData] : [_leaf.RawData];
             _proposal = certificateManufacturer
@@ -197,8 +204,11 @@ internal static class InitialCredentialImportSmoke
                 ReferenceEquals(credential.VoucherHmacSecret, handle) &&
                 !ReferenceEquals(Installed.VoucherHmacSecret, handle),
                 "Import did not retain the reopened handle or record identity.");
-            FdoTransferredOwnershipVoucher sold = FdoOwnershipVoucherTransfer.ExtendFdo11(
-                _voucher!.EncodedVoucher, ManufacturerKey, _owner);
+            FdoTransferredOwnershipVoucher sold = _ownerCertificate is { } ownerCertificate
+                ? FdoOwnershipVoucherTransfer.ExtendFdo11WithCertificateChain(
+                    _voucher!.EncodedVoucher, ManufacturerKey, [ownerCertificate.RawData])
+                : FdoOwnershipVoucherTransfer.ExtendFdo11WithCoseKey(
+                    _voucher!.EncodedVoucher, ManufacturerKey, _owner);
             ReadOnlyMemory<byte> manufacturerKey = ReadHeaderFields(savedHeader)[4];
             var store = new Store();
             var address = new FdoRendezvousAddress(
@@ -397,6 +407,7 @@ internal static class InitialCredentialImportSmoke
             _leaf.Dispose();
             _anchor.Dispose();
             _manufacturerCertificate.Dispose();
+            _ownerCertificate?.Dispose();
             _ca.Dispose();
         }
 
@@ -406,7 +417,7 @@ internal static class InitialCredentialImportSmoke
             bits == 256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA384;
     }
 
-    // No API exports the secret. Host store reopening creates an independent handle.
+    /// <summary>Non-exporting secret handle reopened independently through the fixture host store.</summary>
     internal sealed class OpaqueHandle(byte[] secret, FdoDeviceHmacAlgorithm algorithm)
         : IFdoDeviceInitializeHmacSecret, IDisposable
     {

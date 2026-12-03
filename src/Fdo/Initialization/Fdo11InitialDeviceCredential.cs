@@ -44,18 +44,21 @@ public static class Fdo11InitialDeviceCredential
 {
     /// <summary>Checks identity consistency and snapshots the exact installed initial credential.</summary>
     /// <remarks>
+    /// <para>
     /// Before calling, the host must verify the record's integrity, provenance and current installed
     /// status, bind it and both key handles to this Device, and fence stale or concurrent updates.
     /// Keep that authorization and fencing in force through use. The record ID is only correlation:
     /// neither it nor the header proves DI completion or distinguishes initial provisioning from replacement.
     /// This method must not replace the separate completed-replacement recovery contract.
-    ///
+    /// </para>
+    /// <para>
     /// The returned Active value represents an already installed credential, not an installation by this
     /// method. Import performs no network, persistence, DI callbacks, HMAC computation or signing.
     /// Certificate checks bind public identity, not PKI trust or possession of a private key. Secret
     /// metadata does not authenticate the protected key; TO2 must still verify the voucher HMAC and Owner.
     /// Rendezvous structure is checked without admitting directives or destinations. The host retains
     /// ownership of both handles, keeps them alive through the role, and owns their persistence and disposal.
+    /// </para>
     /// </remarks>
     /// <param name="options">The authorized provisioning material and independent identity anchors.</param>
     /// <returns>A snapshot representing the already installed initial credential.</returns>
