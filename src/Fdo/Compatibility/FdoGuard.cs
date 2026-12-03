@@ -11,6 +11,7 @@ namespace Fdo;
 
 internal static class FdoGuard
 {
+    [SuppressMessage("Roslynator", "RCS1256", Justification = "Preserve the caller's argument name on .NET Standard.")]
     public static void ThrowIfNull(
         [NotNull] object? value, [CallerArgumentExpression(nameof(value))] string? name = null)
     {

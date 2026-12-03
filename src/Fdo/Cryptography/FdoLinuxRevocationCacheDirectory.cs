@@ -2,6 +2,7 @@
 
 #if NETSTANDARD2_1
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -20,8 +21,12 @@ internal static class FdoLinuxRevocationCacheDirectory
     private const int TypeMask = 0xF000;
     private const int DirectoryType = 0x4000;
     private const int PermissionMask = 0x0FFF;
-    private const int OwnerOnly = 0x1C0; // 0700
-    private const int GroupOrOtherWrite = 0x12; // 0022
+
+    /// <summary>Unix mode 0700.</summary>
+    private const int OwnerOnly = 0x1C0;
+
+    /// <summary>Unix mode mask 0022.</summary>
+    private const int GroupOrOtherWrite = 0x12;
 
     public static string? OpenUserDirectory(bool create)
     {
@@ -110,7 +115,7 @@ internal static class FdoLinuxRevocationCacheDirectory
         return true;
     }
 
-    // Linux UAPI struct statx has the same size and member offsets on x64 and ARM64.
+    /// <summary>Linux UAPI statx layout, identical on x64 and ARM64.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 256)]
     private struct Statx
     {
@@ -124,11 +129,13 @@ internal static class FdoLinuxRevocationCacheDirectory
 
     [DllImport("libc", EntryPoint = "statx", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [SuppressMessage("Globalization", "CA2101", Justification = "The Linux path is explicitly marshalled as UTF-8.")]
     private static extern int GetStatus(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         int flags, uint mask, out Statx status);
 
     [DllImport("libc", EntryPoint = "mkdir", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [SuppressMessage("Globalization", "CA2101", Justification = "The Linux path is explicitly marshalled as UTF-8.")]
     private static extern int CreateDirectory([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
 
     [DllImport("libc", EntryPoint = "geteuid", CallingConvention = CallingConvention.Cdecl)]

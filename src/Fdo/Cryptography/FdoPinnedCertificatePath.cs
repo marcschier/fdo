@@ -113,7 +113,7 @@ internal sealed class FdoPinnedCertificatePath
     }
 
 #if NETSTANDARD2_1
-    private bool ValidateStandard(IReadOnlyList<ReadOnlyMemory<byte>> certificates)
+    private bool ValidateStandard(ReadOnlyMemory<byte>[] certificates)
     {
         if (FdoPlatform.IsWindows())
         {
@@ -132,7 +132,7 @@ internal sealed class FdoPinnedCertificatePath
         }
 
         if (_revocationMode == X509RevocationMode.NoCheck ||
-            (certificates.Count == 1 && certificates[0].Span.SequenceEqual(_trustAnchor)))
+            (certificates.Length == 1 && certificates[0].Span.SequenceEqual(_trustAnchor)))
         {
             return true;
         }

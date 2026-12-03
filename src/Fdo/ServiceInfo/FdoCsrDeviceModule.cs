@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Formats.Cbor;
 using System.Globalization;
 using System.Runtime.Versioning;
@@ -107,6 +108,7 @@ internal sealed class FdoCsrDeviceModule : IFdoDeviceServiceInfoModule, IDisposa
         }
     }
 
+    [SuppressMessage("Roslynator", "RCS1229", Justification = "Processing is synchronous under the state lock.")]
     public ValueTask<IReadOnlyList<Entry>> ReceiveAsync(
         string messageName,
         ReadOnlyMemory<byte> encodedValue,

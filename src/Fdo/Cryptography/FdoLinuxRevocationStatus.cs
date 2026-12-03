@@ -41,12 +41,12 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
     public Task<Verdict> CheckOcspAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
         X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken) =>
-        CheckAsync(path, root, depth, mode, budget, cancellationToken, Source.Ocsp);
+        CheckAsync(path, root, depth, mode, budget, Source.Ocsp, cancellationToken);
 
     public Task<Verdict> CheckCrlAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
         X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken) =>
-        CheckAsync(path, root, depth, mode, budget, cancellationToken, Source.Crl);
+        CheckAsync(path, root, depth, mode, budget, Source.Crl, cancellationToken);
 
     public async Task<Verdict> CheckPathAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root,
@@ -90,7 +90,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             Exception? crlFailure = null;
             try
             {
-                verdict = await CheckSourceAsync(path, root, depth, mode, budget, deadline.Token, Source.Crl)
+                verdict = await CheckSourceAsync(path, root, depth, mode, budget, Source.Crl, deadline.Token)
                     .ConfigureAwait(false);
             }
             catch (Exception exception) when (IsDownloadFailure(exception) && !deadline.IsCancellationRequested)
@@ -101,7 +101,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
 
             if (verdict == Verdict.Unknown)
             {
-                verdict = await CheckSourceAsync(path, root, depth, mode, budget, deadline.Token, Source.Ocsp)
+                verdict = await CheckSourceAsync(path, root, depth, mode, budget, Source.Ocsp, deadline.Token)
                     .ConfigureAwait(false);
                 if (crlFailure is not null && verdict is not (Verdict.Good or Verdict.Revoked))
                 {
@@ -127,7 +127,7 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
 
     private async Task<Verdict> CheckAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
-        X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken, Source source)
+        X509RevocationMode mode, TimeSpan budget, Source source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (mode is not (X509RevocationMode.Offline or X509RevocationMode.Online))
@@ -145,13 +145,13 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
             return Verdict.Invalid;
         }
 
-        return await CheckSourceAsync(path, root, depth, mode, budget, cancellationToken, source)
+        return await CheckSourceAsync(path, root, depth, mode, budget, source, cancellationToken)
             .ConfigureAwait(false);
     }
 
     private async Task<Verdict> CheckSourceAsync(
         IReadOnlyList<ReadOnlyMemory<byte>> path, ReadOnlyMemory<byte> root, int depth,
-        X509RevocationMode mode, TimeSpan budget, CancellationToken cancellationToken, Source source)
+        X509RevocationMode mode, TimeSpan budget, Source source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Verdict missing = source == Source.Crl ? Verdict.Unknown : Verdict.Invalid;
@@ -411,8 +411,8 @@ internal sealed class FdoLinuxRevocationStatus : IDisposable
 
     private enum Source
     {
-        Ocsp,
-        Crl,
+        Ocsp = 0,
+        Crl = 1,
     }
 
     private sealed record Entry((Source, string) Key, byte[] Response, Verdict Status);

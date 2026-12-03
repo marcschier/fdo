@@ -404,7 +404,7 @@ jobs:
         id: pack
         shell: pwsh
         run: |
-          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages -p:FdoEnableStandardDiagnostic=true
+          dotnet pack src/Fdo/Fdo.csproj -c Release -o bin/diagnostic-packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $packages = @(Get-ChildItem -LiteralPath bin/diagnostic-packages -File -Filter 'Fdo.*.nupkg')
           $pattern = '^Fdo\.(?<version>[0-9]+\.[0-9]+\.[0-9]+-[0-9a-z.-]+-g(?<commit>[0-9a-f]{7,40}))\.nupkg$'
@@ -594,7 +594,7 @@ jobs:
         run: |
           dotnet pack src/Fdo/Fdo.csproj -c Release --no-build -o bin/packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./eng/Test-Package.ps1 -Directory bin/packages
+          ./eng/Test-Package.ps1 -Directory bin/packages -RequireStandard
   native:
     name: NativeAOT (${{ matrix.rid }}, ${{ matrix.tfm }})
     if: >-

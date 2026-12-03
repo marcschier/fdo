@@ -231,11 +231,11 @@ These limits apply to the FDO 2.0 paths below. See the
 
 ## What blocks the release
 
-**FDO 1.1 EPID10/11 blocks `0.2.0-preview`.** Both variants need an
-approved provider, independently verifiable FDO 1.1 TO1 and TO2 proofs,
-and trusted issuer and current revocation material. Archived Intel SDK
-vectors establish verifier behavior for the SDK's own EPID 1.1 inputs,
-not FDO proof interoperability for either variant.
+**`0.2.0-preview` does not support EPID10 or EPID11.** Qualification for
+either variant still needs an approved provider, independently verifiable
+FDO 1.1 TO1 and TO2 proofs, and trusted issuer and current revocation
+material. Archived Intel SDK vectors establish verifier behavior for the
+SDK's own EPID 1.1 inputs, not FDO proof interoperability.
 
 The diagnostic package exercised the Standard crypto and transport on
 the qualified .NET 8 platforms, including private HTTPS. Standard
@@ -251,9 +251,9 @@ signed expired revoking CRL from an invalidly signed CRL, including
 what happens when a good OCSP response is available. See the
 [FDO 1.1 coverage matrix](Fdo11Coverage.md) for the limits of these checks.
 
-After EPID qualifies, repeat the standalone .NET 8 and peer checks with
-the exact three-asset release package. Diagnostic results do not qualify
-that package.
+Before publishing this preview, repeat the standalone .NET 8 and peer
+checks with the exact three-asset release package. Diagnostic results do
+not qualify that package.
 
 ### Remaining FDO 2.0 limits
 
