@@ -67,6 +67,11 @@ internal static partial class Program
 
         try
         {
+            if (scenario == DefaultEnrollment)
+            {
+                await Fdo.Tests.Initialization.InitialCredentialImportSmoke.RunAsync();
+            }
+
             string outcome = await RunAsync(scenario);
             Console.WriteLine(
                 $"FDO AOT smoke passed: scenario={scenario.Name} {outcome} " +
