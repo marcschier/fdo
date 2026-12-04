@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.2.0-preview (unreleased)
+## 0.2.1-preview
+
+- Add authorized import of an already installed initial FDO 1.1 Device
+  credential, preserving the exact voucher header and RendezvousInfo.
+  Bind the provisioned Device GUID, Manufacturer key digest, certificate
+  chain and local attestation identity without signing, connecting or
+  writing to storage.
+- Qualify imported credentials through TO1 and TO2 with managed tests,
+  NativeAOT and standalone .NET 8 consumers of the exact signed package.
+- Document the host provisioning contract and GDS consumer handoff.
+  Deployed GDS certificate installation remains a separate acceptance step.
+
+## 0.2.0-preview
 
 - Add opt-in FDO 1.1 Device Initialize, voucher transfer and signed return,
   TO0 registration, TO1 discovery, and protected TO2 reuse and replacement.
