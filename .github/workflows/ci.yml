@@ -97,6 +97,18 @@ jobs:
           if ($digest -cne $env:SHA256) { throw 'Qualified package digest mismatch.' }
           ./eng/Test-Package.ps1 -Directory bin/qualified -ExpectedVersion $env:VERSION `
             -ExpectedCommit $commit -RequireStandard
+          $publicUrl = "https://api.nuget.org/v3-flatcontainer/fdo/$env:VERSION/fdo.$env:VERSION.nupkg"
+          for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            $response = Invoke-WebRequest -Uri $publicUrl -Method Head `
+              -SkipHttpErrorCheck -TimeoutSec 30
+            if ($response.StatusCode -eq 200) { break }
+            if ($response.StatusCode -ne 404) {
+              throw "Public package availability check returned HTTP $($response.StatusCode)."
+            }
+            if ($attempt -eq 19) { throw 'NuGet.org package is not indexed after the bounded wait.' }
+            Write-Host 'NuGet.org has not indexed the upload; waiting 30 seconds without republishing.'
+            Start-Sleep -Seconds 30
+          }
           ./eng/Test-StandardPackageConsumer.ps1 -Package $package -RestoreFromNuGetOrg `
             -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-public-release-consumer')
 
