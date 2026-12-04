@@ -49,6 +49,11 @@ the specification's wire and transition discrepancies.
 
 ## Starting again
 
+For an already installed **initial** FDO 1.1 credential, see the separate
+[authorized import contract](Fdo11InitialCredentialImport.md). That import
+does not recover a staged or completed replacement and cannot replace its
+authenticated Done2 evidence.
+
 1. Stop the interrupted session and fence its durable writers.
 2. Read the actual resource state and verify each receipt against its original intent.
 3. If an effect remains uncertain, leave the resource unavailable for a new run until the host resolves it. Do not infer success or rollback from network status.

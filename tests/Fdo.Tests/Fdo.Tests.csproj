@@ -21,6 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Fdo.AotSmoke\InitialCredentialImportSmoke.cs" Link="Initialization\InitialCredentialImportSmoke.cs" />
     <ProjectReference Include="..\..\src\Fdo\Fdo.csproj" />
     <ProjectReference Include="..\Fdo.StandardCryptoProbe.Primitives\Fdo.StandardCryptoProbe.Primitives.csproj"
                       Aliases="PortablePrimitives" Condition="'$(FdoNativeTransportProbe)' == 'true'" />

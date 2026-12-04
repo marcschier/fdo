@@ -9,6 +9,11 @@ support EPID10 or EPID11. For API and transport selection,
 see the [FDO 1.1 hosting steps](FdoHosting.md#fdo-11-wire-version-101-unreleased).
 For version-200 evidence, see [qualification and support](FdoQualification.md).
 
+The source also provides an explicit [initial credential import](Fdo11InitialCredentialImport.md).
+It checks exact provisioning bytes and independent identities without running DI
+or installing a credential. It is not replacement recovery or evidence that the
+separate GDS consumer has completed enrollment.
+
 The Base Profile assigns different minima by role. For example, an Owner
 must support all applicable Base Profile TO2 cryptographic combinations;
 a Device must support at least one. This project's full-options scope

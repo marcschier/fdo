@@ -12,6 +12,7 @@ development paths, start with [Choose a protocol version](FdoHosting.md#choose-a
 | [Host the FDO roles](FdoHosting.md) | Public role APIs, callbacks, message limits, and host responsibilities. |
 | [Integration design](FdoIntegrationDesign.md) | Trust boundaries, state transitions, and paired wire choices. |
 | [Host recovery](FdoHostRecovery.md) | Reconcile uncertain storage, installation, and delivery outcomes. |
+| [Initial FDO 1.1 credential import](Fdo11InitialCredentialImport.md) | Import an already installed initial credential and hand it to the separate GDS consumer. |
 | [Private HTTPS trust](FdoPrivateHttpsTrust.md) | Trust a private CA without changing machine trust stores. |
 | [Delegated Rendezvous](FdoDelegatedRendezvous.md) | Registration authority, source admission, and paged discovery. |
 | [Offline Delegate status](FdoOfflineDelegateRevocation.md) | Verify status evidence before accepting delegated authority. |

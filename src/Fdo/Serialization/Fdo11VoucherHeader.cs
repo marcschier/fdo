@@ -105,6 +105,7 @@ internal sealed record Fdo11VoucherHeader(
 
     internal static void ValidateRendezvousInfo(ReadOnlyMemory<byte> encoded)
     {
+        var cbor = new FdoCborCodec();
         var reader = new CborReader(encoded, CborConformanceMode.Canonical);
         if (reader.PeekState() != CborReaderState.StartArray || reader.ReadStartArray() is not int count || count == 0)
         {
@@ -143,7 +144,12 @@ internal sealed record Fdo11VoucherHeader(
                 }
                 else
                 {
-                    reader.SkipValue();
+                    if (reader.PeekState() != CborReaderState.ByteString)
+                    {
+                        throw new CborContentException("An FDO 1.1 rendezvous value must be a byte string.");
+                    }
+
+                    _ = cbor.ValidateEmbeddedValueAndCopy(reader.ReadDefiniteLengthByteString());
                 }
 
                 reader.ReadEndArray();

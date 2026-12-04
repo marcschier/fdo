@@ -177,10 +177,10 @@ public sealed class FdoDeviceInitializeCredential
         VoucherHmacSecret = hmacSecret;
     }
 
-    /// <summary>The local identifier for the Device run.</summary>
+    /// <summary>The local Device run or imported provisioning-record identifier, for correlation only.</summary>
     public Guid RunId { get; }
 
-    /// <summary>Initialized credentials activate FDO.</summary>
+    /// <summary>Represents an installed FDO credential; importing this value does not install it.</summary>
     [SuppressMessage("Performance", "CA1822", Justification = "Part of the persisted credential instance contract.")]
     public bool Active => true;
 
