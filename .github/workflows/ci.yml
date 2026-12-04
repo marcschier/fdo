@@ -24,15 +24,7 @@ on:
         type: boolean
         default: false
       preflight_release_version:
-        description: Verify this exact published version from NuGet.org (temporary release verification)
-        type: string
-        default: ''
-      public_package_run:
-        description: Successful tagged qualification run ID
-        type: string
-        default: ''
-      public_package_sha256:
-        description: Approved tagged package SHA-256
+        description: Check only whether this exact release version is available
         type: string
         default: ''
 
@@ -45,72 +37,14 @@ concurrency:
 
 jobs:
   release-preflight:
-    name: Verify published NuGet.org package
+    name: Check release version availability
     if: github.event_name == 'workflow_dispatch' && inputs.preflight_release_version
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     permissions:
       contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: v${{ inputs.preflight_release_version }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: |
-            8.0.x
-            11.0.100
-      - name: Verify approved tagged evidence and public package consumer
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.preflight_release_version }}
-          CI_RUN: ${{ inputs.public_package_run }}
-          SHA256: ${{ inputs.public_package_sha256 }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:CI_RUN -cnotmatch '^[0-9]+$' -or $env:SHA256 -cnotmatch '^[0-9a-f]{64}$') {
-            throw 'Supply the approved tagged CI run and lowercase package digest.'
-          }
-          $commit = ./eng/Test-ReleaseEvidence.ps1 -Repository $env:GITHUB_REPOSITORY `
-            -Version $env:VERSION -RunId $env:CI_RUN
-          $checkout = git rev-parse HEAD
-          if ($LASTEXITCODE -or $checkout -cne $commit) {
-            throw 'Verification checkout must be the exact qualified release tag.'
-          }
-          $artifacts = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CI_RUN/artifacts" |
-            ConvertFrom-Json
-          if ($LASTEXITCODE) { throw 'Could not read the approved run artifacts.' }
-          $artifact = @($artifacts.artifacts | Where-Object name -CEQ 'fdo-packages')
-          if ($artifact.Count -ne 1 -or $artifact[0].expired) {
-            throw 'Require one unexpired qualified package artifact.'
-          }
-          Write-Host "Approved run $env:CI_RUN artifact $($artifact[0].id), commit $commit."
-          gh run download $env:CI_RUN --repo $env:GITHUB_REPOSITORY `
-            --name fdo-packages --dir bin/qualified
-          if ($LASTEXITCODE) { throw 'Could not download the qualified package archive.' }
-          $package = "bin/qualified/Fdo.$env:VERSION.nupkg"
-          $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($digest -cne $env:SHA256) { throw 'Qualified package digest mismatch.' }
-          ./eng/Test-Package.ps1 -Directory bin/qualified -ExpectedVersion $env:VERSION `
-            -ExpectedCommit $commit -RequireStandard
-          $publicUrl = "https://api.nuget.org/v3-flatcontainer/fdo/$env:VERSION/fdo.$env:VERSION.nupkg"
-          for ($attempt = 0; $attempt -lt 20; $attempt++) {
-            $response = Invoke-WebRequest -Uri $publicUrl -Method Head `
-              -SkipHttpErrorCheck -TimeoutSec 30
-            if ($response.StatusCode -eq 200) { break }
-            if ($response.StatusCode -ne 404) {
-              throw "Public package availability check returned HTTP $($response.StatusCode)."
-            }
-            if ($attempt -eq 19) { throw 'NuGet.org package is not indexed after the bounded wait.' }
-            Write-Host 'NuGet.org has not indexed the upload; waiting 30 seconds without republishing.'
-            Start-Sleep -Seconds 30
-          }
-          ./eng/Test-StandardPackageConsumer.ps1 -Package $package -RestoreFromNuGetOrg `
-            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'fdo-public-release-consumer')
+      packages: read
+    uses: ./.github/workflows/release-version.yml
+    with:
+      version: ${{ inputs.preflight_release_version }}
 
   standard-diagnostics:
     name: .NET Standard compile diagnostics (no packaging)
